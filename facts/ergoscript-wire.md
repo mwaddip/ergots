@@ -184,13 +184,13 @@ substituteConstantsBytes(
 // wire/ergo-tree.ts — the JVM's deserializeErgoTree: the tree parsed on the reader it
 // arrives on, under a 4096-byte window; the declared size used only on a degrade
 // (see "parseTreeFromReader" below)
-parseTreeFromReader(r: ByteReader, opts?: ParseTreeOptions): ErgoTree
+parseTreeFromReader(r: ByteReader, opts?: ParseTreeOptions, valDefTypes?: Map<number, SType>): ErgoTree
 
 // wire/ergo-tree.ts — consume one ergoTree under the box rules (checkType: true),
 // return its raw span and seed the box-tree cache with the parsed tree. Re-exported
 // top-level (see "ErgoBox sub-structure readers" above); consumed by
 // @ergots/transaction's ErgoBoxCandidate codec.
-parseErgoTreeBytes(r: ByteReader): Uint8Array
+parseErgoTreeBytes(r: ByteReader, valDefTypes?: Map<number, SType>): Uint8Array
 
 // wire/box-tree.ts (cache in wire/box-tree-cache.ts) — a box's tree under the box
 // rules and its re-encoding. Re-exported top-level (see "Box trees" above).
