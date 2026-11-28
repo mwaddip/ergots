@@ -68,6 +68,8 @@ const FILES: [string, RejectCode, string[]][] = [
   ['Transaction.tree_root_type_check.json', { 'transaction-unsized-int-root-reject#1': 'soft-fork-without-size-bit' },
     ['transaction-unsized-sigmaprop-root-accept#0', 'transaction-unsized-int-root-reject#1',
      'transaction-sized-int-root-degrade-accept#2']],
+  ['Transaction.valdef_scope.json', { 'tx-valuse-out0-valdef-out1-reject#1': 'val-use-unknown-id' },
+    ['tx-valdef-out0-valuse-out1-accept#0', 'tx-valuse-out0-valdef-out1-reject#1']],
 ];
 
 describe.each(FILES)('SANTA %s (jvm-blessed)', (file, rejectCode, names) => {
