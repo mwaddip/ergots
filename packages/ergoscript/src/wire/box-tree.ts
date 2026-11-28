@@ -43,7 +43,7 @@ function parseStandalone(bytes: Uint8Array): ErgoTree {
   const r = new ByteReader(bytes)
   let tree: ErgoTree
   try {
-    tree = parseTreeFromReader(r, { checkType: true })
+    tree = parseTreeFromReader(r, { checkType: true }, undefined)
   } catch (err) {
     // An empty array has no header byte and reads as a tree without the size flag.
     const header = decodeTreeHeader(bytes[0] ?? 0)

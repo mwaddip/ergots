@@ -49,7 +49,7 @@ describe('parseErgoTreeBytes — hasSize=true (mainnet h=545,684 burn box shape)
     expect(r.position).toBe(9)
     expect(r.remaining).toBe(0)
     // The same parse with the tree kept: an UnparsedErgoTree carrying rule 1001's error.
-    const tree = parseTreeFromReader(new ByteReader(bytes), { checkType: true })
+    const tree = parseTreeFromReader(new ByteReader(bytes), { checkType: true }, undefined)
     expect(isUnparsedTree(tree)).toBe(true)
     if (isUnparsedTree(tree)) expect((tree.error as ErgoTreeParseError).code).toBe('root-not-sigma-prop')
   })
