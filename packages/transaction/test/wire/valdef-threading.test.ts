@@ -30,14 +30,14 @@ describe('valDefTypes threading through parseBoxCandidate + parseTransactionFrom
   });
 
   it('parseTransactionFromReader with ValUse referencing unknown id rejects (reject tx)', () => {
-    expect(() =>
-      parseTransactionFromReader(new ByteReader(hexToBytes(REJECT_TX_HEX)), V),
-    ).toThrow(ExprParseError);
+    let caught: unknown;
     try {
       parseTransactionFromReader(new ByteReader(hexToBytes(REJECT_TX_HEX)), V);
     } catch (e) {
-      expect((e as ExprParseError).code).toBe('val-use-unknown-id');
+      caught = e;
     }
+    expect(caught).toBeInstanceOf(ExprParseError);
+    expect((caught as ExprParseError).code).toBe('val-use-unknown-id');
   });
 
   it('parseTransactionFromReader creates independent stores per call', () => {

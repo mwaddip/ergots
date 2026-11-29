@@ -173,7 +173,7 @@ The JVM's version-aware write of a type and of a full box inside a version conte
 ### `parseErgoTreeBytes` / `parseAdditionalRegisters`
 
 ```ts
-function parseErgoTreeBytes(r: ByteReader): Uint8Array;
+function parseErgoTreeBytes(r: ByteReader, valDefTypes?: Map<number, SType>): Uint8Array;
 function parseAdditionalRegisters(r: ByteReader, treeVersion: number): AdditionalRegisters;
 type AdditionalRegisters = Record<number, { tpe: SType; value: SValue; opaqueBytes?: Uint8Array } | undefined>;
 ```
