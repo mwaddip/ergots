@@ -260,7 +260,11 @@ export interface ParseTreeOptions {
  * one that degrades. Callers own any trailing-byte check: `parseTree` (the envelope) and
  * `parseErgoTreeBytes` (box ingest, `checkType: true`).
  */
-export function parseTreeFromReader(r: ByteReader, opts: ParseTreeOptions = {}): ErgoTree {
+export function parseTreeFromReader(
+  r: ByteReader,
+  opts: ParseTreeOptions = {},
+  valDefTypes?: Map<number, SType>
+): ErgoTree {
   const start = r.position
   const savedLimit = r.positionLimit
   r.positionLimit = start + MAX_PROPOSITION_SIZE
@@ -304,7 +308,7 @@ export function parseTreeFromReader(r: ByteReader, opts: ParseTreeOptions = {}):
         }
       }
     }
-    const body = parseExpr(r, constantTypes, constants, new Map(), header.version)
+    const body = parseExpr(r, constantTypes, constants, valDefTypes ?? new Map(), header.version)
     if (opts.checkType) checkRootIsSigmaProp(body, header.version)
     const tree: ParsedErgoTree = { header, constantTypes, constants, body }
     parsedByteLengths.set(tree, r.position - start)
@@ -366,9 +370,12 @@ export function parseTreeFromReader(r: ByteReader, opts: ParseTreeOptions = {}):
  * enforce outer-trailing exhaustion — the caller continues reading the next field (e.g.
  * `creation_height`) on the same reader.
  */
-export function parseErgoTreeBytes(r: ByteReader): Uint8Array {
+export function parseErgoTreeBytes(
+  r: ByteReader,
+  valDefTypes?: Map<number, SType>
+): Uint8Array {
   const treeStart = r.position
-  const tree = parseTreeFromReader(r, { checkType: true })   // JVM ErgoBoxCandidate.scala:194 (checkType = true)
+  const tree = parseTreeFromReader(r, { checkType: true }, valDefTypes)   // JVM ErgoBoxCandidate.scala:194 (checkType = true)
   const span = r.slice(treeStart, r.position).slice()
   seedBoxTree(span, tree)
   return span

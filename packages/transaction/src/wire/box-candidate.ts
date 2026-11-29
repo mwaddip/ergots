@@ -53,6 +53,7 @@ import {
   reencodeTreeBytes,
 } from '@ergots/ergoscript';
 import type { ErgoBoxCandidate } from '../types';
+import type { SType } from '@ergots/ergoscript';
 import { TxParseError } from '../errors';
 import { hex } from './_hex';
 
@@ -76,7 +77,12 @@ const ERGO_BOX_MAX_SIZE = 4096;
  * passes the one `blockVersionContext` gives for that section; outside any
  * context the JVM reads at 1.
  */
-export function parseBoxCandidate(r: ByteReader, tokenTable: Uint8Array[], treeVersion: number): ErgoBoxCandidate {
+export function parseBoxCandidate(
+  r: ByteReader,
+  tokenTable: Uint8Array[],
+  treeVersion: number,
+  valDefTypes?: Map<number, SType>,
+): ErgoBoxCandidate {
   // Arm the 4096-byte MaxBoxSize candidate window (sigma-rust
   // parse_box_with_indexed_digests:430-432). Lazy + strict-`>`; the candidate
   // span ends with the registers. Save/set/restore INLINE (no finally) — a
@@ -91,7 +97,7 @@ export function parseBoxCandidate(r: ByteReader, tokenTable: Uint8Array[], treeV
   // delimits it; a declared size is used only if the tree degrades
   // (ErgoTreeSerializer.scala:141-215). The span as received is kept (the
   // ergoscript SBox arm makes the same call).
-  const ergoTreeBytes = parseErgoTreeBytes(r);
+  const ergoTreeBytes = parseErgoTreeBytes(r, valDefTypes);
 
   // creation_height — VLQ (`get_u32`). The JVM consensus reader is
   // `getUIntExact` (i32 ceiling 2^31-1); ergoscript's SBox arm + serializer

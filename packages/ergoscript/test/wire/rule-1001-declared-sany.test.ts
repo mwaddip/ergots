@@ -53,7 +53,7 @@ describe('rule 1001 fails a root typed as a declared SAny', () => {
     it(`${name}, sized: box ingest degrades it to the declared span`, () => {
       const bytes = hex('08' + (body.length / 2).toString(16).padStart(2, '0') + body)
       const r = new ByteReader(bytes)
-      const tree = parseTreeFromReader(r, { checkType: true })
+      const tree = parseTreeFromReader(r, { checkType: true }, undefined)
       expect(isUnparsedTree(tree)).toBe(true)
       if (isUnparsedTree(tree)) expect(tree.error).toMatchObject({ code: 'root-not-sigma-prop' })
       expect(r.position).toBe(bytes.length)
@@ -269,7 +269,7 @@ const BY_INDEX_TUPLE = 'b2860204000400040000'
 /** The box-rules parse of `h`, on one reader, with the cursor after it. */
 const boxRules = (h: string) => {
   const r = new ByteReader(hex(h))
-  const tree = parseTreeFromReader(r, { checkType: true })
+  const tree = parseTreeFromReader(r, { checkType: true }, undefined)
   return { tree, position: r.position }
 }
 

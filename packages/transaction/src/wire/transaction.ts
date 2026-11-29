@@ -42,6 +42,7 @@
 import { ByteReader, ByteWriter } from '@ergots/scorex';
 import { reencodeTreeBytes } from '@ergots/ergoscript';
 import type { ErgoLikeTransaction } from '../types';
+import type { SType } from '@ergots/ergoscript';
 import { parseInput } from './input';
 import { parseDataInput } from './data-input';
 import { parseBoxCandidate } from './box-candidate';
@@ -84,7 +85,11 @@ export function parseTransaction(bytes: Uint8Array, versions: VersionContext): E
  * bytes; `parseTransaction` builds its own reader over `bytes` and delegates
  * here.
  */
-export function parseTransactionFromReader(r: ByteReader, versions: VersionContext): ErgoLikeTransaction {
+export function parseTransactionFromReader(
+  r: ByteReader,
+  versions: VersionContext,
+  valDefTypes?: Map<number, SType>,
+): ErgoLikeTransaction {
   assertVersionContext(versions, 'parseTransactionFromReader');
   r.activatedVersion = versions.activated;
 
@@ -138,7 +143,8 @@ export function parseTransactionFromReader(r: ByteReader, versions: VersionConte
       'count-out-of-range',
     );
   }
-  const outputCandidates = Array.from({ length: nOut }, () => parseBoxCandidate(r, tokenTable, versions.ergoTree));
+  const store = valDefTypes ?? new Map<number, SType>();
+  const outputCandidates = Array.from({ length: nOut }, () => parseBoxCandidate(r, tokenTable, versions.ergoTree, store));
 
   // ergo-core ErgoTransaction.serializedId is eager (ErgoTransaction.scala:68): constructing the parsed
   // transaction re-encodes every output tree (bytesToSign), so one that parses but cannot be written
