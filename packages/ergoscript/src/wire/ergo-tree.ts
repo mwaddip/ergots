@@ -304,7 +304,7 @@ export function parseTreeFromReader(
           // ConstantSerializer.scala:19 under the tree's version (withVersions, :154).
           const tpe = parseSType(r, header.version)
           constantTypes.push(tpe)
-          constants.push(parseSValue(tpe, header.version, r))
+          constants.push(parseSValue(tpe, header.version, r, valDefTypes))
         }
       }
     }

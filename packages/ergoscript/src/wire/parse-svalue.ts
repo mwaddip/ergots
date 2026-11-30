@@ -115,7 +115,8 @@ const ERGO_BOX_MAX_SIZE = 4096
  */
 function parseRegisterExpr(
   r: ByteReader,
-  treeVersion: number
+  treeVersion: number,
+  valDefTypes?: Map<number, SType>
 ): { tpe: SType; value: SValue; tag: number } {
   // A register value is an Expr read via the JVM's `r.getValue()`
   // (`ValueSerializer.deserialize`, `SigmaByteReader.scala:46`), which bumps the
@@ -144,7 +145,7 @@ function parseRegisterExpr(
     // force here: in a nested box, the ENCLOSING tree's, whose withVersions is still in force (the box's
     // own tree scopes its version to its own parse, VersionContext.scala:99-100); 3 at the top level.
     const tpe = parseSTypeWithFirstByte(tag, r, treeVersion)
-    entry = { tpe, value: parseSValue(tpe, treeVersion, r) }
+    entry = { tpe, value: parseSValue(tpe, treeVersion, r, valDefTypes) }
   } else if (tag === OP_TUPLE) {
     // Tuple Expr: a signed-byte items count, then N nested Exprs. The JVM reads
     // the count with a signed `getByte` and runs `safeNewArray`
@@ -158,7 +159,7 @@ function parseRegisterExpr(
     const itemTpes: SType[] = []
     const itemValues: SValue[] = []
     for (let i = 0; i < itemsCount; i++) {
-      const item = parseRegisterExpr(r, treeVersion)
+      const item = parseRegisterExpr(r, treeVersion, valDefTypes)
       itemTpes.push(item.tpe)
       itemValues.push(item.value)
     }
@@ -222,7 +223,7 @@ export type AdditionalRegisters = Record<
  * owns any surrounding read-window (positionLimit) save/restore; this helper
  * only consumes the count + register bytes.
  */
-export function parseAdditionalRegisters(r: ByteReader, treeVersion: number): AdditionalRegisters {
+export function parseAdditionalRegisters(r: ByteReader, treeVersion: number, valDefTypes?: Map<number, SType>): AdditionalRegisters {
   const regCount = r.readU8() // getUByte (ErgoBoxCandidate.scala:226)
   const registers: AdditionalRegisters = {}
   for (let i = 0; i < regCount; i++) {
@@ -232,7 +233,7 @@ export function parseAdditionalRegisters(r: ByteReader, treeVersion: number): Ad
       throw new SValueParseError(`register index ${i} is beyond R9 (R4..R9 only)`, 'sbox-registers-out-of-range')
     }
     const startPos = r.position
-    const parsed = parseRegisterExpr(r, treeVersion)   // r.getValue(): enterDepth → peekU8 → readU8 (ValueSerializer.scala:396-411)
+    const parsed = parseRegisterExpr(r, treeVersion, valDefTypes)   // r.getValue(): enterDepth → peekU8 → readU8 (ValueSerializer.scala:396-411)
     // CheckV6Type(v) (:232) runs on the complete value, after its frame returned.
     if (violatesCheckV6Type(parsed.tpe)) {
       throw new SValueParseError(
@@ -351,7 +352,7 @@ function checkStypeToRType(t: SType): void {
  * Mirrors sigma-rust `ergotree-ir/src/serialization/data.rs:196` where the
  * same version check is `r.tree_version() >= ErgoTreeVersion::V3`.
  */
-export function parseSValue(t: SType, treeVersion: number, r: ByteReader): SValue {
+export function parseSValue(t: SType, treeVersion: number, r: ByteReader, valDefTypes?: Map<number, SType>): SValue {
   // MaxTreeDepth bound (consensus) — mirrors the JVM `CoreByteReader.level`:
   // `CoreDataSerializer.deserialize` does `r.level = depth + 1` at the top of
   // EVERY data-value call and `r.level = r.level - 1` at the bottom
@@ -370,7 +371,7 @@ export function parseSValue(t: SType, treeVersion: number, r: ByteReader): SValu
   // CoreDataSerializer.scala:148): a throw that a soft-fork degrade catches leaves it
   // raised (facts/ergoscript-wire.md, "Reader depth after a degrade").
   r.enterDepth()
-  const value = parseSValueBody(t, treeVersion, r)
+  const value = parseSValueBody(t, treeVersion, r, valDefTypes)
   r.exitDepth()
   return value
 }
@@ -381,7 +382,7 @@ export function parseSValue(t: SType, treeVersion: number, r: ByteReader): SValu
  * every `switch` arm (including the early-returning ones) without repeating
  * the exit per arm.
  */
-function parseSValueBody(t: SType, treeVersion: number, r: ByteReader): SValue {
+function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTypes?: Map<number, SType>): SValue {
   switch (t.tag) {
     case 'SBoolean':
       // sigma-rust: `Literal::Boolean(r.get_u8()? != 0)`. Any nonzero byte
@@ -518,7 +519,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader): SValue {
       if (t.elem.tag !== 'STuple' || t.elem.items.length === 2) checkStypeToRType(t.elem)
       const items: SValue[] = new Array(len)
       for (let i = 0; i < len; i++) {
-        items[i] = parseSValue(t.elem, treeVersion, r)
+        items[i] = parseSValue(t.elem, treeVersion, r, valDefTypes)
       }
       return fromData(t.elem, items)
     }
@@ -547,7 +548,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader): SValue {
       // nonzero-noncanonical tag does not byte-round-trip — same on the JVM.
       const tag = r.readU8()
       if (tag !== 0) {
-        const inner = parseSValue(t.elem, treeVersion, r)
+        const inner = parseSValue(t.elem, treeVersion, r, valDefTypes)
         return { kind: 'Option', elem: t.elem, value: inner }
       }
       return { kind: 'Option', elem: t.elem, value: null }
@@ -563,7 +564,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader): SValue {
       // `elem: SANY_JVM` and the plain class over `Object[]`.
       const items: SValue[] = new Array(t.items.length)
       for (let i = 0; i < t.items.length; i++) {
-        items[i] = parseSValue(t.items[i]!, treeVersion, r)
+        items[i] = parseSValue(t.items[i]!, treeVersion, r, valDefTypes)
       }
       if (t.items.length === 2) return { kind: 'Tuple', items }
       return tupleColl(items)
@@ -631,7 +632,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader): SValue {
       // bare `parseTree`. It returns the tree's span as received. The same helper is
       // consumed by `@ergots/transaction`'s ErgoBoxCandidate codec, so the box's tree
       // grammar lives in one place.
-      const ergoTreeBytes = parseErgoTreeBytes(r)
+      const ergoTreeBytes = parseErgoTreeBytes(r, valDefTypes)
 
       // --- creation_height (VLQ; rejects > Int.MaxValue (2^31-1) to match the
       //     JVM consensus reader `r.getUIntExact` (ErgoBoxCandidate.scala:195) =
@@ -675,7 +676,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader): SValue {
       // raw u8 count, then per register the id (a seventh rejects when reached), the
       // Const/Tuple value (opaqueBytes for the Tuple-Expr form), then the rule-1019
       // CheckV6Type check, all under the threaded treeVersion.
-      const registers = parseAdditionalRegisters(r, treeVersion)
+      const registers = parseAdditionalRegisters(r, treeVersion, valDefTypes)
 
       // Restore the enclosing window: the candidate span ends with the
       // registers; txId/index sit OUTSIDE it — mirrors the
