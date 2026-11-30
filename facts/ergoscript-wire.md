@@ -73,8 +73,8 @@ type ErgoTree, TreeHeader
 Reader-based readers factored out of the `SBox` data parser (`parse-svalue.ts`, `case 'SBox'`) and forwarded top-level from the package index so `@ergots/transaction`'s ErgoBoxCandidate codec consumes the box-body grammar from ONE place rather than re-deriving the ergoTree-length / register-section layout. Both operate on a shared `ByteReader` and advance the cursor in place.
 
 ```ts
-parseErgoTreeBytes(r: ByteReader): Uint8Array
-parseAdditionalRegisters(r: ByteReader, treeVersion: number): AdditionalRegisters
+parseErgoTreeBytes(r: ByteReader, valDefTypes?: Map<number, SType>): Uint8Array
+parseAdditionalRegisters(r: ByteReader, treeVersion: number, valDefTypes?: Map<number, SType>): AdditionalRegisters
 type AdditionalRegisters = Record<number, { tpe: SType; value: SValue; opaqueBytes?: Uint8Array } | undefined>
 ```
 
