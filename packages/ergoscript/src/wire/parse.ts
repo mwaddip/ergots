@@ -165,7 +165,7 @@ export function parseExpr(
   if (opcode <= OP.LAST_CONSTANT_CODE) {
     // A constant's only construction check, ConstantNode's require (values.scala:342), holds for
     // every parsed value.
-    expr = parseConstFromByte(opcode, treeVersion, r)
+    expr = parseConstFromByte(opcode, treeVersion, r, valDefTypes)
   } else {
     expr = exprParserFor(opcode)(r, constantTypes, constantValues, valDefTypes, treeVersion)
     // The JVM builds the node as its serializer's parse returns, before the level is lowered

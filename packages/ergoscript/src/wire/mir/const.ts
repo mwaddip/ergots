@@ -22,7 +22,7 @@
  *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/serialization/expr.rs:88-93
  */
 
-import type { Const } from '../../mir/types'
+import type { Const, SType } from '../../mir/types'
 import { ByteReader, ByteWriter } from '@ergots/scorex'
 import { parseSTypeWithFirstByte } from '../parse-stype'
 import { serializeSType } from '../serialize-stype'
@@ -41,9 +41,14 @@ import { serializeSValue } from '../serialize-svalue'
  * F5 batch 1, 2026-06-08 — the default-to-0 form was a threading-class
  * landmine that silently parsed nested constants at v0).
  */
-export function parseConstFromByte(firstByte: number, treeVersion: number, r: ByteReader): Const {
+export function parseConstFromByte(
+  firstByte: number,
+  treeVersion: number,
+  r: ByteReader,
+  valDefTypes?: Map<number, SType>
+): Const {
   const tpe = parseSTypeWithFirstByte(firstByte, r, treeVersion)
-  const value = parseSValue(tpe, treeVersion, r)
+  const value = parseSValue(tpe, treeVersion, r, valDefTypes)
   return { tag: 'Const', tpe, value }
 }
 

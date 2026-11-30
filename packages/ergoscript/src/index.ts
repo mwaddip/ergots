@@ -55,7 +55,7 @@ export { tupleColl } from './coll/build'
 // ErgoTree envelope (e.g. the `tools/mainnet-validate` harness reading
 // per-output `ErgoBox::sigma_serialize` bytes from the shim, and per-input
 // ContextExtension Constant bytes). The function shape matches the facts/
-// contract: `parseSValue(tpe, treeVersion, r)` / `serializeSValue(tpe, v,
+// contract: `parseSValue(tpe, treeVersion, r, valDefTypes?)` / `serializeSValue(tpe, v,
 // treeVersion, w)`. Once the package publishes, these will likely move
 // behind a `/wire` subpath export (see facts/ergoscript-wire.md note).
 export { parseSValue, SValueParseError } from './wire/parse-svalue'
@@ -67,7 +67,7 @@ export { serializeSValue, SValueSerializeError } from './wire/serialize-svalue'
 // place rather than being re-derived across packages.
 //   - parseErgoTreeBytes(r): consume one ergoTree under the box rules (rule
 //     1001 included, as the JVM box parser), return its span as received.
-//   - parseAdditionalRegisters(r, treeVersion): u8 count + per-register Expr.
+//   - parseAdditionalRegisters(r, treeVersion, valDefTypes?): u8 count + per-register Expr.
 export { parseErgoTreeBytes } from './wire/ergo-tree'
 export { parseAdditionalRegisters } from './wire/parse-svalue'
 export type { AdditionalRegisters } from './wire/parse-svalue'
