@@ -22,7 +22,7 @@
  *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/serialization/expr.rs:88-93
  */
 
-import type { Const } from '../../mir/types'
+import type { Const, SType } from '../../mir/types'
 import { ByteReader, ByteWriter } from '@ergots/scorex'
 import { parseSTypeWithFirstByte } from '../parse-stype'
 import { serializeSType } from '../serialize-stype'
