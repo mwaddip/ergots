@@ -138,7 +138,7 @@ export function parseBoxCandidate(
   // through the thread-local context). The version decides a verdict here: an
   // R4 holding an empty Coll[Int => Int] parses at 3 and fails its type read
   // below 3 (rule 1018).
-  const parsedRegisters = parseAdditionalRegisters(r, treeVersion);
+  const parsedRegisters = parseAdditionalRegisters(r, treeVersion, valDefTypes);
 
   // Restore the enclosing window on the SUCCESS path only (the candidate span
   // ends here; anything after — the txId/index in a full ErgoBox, or the next
