@@ -1,7 +1,7 @@
 import { ByteWriter } from '@ergots/scorex';
 import { boxBytesOf, serializeSType, sValueStructuralEq } from '@ergots/ergoscript';
 import type { ErgoBox, SType, SValue, ContextExtension } from '@ergots/ergoscript';
-import type { ErgoBoxCandidate } from '../types';
+import type { ErgoBoxCandidate, ErgoLikeTransaction } from '../types';
 import { bytesEqual } from './_bytes';
 
 // --- Storage rent (expired-box / demurrage) ------------------------------
@@ -22,6 +22,109 @@ const STORAGE_PERIOD = 1_051_200;   // StoragePeriod: Int
 const STORAGE_INDEX_VAR_ID = 127;   // StorageIndexVarId: Byte = Byte.MaxValue
 /** StorageContractCost: what a storage-rent input costs, in block-cost units. */
 export const STORAGE_CONTRACT_COST = 50;
+/** Activation height of consensus rule 125 `txRentDistinctOutputs` (ergo v6.0.11 ValidationRules.scala:275). */
+export const STORAGE_RENT_DISTINCT_OUTPUTS_ACTIVATION_HEIGHT = 1_885_000;
+
+/** Numeric value of a JVM boxed primitive integral (`Byte`, `Short`, `Int`, `Long`); `null` otherwise. */
+function boxedIntegralValue(v: SValue): bigint | null {
+  switch (v.kind) {
+    case 'Byte':
+    case 'Short':
+    case 'Int':
+      return BigInt(v.value);
+    case 'Long':
+      return v.value;
+    default:
+      return null;
+  }
+}
+
+/**
+ * Normalize an SType to its JVM `RType` equivalence class for `CollOverArray.tItem`
+ * comparison (`CoreDataSerializer.scala:176-182`: non-pair tuples erase to `AnyType`).
+ */
+function normalizeJvmRType(tpe: SType): SType {
+  switch (tpe.tag) {
+    case 'SColl':
+      return { tag: 'SColl', elem: normalizeJvmRType(tpe.elem) };
+    case 'SOption':
+      return { tag: 'SOption', elem: normalizeJvmRType(tpe.elem) };
+    case 'STuple':
+      if (tpe.items.length === 2) {
+        return {
+          tag: 'STuple',
+          items: [normalizeJvmRType(tpe.items[0]!), normalizeJvmRType(tpe.items[1]!)],
+        };
+      }
+      return { tag: 'SAny' };
+    default:
+      return tpe;
+  }
+}
+
+/**
+ * Scala `BoxesRunTime.equals` semantics for `ConstantNode.value` as used by
+ * `indices.distinct.size == indices.size` in `ErgoTransaction.rentOutputIndicesDistinct`
+ * (ErgoTransaction.scala:467-476):
+ * - Boxed JVM integral primitives (`Byte`, `Short`, `Int`, `Long`) compare equal whenever
+ *   their numeric values match (e.g. `Byte(0) == Short(0) == Int(0) == Long(0L)`).
+ * - `BigInt` (`CBigInt`) is not a `java.lang.Number` and never equals a primitive integral.
+ * - `Coll` checks JVM `tItem` equivalence (`CollsOverArrays.scala:142`) before comparing
+ *   items element-wise, so `Coll[Byte]()` != `Coll[Int]()`.
+ * - `Tuple` and `Option` compare element-wise under the same boxed equality (`None == None`).
+ * - All other values fall back to structural value equality (`sValueStructuralEq`).
+ */
+function scalaBoxedValueEquals(a: SValue, b: SValue): boolean {
+  const ai = boxedIntegralValue(a);
+  const bi = boxedIntegralValue(b);
+  if (ai !== null || bi !== null) {
+    return ai !== null && bi !== null && ai === bi;
+  }
+  if (a.kind === 'Coll' && b.kind === 'Coll') {
+    if (!bytesEqual(typeBytes(normalizeJvmRType(a.elem)), typeBytes(normalizeJvmRType(b.elem)))) {
+      return false;
+    }
+    if (a.items.length !== b.items.length) return false;
+    for (let i = 0; i < a.items.length; i++) {
+      if (!scalaBoxedValueEquals(a.items[i]!, b.items[i]!)) return false;
+    }
+    return true;
+  }
+  if (a.kind === 'Tuple' && b.kind === 'Tuple') {
+    if (a.items.length !== b.items.length) return false;
+    for (let i = 0; i < a.items.length; i++) {
+      if (!scalaBoxedValueEquals(a.items[i]!, b.items[i]!)) return false;
+    }
+    return true;
+  }
+  if (a.kind === 'Option' && b.kind === 'Option') {
+    if (a.value === null || b.value === null) return a.value === b.value;
+    return scalaBoxedValueEquals(a.value, b.value);
+  }
+  return sValueStructuralEq(a, b);
+}
+
+/**
+ * Consensus rule 125 `txRentDistinctOutputs` (ergo v6.0.11 `ErgoTransaction.scala:447-476`):
+ * from `STORAGE_RENT_DISTINCT_OUTPUTS_ACTIVATION_HEIGHT` onward, every context-extension var 127
+ * value present across `tx.inputs` (regardless of whether the input takes the storage-rent branch)
+ * must be pairwise distinct under Scala `BoxesRunTime.equals`.
+ */
+export function rentOutputIndicesDistinct(tx: ErgoLikeTransaction, blockHeight: number): boolean {
+  if ((blockHeight | 0) < STORAGE_RENT_DISTINCT_OUTPUTS_ACTIVATION_HEIGHT) {
+    return true;
+  }
+  const seen: SValue[] = [];
+  for (let i = 0; i < tx.inputs.length; i++) {
+    const entry = tx.inputs[i]!.spendingProof.contextExtension.values.get(STORAGE_INDEX_VAR_ID);
+    if (entry === undefined) continue;
+    for (let j = 0; j < seen.length; j++) {
+      if (scalaBoxedValueEquals(seen[j]!, entry.value)) return false;
+    }
+    seen.push(entry.value);
+  }
+  return true;
+}
 
 /**
  * The rent branch of `ErgoInterpreter.verify` (`:66-87`). Returns `null` when the

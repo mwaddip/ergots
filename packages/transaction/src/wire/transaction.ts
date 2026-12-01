@@ -101,7 +101,8 @@ export function parseTransactionFromReader(
   // inputs — VLQ count, then each Input.
   // TxIoVec requires [1, i16::MAX=32767] (ergotree-ir/src/chain/context.rs:23);
   // `get_u16` gates at u16::MAX then `new_from_vec` rejects 0 and >32767.
-  // We mirror the rejection BEFORE the loop so we fail fast without allocating.
+  // Push incrementally so a truncated buffer with a large declared count fails
+  // fast on the first short read without upfront array allocation.
   const nIn = r.readVlqU();
   if (nIn < 1 || nIn > TX_IO_MAX) {
     throw new TxParseError(
@@ -109,7 +110,10 @@ export function parseTransactionFromReader(
       'count-out-of-range',
     );
   }
-  const inputs = Array.from({ length: nIn }, () => parseInput(r, versions.ergoTree, store));
+  const inputs: ReturnType<typeof parseInput>[] = [];
+  for (let i = 0; i < nIn; i++) {
+    inputs.push(parseInput(r, versions.ergoTree, store));
+  }
 
   // data-inputs — VLQ count, then each DataInput.
   // sigma-rust uses `BoundedVec::opt_empty_vec`: 0 → None (allowed), otherwise [1, 32767].
@@ -120,7 +124,10 @@ export function parseTransactionFromReader(
       'count-out-of-range',
     );
   }
-  const dataInputs = Array.from({ length: nData }, () => parseDataInput(r));
+  const dataInputs: ReturnType<typeof parseDataInput>[] = [];
+  for (let i = 0; i < nData; i++) {
+    dataInputs.push(parseDataInput(r));
+  }
 
   // distinct token-id table — VLQ count (`get_u32`) bounded by MAX_DISTINCT_TOKENS,
   // then `nTokens` raw 32-byte ids in first-seen order.
@@ -137,7 +144,10 @@ export function parseTransactionFromReader(
       'count-out-of-range',
     );
   }
-  const tokenTable = Array.from({ length: nTokens }, () => r.readBytes(32));
+  const tokenTable: Uint8Array[] = [];
+  for (let i = 0; i < nTokens; i++) {
+    tokenTable.push(r.readBytes(32));
+  }
 
   // outputs — VLQ count, then each candidate body resolving token indices
   // against `tokenTable`. TxIoVec requires [1, i16::MAX=32767].
@@ -148,7 +158,10 @@ export function parseTransactionFromReader(
       'count-out-of-range',
     );
   }
-  const outputCandidates = Array.from({ length: nOut }, () => parseBoxCandidate(r, tokenTable, versions.ergoTree, store));
+  const outputCandidates: ReturnType<typeof parseBoxCandidate>[] = [];
+  for (let i = 0; i < nOut; i++) {
+    outputCandidates.push(parseBoxCandidate(r, tokenTable, versions.ergoTree, store));
+  }
 
   // ergo-core ErgoTransaction.serializedId is eager (ErgoTransaction.scala:68): constructing the parsed
   // transaction re-encodes every output tree (bytesToSign), so one that parses but cannot be written
