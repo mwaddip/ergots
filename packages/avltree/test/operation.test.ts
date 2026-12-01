@@ -147,13 +147,14 @@ describe('updateFn — UpdateLongBy', () => {
     })
   })
 
-  it('AVL-02: fails (does not throw) when present value is longer than 8 bytes', () => {
+  it('AVL-04: reads the first 8 BE bytes when present value is longer than 8 bytes (scrypto/Rust parity)', () => {
     const op: Operation = { tag: 'UpdateLongBy', key, delta: 1n }
-    const existing = new Uint8Array(9) // 9-byte value in a variable-length tree
-    expect(updateFn(op, existing)).toEqual({
-      ok: false,
-      reason: 'invalid-long-value-length',
-    })
+    const existing = new Uint8Array([0, 0, 0, 0, 0, 0, 0, 5, 0xaa]) // 9-byte value in a variable-length tree
+    const r = updateFn(op, existing)
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      expect(Array.from(r.newValue!)).toEqual([0, 0, 0, 0, 0, 0, 0, 6])
+    }
   })
 })
 

@@ -19,7 +19,7 @@ import { byteColl } from './_coll'
 import { GROUP_GENERATOR_BYTES } from './_group-generator'
 import type { SValue } from '../mir/types'
 import type { Header } from '@ergots/scorex'
-import { verifyAutolykosV2, AutolykosV1NotSupportedError } from '@ergots/scorex'
+import { verifyAutolykosV2, AutolykosV1NotSupportedError, PowZeroTargetError } from '@ergots/scorex'
 
 /** Pattern A cost charged by every SHeader accessor. Source: sheader.rs:16-113. */
 const ACCESSOR_COST = 10
@@ -305,6 +305,13 @@ export function evalSHeaderCheckPow(
       throw new EvalError(
         'SHeader.checkPow: Autolykos v1 PoW verification is not implemented (mirrors sigma-rust)',
         'autolykos-v1-not-supported',
+      )
+    }
+    if (e instanceof PowZeroTargetError) {
+      throw new EvalError(
+        'SHeader.checkPow: division by zero (decoded nBits difficulty is 0)',
+        'arith-overflow',
+        { cause: e },
       )
     }
     throw e  // re-throw unexpected errors unwrapped

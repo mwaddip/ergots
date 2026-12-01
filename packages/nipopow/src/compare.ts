@@ -78,30 +78,38 @@ export function compareProofs(a: Uint8Array, b: Uint8Array, opts: DifficultyPara
 // Internal: is_better_than
 // ─────────────────────────────────────────────────────────────────────────────
 
+const I32_MAX = 0x7fffffff;
+
 function isBetterThan(a: NipopowProof, b: NipopowProof, epochLength: number, useLastEpochs: number): boolean {
-  const aValid = isValid(a, epochLength, useLastEpochs);
-  const bValid = isValid(b, epochLength, useLastEpochs);
+  try {
+    const aValid = isValid(a, epochLength, useLastEpochs);
+    const bValid = isValid(b, epochLength, useLastEpochs);
 
-  // If neither is valid, neither is better.
-  if (!aValid && !bValid) return false;
-  // If only one is valid, the valid one is better.
-  if (!aValid || !bValid) return aValid;
+    // If neither is valid, neither is better.
+    if (!aValid && !bValid) return false;
+    // If only one is valid, the valid one is better.
+    if (!aValid || !bValid) return aValid;
 
-  // Both valid: find LCA then compare best_arg scores.
-  const aChain = headersChain(a);
-  const bChain = headersChain(b);
+    // Both valid: find LCA then compare best_arg scores.
+    const aChain = headersChain(a);
+    const bChain = headersChain(b);
 
-  const lca = lowestCommonAncestor(aChain, bChain);
-  if (lca === null) return false;
+    const lca = lowestCommonAncestor(aChain, bChain);
+    if (lca === null) return false;
 
-  const lcaHeight = lca.height;
-  const aAbove = aChain.filter(h => h.height > lcaHeight);
-  const bAbove = bChain.filter(h => h.height > lcaHeight);
+    const lcaHeight = lca.height;
+    const aAbove = aChain.filter(h => h.height > lcaHeight);
+    const bAbove = bChain.filter(h => h.height > lcaHeight);
 
-  const scoreA = bestArg(aAbove, a.m);
-  const scoreB = bestArg(bAbove, a.m); // sigma-rust uses self.m (a.m) for both sides
+    const scoreA = bestArg(aAbove, a.m);
+    const scoreB = bestArg(bAbove, a.m); // sigma-rust uses self.m (a.m) for both sides
 
-  return scoreA > scoreB;
+    return compareBestArg(scoreA, scoreB) > 0;
+  } catch {
+    // Matches JVM NipopowProof.isBetterThan (NipopowProof.scala:53-67), which
+    // catches Throwable (e.g. ArithmeticException on decoded nBits == 0) -> false.
+    return false;
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -110,25 +118,21 @@ function isBetterThan(a: NipopowProof, b: NipopowProof, epochLength: number, use
 
 /**
  * Mirrors JVM NipopowProof::is_valid (NipopowProof.scala:74-75):
- *   has_valid_connections() && has_valid_heights() && has_valid_proofs() &&
- *   has_valid_difficulty_headers()
- *
- * has_valid_proofs() runs checkInterlinksProof on every PoPowHeader. Closes
- * Codex audit Finding #2: compareProofs previously skipped the interlink-
- * Merkle-proof check, so it scored proofs with invalid interlinks proofs as
- * if they were valid. Now mirrors JVM is_better_than: invalid proofs
- * are NOT comparable; if one is invalid, the valid one "wins"; both invalid
- * returns false.
- *
- * has_valid_difficulty_headers() is the fourth conjunct (JVM NipopowProof.scala:75).
- * It gates continuous-mode proofs against missing difficulty-recalculation headers.
- * Non-continuous proofs (continuous = false) pass immediately.
- *
- * NOT checked (also matches JVM/sigma-rust): PoW. Callers that need PoW
- * enforcement should run verifyProof on each raw-bytes proof BEFORE calling
- * compareProofs.
+ *   PoPowParams.isValid(m, k) && has_valid_connections() && has_valid_heights() &&
+ *   has_valid_proofs() && has_valid_difficulty_headers()
  */
 function isValid(proof: NipopowProof, epochLength: number, useLastEpochs: number): boolean {
+  if (
+    !Number.isInteger(proof.m) ||
+    !Number.isInteger(proof.k) ||
+    proof.m < 1 ||
+    proof.k < 1 ||
+    proof.m > I32_MAX ||
+    proof.k > I32_MAX ||
+    proof.m + proof.k > I32_MAX
+  ) {
+    return false;
+  }
   if (!hasValidConnections(proof, useLastEpochs)) return false;
   if (!hasValidHeights(proof)) return false;
   for (const ph of [proof.suffixHead, ...proof.prefix]) {
@@ -205,46 +209,78 @@ function lowestCommonAncestor(left: Header[], right: Header[]): Header | null {
 // Internal: best_arg
 // ─────────────────────────────────────────────────────────────────────────────
 
+interface BestArgScore {
+  level: number;
+  count: number;
+}
+
+/**
+ * Exact comparison of `2^a.level * a.count` vs `2^b.level * b.count` without
+ * allocating huge BigInts when a header reaches `Int.MaxValue` level (e.g.
+ * hit == 0). Counts are bounded by JS safe integers (`< 2^53`), so any level
+ * gap >= 53 immediately decides the larger score.
+ */
+function compareBestArg(a: BestArgScore, b: BestArgScore): number {
+  if (a.count === 0 && b.count === 0) return 0;
+  if (a.count === 0) return -1;
+  if (b.count === 0) return 1;
+  if (a.level === b.level) {
+    return a.count < b.count ? -1 : a.count > b.count ? 1 : 0;
+  }
+  if (a.level > b.level) {
+    const diff = a.level - b.level;
+    if (diff >= 53) return 1;
+    const lhs = BigInt(a.count) << BigInt(diff);
+    const rhs = BigInt(b.count);
+    return lhs < rhs ? -1 : lhs > rhs ? 1 : 0;
+  }
+  const diff = b.level - a.level;
+  if (diff >= 53) return -1;
+  const lhs = BigInt(a.count);
+  const rhs = BigInt(b.count) << BigInt(diff);
+  return lhs < rhs ? -1 : lhs > rhs ? 1 : 0;
+}
+
 /**
  * Compute the best-arg score for a chain of headers.
  *
- * KMZ17 §4.3 Algorithm 4 (pseudo-code):
+ * KMZ17 §4.3 Algorithm 4:
  *   M ← {μ : |π↑μ{b:}| ≥ m} ∪ {0}
  *   return max_{μ∈M} {2^μ · |π↑μ{b:}|}
  *
- * Mirrors sigma-rust NipopowAlgos::best_arg.
- * Uses BigInt for the score to avoid overflow at high levels.
+ * Precomputes `maxLevelOf(h)` once per header and evaluates only the distinct
+ * positive levels <= maxValidLevel (where count >= m), avoiding both redundant
+ * Autolykos hashing and O(Int.MaxValue) loops / BigInt blowup if a header has
+ * level Int.MaxValue.
  */
-function bestArg(chain: Header[], m: number): bigint {
-  // Initial accumulator: level 0, size = all headers
-  const acc: Array<[number, number]> = [[0, chain.length]];
+function bestArg(chain: Header[], m: number): BestArgScore {
+  let best: BestArgScore = { level: 0, count: chain.length };
 
-  let level = 1;
-  for (;;) {
-    // NOTE: sigma-rust's best_arg casts max_level_of's i32 to u32 before
-    // comparing >= level. A negative i32 wraps to a huge u32, passing the
-    // check for every level. We use signed comparison here — equivalent on
-    // all reachable inputs because a negative max_level_of requires hit > ORDER
-    // (~2^-128 probability per header) AND any such header would have failed
-    // PoW validation before reaching compareProofs. The signed semantics are
-    // arguably more correct: KMZ17 §4.3 specifies the algorithm semantically,
-    // not the Rust casting artifact.
-    const args = chain.filter(h => maxLevelOf(h) >= level);
-    if (args.length >= m) {
-      // Prepend to accumulator (sigma-rust does acc.insert(0, ...))
-      acc.unshift([level, args.length]);
-      level++;
-    } else {
-      break;
+  // Evaluate maxLevelOf once per header (also preserves JVM evaluation of every
+  // header on level=1, e.g. surfacing PowZeroTargetError if any header has nBits=0).
+  const posLevels: number[] = [];
+  for (const h of chain) {
+    const lvl = maxLevelOf(h);
+    if (lvl >= 1) posLevels.push(lvl);
+  }
+
+  if (posLevels.length < m) return best;
+
+  posLevels.sort((a, b) => b - a);
+  const maxValidLevel = posLevels[m - 1]!;
+
+  for (let i = 0; i < posLevels.length; i++) {
+    const lvl = posLevels[i]!;
+    if (lvl > maxValidLevel) continue;
+    // Wait until the last element of a tie run so `i + 1` is the full count of
+    // headers with level >= lvl.
+    if (i + 1 < posLevels.length && posLevels[i + 1] === lvl) continue;
+    const candidate: BestArgScore = { level: lvl, count: i + 1 };
+    if (compareBestArg(candidate, best) > 0) {
+      best = candidate;
     }
   }
 
-  // Score = max over acc of 2^level * count
-  let best = 0n;
-  for (const [lvl, cnt] of acc) {
-    const score = (2n ** BigInt(lvl)) * BigInt(cnt);
-    if (score > best) best = score;
-  }
   return best;
 }
 

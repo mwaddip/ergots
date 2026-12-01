@@ -84,6 +84,8 @@ export interface NipopowProof {
 const MAX_PROOF_BYTES = 2_000_000;
 /** Upper bound matching sigma-rust MAX_NIPOPOW_PROOF_ELEMENTS = 20_000. */
 const MAX_ELEMENTS = 20_000;
+/** JVM PoPowParams.isValid signed Int.MaxValue cap for m, k, and m + k. */
+const I32_MAX = 0x7fffffff;
 
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -111,20 +113,19 @@ export function parseProof(bytes: Uint8Array): NipopowProof {
   try {
     // m: VLQ u32 (plain unsigned)
     const m = readVlqU32(r, 'm');
-    // NIP-03: m=0 is invalid (m is the minimum superchain-length parameter; m<=0
-    // produces a non-terminating loop in compareProofs' bestArg). The facts file
-    // declares m>0 as a type invariant; we enforce it at parse time so downstream
-    // code (verifier, comparer) can rely on it without re-checking.
-    if (m === 0) {
-      throw new ProofParseError('m must be > 0', 'invalid-m');
+    // NIP-03 / JVM PoPowParams.isValid: m must be in [1, Int.MaxValue].
+    if (m === 0 || m > I32_MAX) {
+      throw new ProofParseError(`m must be in [1, ${I32_MAX}], got ${m}`, 'invalid-m');
     }
 
     // k: VLQ u32 (plain unsigned)
     const k = readVlqU32(r, 'k');
-    // NIP-04: k=0 is invalid (k is the suffix-length parameter; facts/nipopow.md
-    // declares it as `> 0` type invariant).
-    if (k === 0) {
-      throw new ProofParseError('k must be > 0', 'invalid-k');
+    // NIP-04 / JVM PoPowParams.isValid: k must be in [1, Int.MaxValue] and m + k <= Int.MaxValue.
+    if (k === 0 || k > I32_MAX) {
+      throw new ProofParseError(`k must be in [1, ${I32_MAX}], got ${k}`, 'invalid-k');
+    }
+    if (m + k > I32_MAX) {
+      throw new ProofParseError(`m + k must be <= ${I32_MAX}, got ${m + k}`, 'invalid-mk');
     }
 
     // prefix_length: VLQ u32

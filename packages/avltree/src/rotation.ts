@@ -160,6 +160,8 @@ export function doubleRightRotate(node: InternalNode): InternalNode {
 function balanceReassign(rootBalance: Balance): [Balance, Balance] {
   if (rootBalance === 0) return [0, 0]
   if (rootBalance === -1) return [0, 1]
-  // rootBalance === 1
-  return [-1, 0]
+  if (rootBalance === 1) return [-1, 0]
+  throw new RangeError(
+    `doubleRotate: invalid promoted root balance ${rootBalance} (expected -1, 0, or 1)`,
+  )
 }

@@ -40,8 +40,9 @@ export interface PoPowHeader {
 
 const BLOCK_ID_LEN = 32;
 const MAX_HEADER_BYTES = 10_000;
-// Protocol bound: ⌊log₂(height)⌋ + 1 ≤ 33 at height 2^32. 64 gives headroom.
-const MAX_INTERLINKS = 64;
+// Extension interlink packing encodes first-position indices in a single byte
+// (0..255), so a PoPowHeader can legitimately carry up to 256 interlinks.
+const MAX_INTERLINKS = 256;
 const MAX_PROOF_BYTES = 1_000_000;
 
 

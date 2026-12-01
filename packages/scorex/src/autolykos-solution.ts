@@ -77,6 +77,9 @@ export function serializeAutolykosSolution(s: AutolykosSolution, version: number
     // Autolykos v1: write powOnetimePk, nonce, d_len, d_bytes
     if (!s.powOnetimePk) throw new Error('AutolykosSolution v1: powOnetimePk is required');
     if (s.powDistance === null) throw new Error('AutolykosSolution v1: powDistance is required');
+    if (s.powDistance < 0n) {
+      throw new RangeError(`AutolykosSolution v1: powDistance must be non-negative, got ${s.powDistance}`);
+    }
     writeFixed(w, s.powOnetimePk, EC_POINT_LEN, 'powOnetimePk');
     writeFixed(w, s.nonce, NONCE_LEN, 'nonce');
     // Encode powDistance as big-endian bytes, minimal length.

@@ -109,6 +109,8 @@ export class VerifierCore {
   private readonly negInfKey: Uint8Array
   /** +inf sentinel key (0xFF × config.keyLength). Op keys must sort STRICTLY below. */
   private readonly posInfKey: Uint8Array
+  /** Configured fixed value length, or null for variable-length values. */
+  private readonly valueLengthOpt: number | null
 
   /**
    * Verifier traversal state — proof-byte cursor (directionsIndex), deepest
@@ -144,6 +146,7 @@ export class VerifierCore {
     this.proof = proof
     this.negInfKey = new Uint8Array(config.keyLength)
     this.posInfKey = new Uint8Array(config.keyLength).fill(0xff)
+    this.valueLengthOpt = config.valueLengthOpt
     // Rust struct init (lines 66-74 @568e7c3): directions_index=0, last_right_step=0,
     // replay_index=0. We replicate the same triple-zero init; directionsIndex
     // is set to the post-tree byte position after parseProofPackedTree below.
@@ -337,7 +340,7 @@ export class VerifierCore {
     //   let (new_root_node, _, height_increased, to_delete, old_value) =
     //       self.modify_helper(root_node, &key, operation)?;
     const callbacks = this.buildCallbacks(onLeaf)
-    const modifyResult = modifyHelper(this.root, op, callbacks)
+    const modifyResult = modifyHelper(this.root, op, callbacks, this.valueLengthOpt)
     if (!modifyResult.ok) {
       // Rust lines 205-208 @568e7c3: on Err from return_result_of_one_operation,
       // root=None and height=0. Mirror that poisoning.
@@ -379,7 +382,7 @@ export class VerifierCore {
       // heightDelta=0, so the result is identical either way; but for
       // source-fidelity we explicitly use only deleteResult.heightDelta here.
       this.root = deleteResult.newSubtreeRoot
-      this.height = Math.max(0, this.height + deleteResult.heightDelta)
+      this.height = this.height + deleteResult.heightDelta
       // Modify returns the oldValue in the to_delete case (Rust line 328 @568e7c3:
       // `(r_node.clone(), false, false, true, Some(r.value))`) — surface that
       // to the caller. deleteHelper's oldValue is always null in the wrapped
@@ -391,31 +394,40 @@ export class VerifierCore {
     //   if height_increased { self.tree().height += 1; }
     //   self.tree().root = Some(new_root_node);
     this.root = modifyResult.newSubtreeRoot
-    this.height = Math.max(0, this.height + modifyResult.heightDelta)
+    this.height = this.height + modifyResult.heightDelta
     return modifyResult.oldValue
   }
 
   /**
    * Compute the current digest: 32-byte blake2b root label || 1-byte height.
-   * Mirrors Rust authenticated_tree_ops.rs::digest (lines 133-149 @568e7c3).
+   * Mirrors Rust authenticated_tree_ops.rs::digest (lines 133-149 @568e7c3)
+   * and JVM scrypto AuthenticatedTreeOps.digest (`require(height >= 0 && height < 256)`).
    *
-   * Returns `null` when the tree is poisoned (root === null). Returning null
-   * (rather than a sentinel value or throwing) lets the wrapper layer
-   * propagate proof-failure as a top-level null cleanly.
-   *
-   * The Rust source clamps height to 255 (line 144 @568e7c3: `this.tree.height as u8`).
-   * We mirror that with `& 0xff` on the height byte. The wrapper layer relies
-   * on this byte matching what the prover produced.
+   * Returns `null` when the tree is poisoned (root === null).
+   * Throws `RangeError` when the tracked height is outside `[0, 255]`, so a
+   * crafted proof that underflows below 0 or overflows past 255 cannot silently
+   * wrap or clamp into a valid-looking digest byte.
    */
   digest(): Uint8Array | null {
     if (this.root === null) return null
-    const rootLabel = label(this.root)
-    const out = new Uint8Array(DIGEST_LENGTH + 1)
-    out.set(rootLabel, 0)
-    // Rust: `buf.put_u8(this.tree.height as u8)` (line 144 @568e7c3). Height should
-    // never exceed 255 in practice (would imply 2^(255/1.4) > 2^177 leaves),
-    // but we mask defensively to mirror the Rust truncation.
-    out[DIGEST_LENGTH] = this.height & 0xff
-    return out
+    return encodeAvlDigest(this.root, this.height)
   }
+}
+
+/**
+ * Internal digest encoder shared by `VerifierCore.digest()` and
+ * `verifyAvlBatchPartial`'s deferred finalization. Throws `RangeError` if
+ * `height` is outside `[0, 255]`.
+ */
+export function encodeAvlDigest(root: AvlNode, height: number): Uint8Array {
+  if (!Number.isInteger(height) || height < 0 || height >= 256) {
+    throw new RangeError(
+      `VerifierCore.digest: tree height ${height} is outside the encodable range 0..255`,
+    )
+  }
+  const rootLabel = label(root)
+  const out = new Uint8Array(DIGEST_LENGTH + 1)
+  out.set(rootLabel, 0)
+  out[DIGEST_LENGTH] = height
+  return out
 }

@@ -32,7 +32,7 @@ import { parseHeader } from '../src/header';
 import { ByteReader } from '../src/reader';
 import { blake2b256 } from '../src/crypto/blake2b256';
 import { hexToBytes, bytesToHex } from './helpers';
-import { PowHitInvalidParamsError } from '../src/errors';
+import { PowHitInvalidParamsError, PowZeroTargetError } from '../src/errors';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -230,12 +230,21 @@ describe('Autolykos v2 — verifyAutolykosV2 full verification', () => {
     const c = realFixtures[0]!;
     const headerBytes = hexToBytes(c.header_bytes_hex);
     const header = parseHeader(new ByteReader(headerBytes));
-    // Extremely low target (huge n_bits difficulty) → no valid PoW can pass
+    // Extremely high non-zero difficulty (decoded > ORDER -> target = 0) → no valid PoW can pass
     const mutated = {
       ...header,
-      nBits: 0x01000000, // target = 0 → always fail
+      nBits: 0x217fffff, // decoded = 0x7fffff << 240 > ORDER -> target = 0
     };
     expect(verifyAutolykosV2(mutated)).toBe(false);
+  });
+
+  test('zero-decoded n_bits throws PowZeroTargetError (JVM ArithmeticException parity)', () => {
+    const c = realFixtures[0]!;
+    const headerBytes = hexToBytes(c.header_bytes_hex);
+    const header = parseHeader(new ByteReader(headerBytes));
+    for (const nBits of [0, 0x01000000, 0x02000000]) {
+      expect(() => verifyAutolykosV2({ ...header, nBits })).toThrow(PowZeroTargetError);
+    }
   });
 
   test('verifyAutolykosV2 throws on version 1 header', () => {

@@ -142,19 +142,33 @@ export function parseGetNipopowProof(body: Uint8Array): GetNipopowProofRequest {
   // header_id: 32 raw bytes (if present)
   let headerId: Uint8Array | null = null;
   if (presentByte === 1) {
-    headerId = readFixed(r, BLOCK_ID_LEN, 'GetNipopowProof.headerId');
+    try {
+      headerId = new Uint8Array(readFixed(r, BLOCK_ID_LEN, 'GetNipopowProof.headerId'));
+    } catch (e) {
+      throw new EnvelopeParseError(
+        `GetNipopowProof: truncated headerId: ${(e as Error).message}`,
+        'truncated',
+      );
+    }
   }
 
-  // future_pad_length: u16 (plain VLQ)
-  let padLen: number;
+  // future_pad_length: u16 (plain VLQ — JVM r.getUShort())
+  let padLenBig: bigint;
   try {
-    padLen = Number(decodeVlqU(r));
+    padLenBig = decodeVlqU(r);
   } catch (e) {
     throw new EnvelopeParseError(
       `GetNipopowProof: failed to read future_pad_length: ${(e as Error).message}`,
       'truncated',
     );
   }
+  if (padLenBig > 0xffffn) {
+    throw new EnvelopeParseError(
+      `GetNipopowProof: future_pad_length ${padLenBig} exceeds u16 max (65535)`,
+      'oversized',
+    );
+  }
+  const padLen = Number(padLenBig);
 
   // Read (and preserve) padding bytes
   let futurePad = new Uint8Array(0);
@@ -271,18 +285,25 @@ export function parseNipopowProofEnvelope(body: Uint8Array): Uint8Array {
       'truncated',
     );
   }
-  const inner = r.readBytes(proofLen).slice();
+  const inner = new Uint8Array(r.readBytes(proofLen));
 
-  // future_pad_length is always present per the wire spec (may be 0).
-  let padLen: number;
+  // future_pad_length is always present per the wire spec (u16 plain VLQ — JVM r.getUShort()).
+  let padLenBig: bigint;
   try {
-    padLen = Number(decodeVlqU(r));
+    padLenBig = decodeVlqU(r);
   } catch (e) {
     throw new EnvelopeParseError(
       `NipopowProof: failed to read future_pad_length: ${(e as Error).message}`,
       'truncated',
     );
   }
+  if (padLenBig > 0xffffn) {
+    throw new EnvelopeParseError(
+      `NipopowProof: future_pad_length ${padLenBig} exceeds u16 max (65535)`,
+      'oversized',
+    );
+  }
+  const padLen = Number(padLenBig);
   if (padLen > r.remaining) {
     throw new EnvelopeParseError(
       `NipopowProof: future_pad_length ${padLen} exceeds remaining body bytes (${r.remaining})`,

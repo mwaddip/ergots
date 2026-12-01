@@ -78,8 +78,8 @@ import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import type { AvlTreeData, SType, SValue } from '../mir/types'
 import { byteColl, classOf, fromArray, type CollValue } from './_coll'
-import { BatchAVLVerifier, verifyAvlBatchPartial } from '@ergots/avltree'
-import type { AvlTreeConfig, Operation } from '@ergots/avltree'
+import { BatchAVLVerifier } from '@ergots/avltree'
+import type { AvlTreeConfig, Operation, VerifyAvlBatchPartialResult } from '@ergots/avltree'
 import {
   avlTreeDataToConfig,
   buildSingleLookupOp,
@@ -412,11 +412,57 @@ function verifyWithShapeRouting(
   proof: Uint8Array,
   config: AvlTreeConfig,
   ops: Operation[]
-): ReturnType<typeof verifyAvlBatchPartial> {
+): VerifyAvlBatchPartialResult | null {
   if (constructShapeBad(data)) return null
   const badIdx = firstShapeBadOpIndex(ops, config)
   const opsToReplay = badIdx === ops.length ? ops : ops.slice(0, badIdx)
-  return verifyAvlBatchPartial(data.digest, proof, config, opsToReplay)
+  try {
+    const v = new BatchAVLVerifier(data.digest, proof, config)
+    if (v.getLastFailReason() !== null) return null
+    const results: (Uint8Array | null)[] = []
+    let opsCompleted = 0
+    for (const op of opsToReplay) {
+      const r = v.performOneOperation(op)
+      if (!r.success) {
+        // An operation failed: JVM poisons the verifier (topNode = None) so
+        // bv.digest returns None without evaluating the height assertion.
+        return { newDigest: data.digest, results, opsCompleted }
+      }
+      results.push(r.value)
+      opsCompleted++
+    }
+    if (badIdx < ops.length) {
+      // A later op had a shape violation: callers discard newDigest and fail
+      // at badIdx, matching JVM where bv.digest returns None.
+      return { newDigest: data.digest, results, opsCompleted }
+    }
+    const newDigest = v.digest()
+    if (newDigest === null) return null
+    return { newDigest, results, opsCompleted }
+  } catch (err) {
+    // Out-of-range tree height on final digest() (height < 0 || height >= 256)
+    // or verifier RangeError aborts script evaluation instead of returning None/false.
+    if (err instanceof RangeError) {
+      throw new EvalError(`SAvlTree: ${err.message}`, 'avl-tree-proof-failed', { cause: err })
+    }
+    throw err
+  }
+}
+
+/**
+ * Read the verifier's final digest, mapping an out-of-range tree height
+ * (`RangeError` when `height < 0 || height >= 256`) to a script-aborting
+ * `EvalError('avl-tree-proof-failed')` to match JVM `AuthenticatedTreeOps.digest`.
+ */
+function readVerifierDigest(verifier: BatchAVLVerifier): Uint8Array | null {
+  try {
+    return verifier.digest()
+  } catch (err) {
+    if (err instanceof RangeError) {
+      throw new EvalError(`SAvlTree: ${err.message}`, 'avl-tree-proof-failed', { cause: err })
+    }
+    throw err
+  }
 }
 
 /** CreateAvlVerifier_Info — PerItemCost(110, 20, 64) on proof byte length. */
@@ -773,7 +819,7 @@ function runForAllModifyOps(
   if (failed || verifier === null) {
     return noneAvlTree()
   }
-  const newDigest = verifier.digest()
+  const newDigest = readVerifierDigest(verifier)
   if (newDigest === null) {
     return noneAvlTree()
   }
@@ -866,7 +912,7 @@ export function evalSAvlTreeRemove(
   if (failed || verifier === null) {
     return noneAvlTree()
   }
-  const newDigest = verifier.digest()
+  const newDigest = readVerifierDigest(verifier)
   if (newDigest === null) {
     return noneAvlTree()
   }

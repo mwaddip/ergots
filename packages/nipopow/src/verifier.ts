@@ -52,7 +52,7 @@ import { parseProof } from './proof.ts';
 import type { NipopowProof } from './proof.ts';
 import { hasValidConnections } from './connections.ts';
 import { hasValidDifficultyHeaders, resolveDifficultyParams } from './difficulty.ts';
-import { verifyAutolykosV2 } from '@ergots/scorex';
+import { verifyAutolykosV2, PowZeroTargetError } from '@ergots/scorex';
 import type { Header } from '@ergots/scorex';
 import type { PoPowHeader } from './popow-header.ts';
 import {
@@ -62,6 +62,9 @@ import {
   verifyBatchMerkleProof,
 } from './merkle.ts';
 import { ProofVerificationError, ProofParseError } from './errors.ts';
+
+/** JVM PoPowParams.isValid signed Int.MaxValue cap for m, k, and m + k. */
+const I32_MAX = 0x7fffffff;
 
 /**
  * Mainnet Autolykos v2 activation height. Below this height, V1 headers are
@@ -154,11 +157,23 @@ export function verifyParsedProof(proof: NipopowProof, opts: VerifyOptions = {})
   // checkInterlinksProof path for that — adding a parallel check here
   // would break the existing sigma-rust-compat "empty+empty vacuously true"
   // semantics for hand-built proofs.
-  if (proof.m <= 0) {
-    throw new ProofVerificationError(`m must be > 0; got ${proof.m}`, 'invalid-m');
+  if (!Number.isInteger(proof.m) || proof.m <= 0 || proof.m > I32_MAX) {
+    throw new ProofVerificationError(
+      `m must be an integer in [1, ${I32_MAX}]; got ${proof.m}`,
+      'invalid-m',
+    );
   }
-  if (proof.k <= 0) {
-    throw new ProofVerificationError(`k must be > 0; got ${proof.k}`, 'invalid-k');
+  if (!Number.isInteger(proof.k) || proof.k <= 0 || proof.k > I32_MAX) {
+    throw new ProofVerificationError(
+      `k must be an integer in [1, ${I32_MAX}]; got ${proof.k}`,
+      'invalid-k',
+    );
+  }
+  if (proof.m + proof.k > I32_MAX) {
+    throw new ProofVerificationError(
+      `m + k must be <= ${I32_MAX}; got ${proof.m} + ${proof.k}`,
+      'invalid-mk',
+    );
   }
 
   const checkPoW = opts.checkPoW ?? true;
@@ -227,8 +242,23 @@ export function verifyParsedProof(proof: NipopowProof, opts: VerifyOptions = {})
           );
         }
         // V1 below activation: structurally accepted, PoW not verified.
-      } else if (!verifyAutolykosV2(h)) {
-        throw new ProofVerificationError(`PoW failed at height ${h.height}`, 'pow-failed');
+      } else {
+        let powOk: boolean;
+        try {
+          powOk = verifyAutolykosV2(h);
+        } catch (e) {
+          if (e instanceof PowZeroTargetError) {
+            throw new ProofVerificationError(
+              `PoW failed at height ${h.height}: ${e.message}`,
+              'pow-failed',
+              { cause: e },
+            );
+          }
+          throw e;
+        }
+        if (!powOk) {
+          throw new ProofVerificationError(`PoW failed at height ${h.height}`, 'pow-failed');
+        }
       }
     }
   }
@@ -325,7 +355,12 @@ export function checkInterlinksProof(p: PoPowHeader): boolean {
   ) {
     return true;
   }
-  const leaves = packInterlinks(p.interlinks);
+  let leaves;
+  try {
+    leaves = packInterlinks(p.interlinks);
+  } catch {
+    return false;
+  }
   const leafHashes = leaves.map(hashExtensionLeaf);
   const expectedRoot = merkleRootFromLeaves(leafHashes);
   return verifyBatchMerkleProof(p.interlinksProof, leaves, expectedRoot);

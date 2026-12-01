@@ -18,6 +18,7 @@ import {
   calcBigN,
   autolykosHitForMessage,
   int32BE,
+  PowZeroTargetError,
 } from '@ergots/scorex';
 
 // secp256k1 curve order (constant — matches sigma-rust order_bigint())
@@ -55,44 +56,55 @@ export const ORDER = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BB
  * Returns a signed number; may be negative if the hit exceeds the required
  * target.
  */
+const I32_MAX = 0x7fffffff;
+const I32_MIN = -0x80000000;
+
+/**
+ * JVM `Double.toInt` narrowing primitive conversion (JLS §5.1.3):
+ *   NaN -> 0
+ *   x <= Int.MinValue (-2^31) -> Int.MinValue
+ *   x >= Int.MaxValue (2^31 - 1) -> Int.MaxValue
+ *   otherwise trunc(x), normalizing -0 to +0.
+ */
+function doubleToJvmInt(x: number): number {
+  if (Number.isNaN(x)) return 0;
+  if (x >= I32_MAX) return I32_MAX;
+  if (x <= I32_MIN) return I32_MIN;
+  const truncated = Math.trunc(x);
+  return truncated === 0 ? 0 : truncated;
+}
+
 export function maxLevelOf(header: Header): number {
   if (header.height === 1) {
     return Number.MAX_SAFE_INTEGER; // genesis: i32::MAX in sigma-rust
   }
 
+  // JVM NipopowAlgos.maxLevelOf evaluates `q / decodeCompactBits(header.nBits)`
+  // BEFORE `powScheme.powHit(header)`. On decoded === 0, JVM throws
+  // ArithmeticException (divide by zero). Mirror that via PowZeroTargetError.
   const decoded = decodeCompactBits(header.nBits);
-  if (decoded <= 0n) return -1; // invalid target; level is effectively 0 or below
+  if (decoded === 0n) {
+    throw new PowZeroTargetError(
+      `maxLevelOf: nBits=0x${(header.nBits >>> 0).toString(16)} decodes to 0`,
+    );
+  }
 
-  const requiredTarget = ORDER / decoded; // BigInt integer division
+  const requiredTarget = ORDER / decoded; // BigInt integer division (may be < 0 if decoded < 0, or 0 if decoded > ORDER)
   const realHit = powHit(header);        // BigInt: Autolykos v2 hit
 
-  // Convert to f64 (JS number) for log2 computation, matching sigma-rust's .to_f64().unwrap().
+  // Convert to f64 (JS number) for log2 computation, matching JVM BigInt.doubleValue.
   const requiredF64 = bigintToF64(requiredTarget);
   const realF64 = bigintToF64(realHit);
 
-  if (realF64 <= 0) return -1; // degenerate: hit is 0
-
   // JVM NipopowAlgos.scala:166 computes log2(x) as math.log(x) / math.log(2) —
-  // NOT a native log2. The distinction is load-bearing at exact power-of-two
-  // hit ratios (fake-pow test chains): ln-ratio can land epsilon-below the
-  // integer (e.g. 4.999999999999972 at ratio 32 → level 4) where native
-  // Math.log2 returns the exact integer (5.0 → level 5). JVM is canonical;
-  // verified against JVM prover vectors (jvm-chain-32 h22) 2026-08-19.
+  // NOT a native log2. Letting IEEE-754 log(0) = -Infinity and log(<0) = NaN
+  // flow into doubleToJvmInt matches JVM Double.toInt on all boundary cases:
+  //   - realHit == 0, requiredTarget > 0 -> +Infinity -> Int.MaxValue (0x7fffffff)
+  //   - requiredTarget == 0, realHit > 0 -> -Infinity -> Int.MinValue (-0x80000000)
+  //   - requiredTarget < 0 or (both == 0) -> NaN -> 0
   const LN2 = Math.log(2);
   const level = Math.log(requiredF64) / LN2 - Math.log(realF64) / LN2;
-  // JVM `level.toInt` / Rust `as i32`: truncation toward zero. NOT floor —
-  // an epsilon-negative float level must map to 0 like the JVM, or
-  // provePrefix's level-0 filter drops a header the JVM keeps.
-  //
-  // Math.trunc preserves the operand's sign on a zero-magnitude result
-  // (Math.trunc(-0.585) === -0), a JS float64 artifact neither JVM `int` nor
-  // Rust `i32` can represent (no signed zero). Normalize -0 → +0 so the
-  // return value never carries a distinction the reference platforms don't
-  // have; every comparison-based consumer (bestArg's `>= level`,
-  // updateInterlinks's `<= 0` / `> 0`) treats -0 and 0 identically already,
-  // so this only removes an artifact, it does not change any branch taken.
-  const truncated = Math.trunc(level);
-  return truncated === 0 ? 0 : truncated;
+  return doubleToJvmInt(level);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

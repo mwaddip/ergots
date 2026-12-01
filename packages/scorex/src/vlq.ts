@@ -31,7 +31,13 @@ export function decodeVlqU(reader: ByteReader): bigint {
   return reader.readVlqBigInt();
 }
 
+const I64_MIN = -(1n << 63n);
+const I64_MAX = (1n << 63n) - 1n;
+
 export function encodeVlqZigZag(value: bigint): Uint8Array {
+  if (value < I64_MIN || value > I64_MAX) {
+    throw new RangeError(`encodeVlqZigZag: value out of i64 range: ${value}`);
+  }
   // Two's-complement i64 zigzag: (v << 1) ^ (v >> 63), with sign-aware shift.
   const masked = value & 0xffffffffffffffffn; // emulate i64
   const sign = value < 0n ? 0xffffffffffffffffn : 0n;
