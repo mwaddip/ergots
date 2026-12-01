@@ -125,6 +125,14 @@ export function evalDowncast(e: Downcast, env: Env, ctx: EvalContext): SValue {
     )
   }
   const targetKind = sTypeToNumericKind(e.tpe)
+  // JVM SType.scala:430-437 — SShort.downcast omits `case b: Byte` (unlike
+  // SInt/SLong/SBigInt/SUnsignedBigInt.downcast, which all accept Byte).
+  if (input.kind === 'Byte' && targetKind === 'Short') {
+    throw new EvalError(
+      'Downcast: cannot downcast Byte to Short (JVM SShort.downcast)',
+      'bin-op-not-numeric'
+    )
+  }
   // V3 gate: sigma-rust eval/downcast.rs — every downcast_to_* function
   // gates Value::BigInt(v) if tree_version() >= V3. Source=BigInt requires
   // V3+ regardless of target kind.

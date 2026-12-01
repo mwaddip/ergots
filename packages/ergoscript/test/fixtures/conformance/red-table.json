@@ -282,12 +282,8 @@
   },
   "v6/authored/Tuple.non_pair_value_gates.json": {
     "method-not-implemented": [
-      "min_method_control-accept#12",
       "min_method_left_any-errored#6",
-      "min_method_right_any-accept#9",
-      "plus_method_control-accept#11",
-      "plus_method_left_any-errored#5",
-      "plus_method_right_any-accept#8"
+      "plus_method_left_any-errored#5"
     ]
   }
 }

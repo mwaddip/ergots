@@ -18,7 +18,8 @@
 
 import type { SType } from './types'
 import { SANY_JVM } from './types'
-import { isPrimitive, sTypeEquals } from './stype-helpers'
+import { isPrimitive } from './stype-helpers'
+import { scriptTypeEquals } from './jvm-types'
 
 /** A substitution of type-variable NAMES to concrete types (JVM `STypeSubst`). */
 export type STypeSubst = Map<string, SType>
@@ -71,24 +72,23 @@ export function unifyTypes(t1: SType, t2: SType): STypeSubst | null {
 }
 
 /**
- * Pairwise-unify two equal-length lists, merging per-pair substitutions. A type
- * var bound to two structurally-different types is a conflict → `null`. Mirrors
- * JVM `unifyTypeLists` (package.scala:17-33), except a length mismatch → `null`
- * (JVM `.zipped` truncates; our callers always pass equal lengths for
- * well-formed calls — see spec Decision 2).
+ * Pairwise-unify two lists up to the shorter length (matching JVM `.zipped`,
+ * `package.scala:17-33`), merging per-pair substitutions. A type var bound to
+ * two distinct types (including `SANY_JVM` vs `NOTYPE_JVM` via
+ * `scriptTypeEquals`) is a conflict → `null`.
  */
 export function unifyTypeLists(
   items1: readonly SType[],
   items2: readonly SType[]
 ): STypeSubst | null {
-  if (items1.length !== items2.length) return null
+  const len = Math.min(items1.length, items2.length)
   const merged: STypeSubst = new Map()
-  for (let i = 0; i < items1.length; i++) {
+  for (let i = 0; i < len; i++) {
     const s = unifyTypes(items1[i]!, items2[i]!)
     if (s === null) return null
     for (const [name, t] of s) {
       const prev = merged.get(name)
-      if (prev !== undefined && !sTypeEquals(prev, t)) return null
+      if (prev !== undefined && !scriptTypeEquals(prev, t)) return null
       merged.set(name, t)
     }
   }

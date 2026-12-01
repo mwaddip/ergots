@@ -61,42 +61,71 @@ export function avlTreeDataToConfig(d: AvlTreeData): AvlTreeConfig {
 }
 
 /**
+ * Per-AvlTreeData digest Coll specialisation flag (ES-15).
+ *
+ * JVM `CAvlTree.updateDigest(newDigest)` stores the passed `Coll[Byte]` directly
+ * and `CAvlTree.digest` returns it (`CAvlTree.scala:29-34`). Wire-parsed trees
+ * and Tier-2 modification results (`Colls.fromArray(d)`) carry a specialised
+ * `Coll[Byte]` (`true`, the default when absent from this WeakMap); passing a
+ * plain `Coll[Byte]` to `updateDigest` records `false`, which `updateOperations`
+ * also propagates (`treeData.copy(treeFlags = ...)`).
+ *
+ * Stored in a WeakMap rather than an enumerable field on `AvlTreeData` so
+ * structural equality checks against plain `AvlTreeData` objects remain intact.
+ */
+const digestSpecialisedMap = new WeakMap<AvlTreeData, boolean>()
+
+/** Whether `tree.digest` is backed by a specialised `Coll[Byte]` (default `true`). */
+export function isDigestSpecialised(tree: AvlTreeData): boolean {
+  return digestSpecialisedMap.get(tree) ?? true
+}
+
+/**
  * Immutable: produce a new `AvlTreeData` with the digest replaced;
  * `treeFlags`, `keyLength`, `valueLengthOpt` carry forward unchanged.
  *
- * Used by every successful Tier-2 modification handler (insert / update /
- * remove) — `verifyAvlBatchPartial` returns the post-batch root digest, and
- * the SAvlTree method-call returns a new tree-value with that digest spliced
- * in. The other fields are invariant across modification (a batch can't
- * change `keyLength` or `valueLengthOpt`).
+ * `digestSpecialised` defaults to `true` (JVM `Colls.fromArray(d)` for Tier-2
+ * ops); `SAvlTree.updateDigest` passes the input `Coll[Byte]`'s actual
+ * specialisation flag so a plain `Coll[Byte]` round-trips as plain through
+ * `.digest`.
  */
-export function withUpdatedDigest(tree: AvlTreeData, newDigest: Uint8Array): AvlTreeData {
-  return {
+export function withUpdatedDigest(
+  tree: AvlTreeData,
+  newDigest: Uint8Array,
+  digestSpecialised = true
+): AvlTreeData {
+  const out: AvlTreeData = {
     digest: newDigest,
     treeFlags: tree.treeFlags,
     keyLength: tree.keyLength,
     valueLengthOpt: tree.valueLengthOpt,
   }
+  if (!digestSpecialised) {
+    digestSpecialisedMap.set(out, false)
+  }
+  return out
 }
 
 /**
- * Immutable: produce a new `AvlTreeData` with `treeFlags` replaced; `digest`,
- * `keyLength`, `valueLengthOpt` carry forward unchanged.
+ * Immutable: produce a new `AvlTreeData` with `treeFlags` replaced; `digest`
+ * (including its specialisation flag), `keyLength`, `valueLengthOpt` carry
+ * forward unchanged.
  *
- * Used by `SAvlTree.updateOperations` (100:8) — caller pre-narrows the input
- * i8 SValue to u8 via `& 0xff`. Source: sigma-rust's
- * `avl_tree_data.tree_flags = AvlTreeFlags::parse(new_byte)` at
- * `eval/savltree.rs:86`. We store the byte directly; flag-bit semantics are
- * encoded by the existing `INSERT_ALLOWED_BIT` / `UPDATE_ALLOWED_BIT` /
- * `REMOVE_ALLOWED_BIT` constants in `savltree.ts`.
+ * Used by `SAvlTree.updateOperations` (100:8). JVM `AvlTreeFlags(newOperations)`
+ * (`AvlTreeData.scala:21-35`) extracts only bits 0..2 (`insert`, `update`,
+ * `remove`), so high bits 3..7 are cleared (`flags & 0x07`).
  */
 export function withUpdatedFlags(tree: AvlTreeData, flags: number): AvlTreeData {
-  return {
+  const out: AvlTreeData = {
     digest: tree.digest,
-    treeFlags: flags & 0xff,
+    treeFlags: flags & 0x07,
     keyLength: tree.keyLength,
     valueLengthOpt: tree.valueLengthOpt,
   }
+  if (!isDigestSpecialised(tree)) {
+    digestSpecialisedMap.set(out, false)
+  }
+  return out
 }
 
 // ---------------------------------------------------------------------------
@@ -244,6 +273,25 @@ export function extractByteArrayList(v: SValue): Uint8Array[] {
  *
  * Used by `buildInsertOps` / `buildUpdateOps` / `buildInsertOrUpdateOps`.
  */
+/**
+ * Extract the `(key, value)` pair bytes from a single entries item.
+ * Mirrors one iteration of JVM `entries.forall { case (key, value) => ... }`:
+ * pair check precedes byte-array casts so callers can charge per-op cost
+ * between the tuple match and `key.toArray` / `value.toArray` and short-circuit
+ * on failure without touching subsequent entries.
+ */
+export function expectEntryPair(item: SValue, i: number): [SValue, SValue] {
+  if (item.kind !== 'Tuple' || item.items.length !== 2) {
+    // The JVM's `case (k, v) =>` pattern match on an item that is no
+    // `Tuple2` fails the cast; mirror that as the array-cast code.
+    throw new EvalError(
+      `AvlTree entries: item at index ${i} is not a pair (got kind '${item.kind}')`,
+      'coll-class-cast'
+    )
+  }
+  return [item.items[0]!, item.items[1]!]
+}
+
 export function extractEntries(v: SValue): { key: Uint8Array; value: Uint8Array }[] {
   if (v.kind !== 'Coll') {
     throw new EvalError(
@@ -252,17 +300,10 @@ export function extractEntries(v: SValue): { key: Uint8Array; value: Uint8Array 
     )
   }
   return v.items.map((item, i) => {
-    if (item.kind !== 'Tuple' || item.items.length !== 2) {
-      // The JVM's `case (k, v) =>` pattern match on an item that is no
-      // `Tuple2` fails the cast; mirror that as the array-cast code.
-      throw new EvalError(
-        `AvlTree entries: item at index ${i} is not a pair (got kind '${item.kind}')`,
-        'coll-class-cast'
-      )
-    }
+    const [k, val] = expectEntryPair(item, i)
     return {
-      key: extractBytes(item.items[0]!),
-      value: extractBytes(item.items[1]!),
+      key: extractBytes(k),
+      value: extractBytes(val),
     }
   })
 }

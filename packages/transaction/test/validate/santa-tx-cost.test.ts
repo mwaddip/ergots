@@ -51,8 +51,8 @@ const REJECTED_BY_ERGOTS: Record<string, string[]> = {
   // generic-producers.json: 85 entries whose SELF, another box or an extension holds an expression
   // as a register or variable value, which ergots' readers refuse before anything else is read.
   'generic-producers.json': Object.values(COLLECTION_CLASS_RED['generic-producers.json'] ?? {}).flat().sort(),
-  // patch-array-class.json: 4 entries whose script calls a method ergots has no handler for
-  // (SGlobal.xor and SContext.selfBoxIndex).
+  // patch-array-class.json: 2 entries whose script calls a method ergots has no handler for
+  // (SGlobal.xor).
   'patch-array-class.json': Object.values(COLLECTION_CLASS_RED['patch-array-class.json'] ?? {}).flat().sort(),
   // generic-producers-census.json: 127 entries whose SELF, another box or an extension holds an
   // expression as a register or variable value, which ergots' readers refuse before anything else
@@ -92,14 +92,14 @@ describe('validateStateful returns the JVM\'s cost (SANTA transaction tier)', ()
       'storage-rent-mixed-inputs.json',
       'storage-rent-recreation.json',
     ]);
-    // 30 arbitrary + 16 generic-producers accepts ergots grades + 124 patch-array-class accepts
+    // 30 arbitrary + 16 generic-producers accepts ergots grades + 126 patch-array-class accepts
     // ergots grades + 0 generic-producers-census accepts (every one holds an expression ergots
     // refuses) + 36 group-node-static-type accepts + 5 non-pair-tuple-spend accepts + 21
-    // small-tuples accepts = 232. A tuple of another arity than two is a `Coll[Any]`
+    // small-tuples accepts = 234. A tuple of another arity than two is a `Coll[Any]`
     // (`CoreDataSerializer.scala:139-144`), so a spend that hands such a value where a
     // collection is wanted grades at its collection op's cost: 12 group-node-static-type
     // and 4 non-pair-tuple-spend entries are in that set.
-    expect(graded.length).toBe(232);
+    expect(graded.length).toBe(234);
     for (const [file, names] of Object.entries(REJECTED_BY_ERGOTS)) {
       const valid = TX_FILES.find((f) => f.file === file)!.entries.filter((e) => e.expected.valid).map((e) => e.name);
       expect(names.filter((n) => !valid.includes(n))).toEqual([]);

@@ -113,7 +113,7 @@ function boxEqual(a: ErgoBox, b: ErgoBox): boolean {
  */
 function avlTreeEqual(a: AvlTreeData, b: AvlTreeData): boolean {
   if (!bytesEq(a.digest, b.digest)) return false
-  if (a.treeFlags !== b.treeFlags) return false
+  if ((a.treeFlags & 0x07) !== (b.treeFlags & 0x07)) return false
   if (a.keyLength !== b.keyLength) return false
   if (a.valueLengthOpt !== b.valueLengthOpt) return false
   return true
@@ -391,7 +391,15 @@ function compareSValues(a: SValue, b: SValue, ctx?: EvalContext): boolean {
   // Default for every other left kind on a different right → `EQ_Prim`
   //     (3), an ergots residual.
   if (a.kind !== b.kind) {
-    if (a.kind === 'Coll') ctx?.addCost(COLL_MATCH_TYPE_COST)
+    // JVM DataValueComparer.equalDataValues (DataValueComparer.scala:412-413)
+    // dispatches on the left operand first and throws on non-data types.
+    if (ctx && (a.kind === 'Lambda' || a.kind === 'Context' || a.kind === 'Global')) {
+      throw new EvalError(
+        `DataValueComparer: cannot compare ${a.kind} and ${b.kind}`,
+        'bin-op-kind-mismatch'
+      )
+    }
+    if (a.kind === 'Coll' || a.kind === 'String') ctx?.addCost(COLL_MATCH_TYPE_COST)
     else if (a.kind === 'Tuple') ctx?.addCost(EQ_TUPLE_COST)
     else ctx?.addCost(EQ_PRIM_COST)
     return false
@@ -528,27 +536,37 @@ function compareSValues(a: SValue, b: SValue, ctx?: EvalContext): boolean {
       return true
     }
 
-    // Lambda: falls into catch-all arm → EQ_PRIM_COST.
-    // Sigma-rust's Lambda values don't implement PartialEq as "equal", so this
-    // returns false (PartialEq compares by closure identity, not structural eq).
-    // We return false conservatively.
+    // Lambda / Context / Global — JVM DataValueComparer.equalDataValues
+    // (DataValueComparer.scala:412-413) has no arm for non-data values and throws
+    // `sys.error("Cannot compare $l and $r: unknown type")`. The cost-free path
+    // (`sValueStructuralEq`, ctx omitted) keeps structural fallback semantics.
     case 'Lambda': {
-      ctx?.addCost(EQ_PRIM_COST)
+      if (ctx) {
+        throw new EvalError(
+          'DataValueComparer: cannot compare Lambda values',
+          'bin-op-kind-mismatch'
+        )
+      }
       return false
     }
 
-    // Context: falls into catch-all arm → EQ_PRIM_COST, always equal.
-    // Sigma-rust data_value_comparer.rs:130-135: `_ => { ctx.add_jit_cost(EQ_PRIM_COST)?; Ok(lv == rv) }`
-    // Value::Context is a unit variant; Context == Context is always true via PartialEq.
     case 'Context': {
-      ctx?.addCost(EQ_PRIM_COST)
+      if (ctx) {
+        throw new EvalError(
+          'DataValueComparer: cannot compare Context values',
+          'bin-op-kind-mismatch'
+        )
+      }
       return true
     }
 
-    // Global: unit variant (mirrors Context arm above). Value::Global == Value::Global
-    // is always true via PartialEq (sigma-rust catch-all arm in data_value_comparer.rs).
     case 'Global': {
-      ctx?.addCost(EQ_PRIM_COST)
+      if (ctx) {
+        throw new EvalError(
+          'DataValueComparer: cannot compare Global values',
+          'bin-op-kind-mismatch'
+        )
+      }
       return true
     }
 
@@ -573,12 +591,17 @@ function compareSValues(a: SValue, b: SValue, ctx?: EvalContext): boolean {
       return headerEqual(a.value, (b as typeof a).value)
     }
 
+    // String — JVM DataValueComparer.scala:397-408:
+    //   E.addCost(MatchType) // 1
+    //   if (s1.length != s2.length) return false
+    //   E.addSeqCost(EQ_COA_Short, len) { () => s1 == s2 } // PerItemCost(15, 2, 96)
     case 'String': {
-      // SString equality is primitive (JS string compare). Iter-17 added
-      // SValue.String for output-roundtrip parity; mainnet rarely exercises
-      // String-equality at eval time, but it must compile and behave correctly.
-      ctx?.addCost(EQ_PRIM_COST)
-      return a.value === (b as typeof a).value
+      ctx?.addCost(MATCH_TYPE_COST)
+      const sa = a.value
+      const sb = (b as typeof a).value
+      if (sa.length !== sb.length) return false
+      ctx?.addCost(addPerItemJitCost(EQ_COLL_SHORT_PER_ITEM, sa.length))
+      return sa === sb
     }
 
     // UnsignedBigInt — mirrors BigInt (JVM descriptors map both to EQ_BigInt).
