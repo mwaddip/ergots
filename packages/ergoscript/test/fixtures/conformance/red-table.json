@@ -225,14 +225,6 @@
     ],
     "method-not-implemented": [
       "unit-coll-append-method-errored#67"
-    ],
-    "zero-width-collection": [
-      "empty-unit-coll-constant-refused-at-parse#58",
-      "parse-empty-unit-coll-constant-refused-at-parse#81",
-      "parse-unit-coll-constant-patch-refused-at-parse#82",
-      "parse-unit-coll-constant-refused-at-parse#80",
-      "unit-coll-constant-patch-refused-at-parse#59",
-      "unit-coll-constant-refused-at-parse#57"
     ]
   },
   "v6/authored/Coll.specialisation_pair_prefix.json": {

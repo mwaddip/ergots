@@ -57,7 +57,7 @@ export function evalSlice(e: Slice, env: Env, ctx: EvalContext): SValue {
   const untilVal = evalExpr(e.until, env, ctx)
 
   // Keeps the helper's 'coll-input-not-coll' error behaviour exactly.
-  extractCollItems(inputVal)
+  const inputColl = extractCollItems(inputVal)
 
   if (fromVal.kind !== 'Int') {
     throw new EvalError(
@@ -75,10 +75,17 @@ export function evalSlice(e: Slice, env: Env, ctx: EvalContext): SValue {
   const fromI = fromVal.value
   const untilI = untilVal.value
 
-  // Cost: max(0, until - from) — the REQUESTED RANGE, not clipped output.
-  // sigma-rust coll_slice.rs:31: let n_items = 0i32.max(until - from) as u32;
-  const requestedRange = Math.max(0, untilI - fromI)
-  ctx.addPerItemCost(COLL_SLICE_BASE, COLL_SLICE_PER_CHUNK, COLL_SLICE_CHUNK_SIZE, requestedRange)
+  // Cost: requested range `until - from`, clamping to actual sliced length when
+  // `until - from` exceeds Int.MaxValue (0x7fffffff), mirroring JVM Slice.eval
+  // (transformers.scala:95-103).
+  const requestedLength = untilI - fromI
+  const costLen =
+    requestedLength <= 0
+      ? 0
+      : requestedLength <= 0x7fffffff
+        ? requestedLength
+        : Math.max(0, Math.min(untilI, inputColl.items.length) - Math.max(fromI, 0))
+  ctx.addPerItemCost(COLL_SLICE_BASE, COLL_SLICE_PER_CHUNK, COLL_SLICE_CHUNK_SIZE, costLen)
 
   // Scala's `Array.slice(from, until)` (CollsOverArrays.scala:40 `CollOverArray.slice`,
   // :377 `PairOfCols.slice`): `from` clamps to 0 and `until` to the length; a negative

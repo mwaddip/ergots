@@ -22,6 +22,7 @@ import { ByteWriter, serializeHeader } from '@ergots/scorex'
 import { serializeSType } from './serialize-stype'
 import { serializeSigmaBoolean } from './sigma-boolean'
 import { reencodeTreeBytes } from './box-tree'
+import { isZeroWidth } from './parse-svalue'
 
 export class SValueSerializeError extends Error {
   constructor(
@@ -310,6 +311,14 @@ export function serializeSValue(t: SType, v: SValue, treeVersion: number, w: Byt
       return
 
     case 'SColl': {
+      // CoreDataSerializer.serialize (CoreDataSerializer.scala:53-55): zero-width
+      // elements occupy no bytes in serialized form and cannot be deserialized.
+      if (isZeroWidth(t.elem)) {
+        throw new SValueSerializeError(
+          `Collection with zero-width element type ${t.elem.tag} cannot be serialized`,
+          'zero-width-collection'
+        )
+      }
       assertKind(t, v, 'Coll')
       // sigma-rust caps SColl length at u16 via `put_usize_as_u16_unwrapped`
       // (which panics on overflow). We throw a typed error instead.

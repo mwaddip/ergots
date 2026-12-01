@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { ByteReader, ByteWriter, ReaderError } from '@ergots/scorex';
-import { serializeSType } from '@ergots/ergoscript';
+import { STypeParseError, serializeSType } from '@ergots/ergoscript';
 import type { ContextExtension, SType } from '@ergots/ergoscript';
 
 import { parseTransaction, serializeTransaction, TxParseError } from '../../src/index.ts';
@@ -114,23 +114,35 @@ describe('parseContextExtension — each value is read as JVM getValue() reads i
   });
 
   // :61 — `r.getValue()` takes one reader level for the value node (ValueSerializer.scala:396-398)
-  // before its data's own levels; the JVM reader throws past level 110. An extension value has no
-  // enclosing box level, so a Coll^k[Byte] chain (outer colls of length 1, innermost empty) reaches
-  // level 1 + k: 109 is the deepest accepted.
+  // before its data's own levels; the JVM reader throws past level 110. With TypeSerializer.MaxTypeDepth = 8
+  // (sigma-state v6.0.7), a Coll^9+ type descriptor rejects before value parsing, while a shallow SSigmaProp
+  // (type depth 0) carrying a Cand(1, ...) chain reaches reader level 1 (value) + 1 (SigmaProp) + N (Cand) + 1 (True).
   const collOfByte = (depth: number): SType => {
     let t: SType = { tag: 'SByte' };
     for (let i = 0; i < depth; i++) t = { tag: 'SColl', elem: t };
     return t;
   };
-  const deepExtension = (depth: number) => oneEntryExtension(collOfByte(depth), '01'.repeat(depth - 1) + '00');
+  const deepCollExtension = (depth: number) => oneEntryExtension(collOfByte(depth), '01'.repeat(depth - 1) + '00');
+  const deepSigmaExtension = (candDepth: number) =>
+    oneEntryExtension({ tag: 'SSigmaProp' }, '9601'.repeat(candDepth) + 'd3');
 
-  it('accepts a value whose data reaches reader level 110 (Coll^109[Byte])', () => {
-    expect(parseContextExtension(new ByteReader(deepExtension(109)), 3, new Map()).values.size).toBe(1);
+  it('enforces TypeSerializer.MaxTypeDepth = 8 on context extension value types', () => {
+    // serializeSType compresses the innermost Coll[Coll[Byte]] into a single byte (0x1a),
+    // so Coll^10[Byte] reaches recursion depth 8 (accepted) and Coll^11[Byte] reaches depth 9 (rejected).
+    expect(parseContextExtension(new ByteReader(deepCollExtension(10)), 3, new Map()).values.size).toBe(1);
+    let err: unknown;
+    try { parseContextExtension(new ByteReader(deepCollExtension(11)), 3, new Map()); } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(STypeParseError);
+    expect((err as STypeParseError).code).toBe('type-depth-exceeded');
   });
 
-  it('rejects a value whose data would reach level 111 (Coll^110[Byte])', () => {
+  it('accepts a value whose data reaches reader level 110 (SSigmaProp Cand^107)', () => {
+    expect(parseContextExtension(new ByteReader(deepSigmaExtension(107)), 3, new Map()).values.size).toBe(1);
+  });
+
+  it('rejects a value whose data would reach level 111 (SSigmaProp Cand^108)', () => {
     let err: unknown;
-    try { parseContextExtension(new ByteReader(deepExtension(110)), 3, new Map()); } catch (e) { err = e; }
+    try { parseContextExtension(new ByteReader(deepSigmaExtension(108)), 3, new Map()); } catch (e) { err = e; }
     expect(err).toBeInstanceOf(ReaderError);
     expect((err as ReaderError).code).toBe('max-tree-depth-exceeded');
   });
