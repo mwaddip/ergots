@@ -83,7 +83,7 @@ describe('checkExpiredBox — register equality', () => {
     w.writeU8(boolByte);
     w.writeBytes(new Uint8Array(32));         // txId
     w.writeVlqU(0);                           // index
-    return { tpe: { tag: 'SBox' } as const, value: parseSValue({ tag: 'SBox' }, 0, new ByteReader(w.toBytes())) };
+    return { tpe: { tag: 'SBox' } as const, value: parseSValue({ tag: 'SBox' }, 0, new ByteReader(w.toBytes()), new Map()) };
   };
 
   it('fails when a nested box differs only in its retained bytes', () => {
@@ -109,7 +109,7 @@ describe('checkExpiredBox — register equality', () => {
   it('fails when a String register differs only by a leading byte-order mark', () => {
     const str = (hex: string) => ({
       tpe: { tag: 'SString' } as const,
-      value: parseSValue({ tag: 'SString' }, 0, new ByteReader(new Uint8Array(hex.match(/../g)!.map((x) => parseInt(x, 16))))),
+      value: parseSValue({ tag: 'SString' }, 0, new ByteReader(new Uint8Array(hex.match(/../g)!.map((x) => parseInt(x, 16)))), new Map()),
     });
     expect(verdict(rentBox({ registers: { 4: str('0141') } }), recreation({ registers: { 4: str('04efbbbf41') } }))).toBe(false);
   });

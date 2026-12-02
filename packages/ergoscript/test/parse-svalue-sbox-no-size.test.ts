@@ -89,13 +89,13 @@ function hexToBytes(hex: string): Uint8Array {
 describe('SBox v0+hasSize=false parse (phase 2j-pre fix-1)', () => {
   it('parses v0+hasSize=false P2PK SBox without throwing', () => {
     const r = new ByteReader(SYNTHETIC_SBOX_V0_NO_SIZE)
-    const sbox = parseSValue({ tag: 'SBox' }, 0, r)
+    const sbox = parseSValue({ tag: 'SBox' }, 0, r, new Map())
     expect(sbox.kind).toBe('Box')
   })
 
   it('round-trips byte-equal', () => {
     const r = new ByteReader(SYNTHETIC_SBOX_V0_NO_SIZE)
-    const sbox = parseSValue({ tag: 'SBox' }, 0, r)
+    const sbox = parseSValue({ tag: 'SBox' }, 0, r, new Map())
     const w = new ByteWriter()
     serializeSValue({ tag: 'SBox' }, sbox, 0, w)
     expect(w.toBytes()).toEqual(SYNTHETIC_SBOX_V0_NO_SIZE)
@@ -103,7 +103,7 @@ describe('SBox v0+hasSize=false parse (phase 2j-pre fix-1)', () => {
 
   it('ergoTreeBytes captures exactly the tree bytes', () => {
     const r = new ByteReader(SYNTHETIC_SBOX_V0_NO_SIZE)
-    const sbox = parseSValue({ tag: 'SBox' }, 0, r)
+    const sbox = parseSValue({ tag: 'SBox' }, 0, r, new Map())
     // The SValue.Box discriminator wraps an ErgoBox. Narrow + extract.
     if (sbox.kind !== 'Box') {
       throw new Error(`expected Box, got ${sbox.kind}`)
@@ -131,7 +131,7 @@ describe('SBox v0+hasSize=false parse (phase 2j-pre fix-1)', () => {
   it('parses real mainnet v0+hasSize=false+segregation SBox (h=1 tx 0 out 0)', () => {
     const bytes = hexToBytes(MAINNET_H1_TX0_OUT0_HEX)
     const r = new ByteReader(bytes)
-    const sbox = parseSValue({ tag: 'SBox' }, 0, r)
+    const sbox = parseSValue({ tag: 'SBox' }, 0, r, new Map())
     expect(sbox.kind).toBe('Box')
     expect(r.isExhausted).toBe(true)  // exact consumption — no leftover
   })
@@ -139,7 +139,7 @@ describe('SBox v0+hasSize=false parse (phase 2j-pre fix-1)', () => {
   it('real mainnet SBox round-trips byte-equal', () => {
     const bytes = hexToBytes(MAINNET_H1_TX0_OUT0_HEX)
     const r = new ByteReader(bytes)
-    const sbox = parseSValue({ tag: 'SBox' }, 0, r)
+    const sbox = parseSValue({ tag: 'SBox' }, 0, r, new Map())
     const w = new ByteWriter()
     serializeSValue({ tag: 'SBox' }, sbox, 0, w)
     expect(w.toBytes()).toEqual(bytes)
@@ -148,7 +148,7 @@ describe('SBox v0+hasSize=false parse (phase 2j-pre fix-1)', () => {
   it('real mainnet ErgoTree header is 0x10 (v0+segregation+!hasSize)', () => {
     const bytes = hexToBytes(MAINNET_H1_TX0_OUT0_HEX)
     const r = new ByteReader(bytes)
-    const sbox = parseSValue({ tag: 'SBox' }, 0, r)
+    const sbox = parseSValue({ tag: 'SBox' }, 0, r, new Map())
     if (sbox.kind !== 'Box') throw new Error(`expected Box, got ${sbox.kind}`)
     // Confirm via parseTree on the captured tree bytes — this slice should
     // round-trip and report the expected header flags.

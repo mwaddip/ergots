@@ -562,7 +562,7 @@ function addRegisterExprCost(r: ByteReader, ctx: EvalContext): void {
     // carry one; its SValueParseError is then wrapped by global-serialize.ts as
     // EvalError('global-serialize-failed').
     const tpe = parseSTypeWithFirstByte(lead, r, 3)
-    const value = parseSValue(tpe, 3, r)
+    const value = parseSValue(tpe, 3, r, new Map())
     ctx.addCost(putTypeCost(tpe)) // putType(tpe)
     serializeCost(tpe, value, ctx) // DataSerializer.serialize(value)
     return

@@ -201,7 +201,7 @@ function bindRegisterValue(
   const r = new ByteReader(framed)
   let regs
   try {
-    regs = parseAdditionalRegisters(r, treeVersion)
+    regs = parseAdditionalRegisters(r, treeVersion, new Map())
   } catch (err) {
     if (isWireParseError(err)) {
       throw new BindingRefused(`register reader refused the Value: ${(err as Error).message}`, { cause: err })
@@ -251,7 +251,7 @@ function bindExtensionValue(
         'extension-v6-type',
       )
     }
-    const value = parseSValue(tpe, 3, r)
+    const value = parseSValue(tpe, 3, r, new Map())
     r.exitDepth()
     if (!r.isExhausted) {
       throw new BindingRefused(`${bytes.length - r.position} byte(s) left after the extension value`)

@@ -24,7 +24,7 @@ type Row = [name: string, activated: number, ergoTree: number, writeTreeVersion:
 function readBox(boxHex: string, activated: number, ergoTree: number): ErgoBox {
   const r = new ByteReader(hex(boxHex))
   r.activatedVersion = activated
-  const v = parseSValue({ tag: 'SBox' }, ergoTree, r)
+  const v = parseSValue({ tag: 'SBox' }, ergoTree, r, new Map())
   expect(r.isExhausted).toBe(true)
   return (v as { kind: 'Box'; value: ErgoBox }).value
 }

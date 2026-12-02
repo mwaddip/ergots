@@ -29,7 +29,7 @@ const errOf = (f: () => unknown): unknown => { try { f(); return undefined } cat
 
 /** Box data: value 1, the tree `00 08 d3`, creation height 0, no tokens or registers, a 0x11 tx id, the index. */
 const boxData = (indexVlq: string) => '01' + '0008d3' + '000000' + '11'.repeat(32) + indexVlq
-const parseBox = (h: string): SValue => parseSValue({ tag: 'SBox' }, 0, new ByteReader(hex(h)))
+const parseBox = (h: string): SValue => parseSValue({ tag: 'SBox' }, 0, new ByteReader(hex(h)), new Map())
 const writeBox = (v: SValue): string => {
   const w = new ByteWriter()
   serializeSValue({ tag: 'SBox' }, v, 0, w)
@@ -79,7 +79,7 @@ describe('a tree carrying a Box constant with index 0x8000 parses but cannot be 
     const t = treeWithBox(boxData(INDEX_8000))
     expect(isUnparsedTree(parseTree(hex(t), { checkType: true }))).toBe(false)
     expect(errOf(() => serializeTree(parseTree(hex(t), { checkType: true })))).toMatchObject({ code: 'sbox-index-out-of-range' })
-    const span = parseErgoTreeBytes(new ByteReader(hex(t)))
+    const span = parseErgoTreeBytes(new ByteReader(hex(t)), new Map())
     expect(errOf(() => reencodeTreeBytes(span))).toMatchObject({ code: 'sbox-index-out-of-range' })
   })
 })

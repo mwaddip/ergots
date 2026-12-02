@@ -45,7 +45,7 @@ const INVALID_X = '02' + 'ff'.repeat(32)
 const BAD_PREFIX = '04' + '11'.repeat(32)
 
 function parseGe(hex: string) {
-  return parseSValue(SGROUP, 0, new ByteReader(hexToBytes(hex)))
+  return parseSValue(SGROUP, 0, new ByteReader(hexToBytes(hex)), new Map())
 }
 
 describe('parseSValue SGroupElement — GE canonical-bytes invariant', () => {

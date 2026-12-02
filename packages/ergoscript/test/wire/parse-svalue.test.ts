@@ -22,7 +22,7 @@ const int = (n: number): SValue => ({ kind: 'Int', value: n })
 /** Parse `hex` as the SValue of `tpe` at `treeVersion`, asserting the reader is exhausted. */
 function parse(hex: string, tpe: SType, treeVersion = 3): SValue {
   const r = new ByteReader(hexToBytes(hex))
-  const v = parseSValue(tpe, treeVersion, r)
+  const v = parseSValue(tpe, treeVersion, r, new Map())
   expect(r.isExhausted).toBe(true)
   return v
 }
@@ -68,7 +68,7 @@ describe('the data reader at a tuple type', () => {
     // `tupleColl([])`. The wire form is zero bytes.
     const tpe: SType = { tag: 'STuple', items: [] }
     const r = new ByteReader(new Uint8Array(0))
-    const v = parseSValue(tpe, 3, r)
+    const v = parseSValue(tpe, 3, r, new Map())
     expect(v).toEqual(tupleColl([]))
   })
 
@@ -182,7 +182,7 @@ describe('the writer round-trip of a tuple value of any arity', () => {
   it('a zero-item tuple round-trips byte-identically (empty bytes)', () => {
     const tpe: SType = { tag: 'STuple', items: [] }
     const r = new ByteReader(new Uint8Array(0))
-    const v = parseSValue(tpe, 3, r)
+    const v = parseSValue(tpe, 3, r, new Map())
     expect(hexOf(write(tpe, v))).toBe('')
   })
 

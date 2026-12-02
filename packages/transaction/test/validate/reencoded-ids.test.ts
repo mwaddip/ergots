@@ -50,7 +50,7 @@ describe('Review Focus 3: a wrong declared size does not move the tx id; R1 stay
 
 // SANTA Box.sized_tree_declared_size#1 (santa 2b1acee): tree declared 3 over a 2-byte body.
 const OVER_BOX_HEX = 'c0843d090308d3010000cb56144443fa2e5da7c7da46a8fcb044f30c5161d9d4a3c83ee41c1faf3a65e500'
-const overBox = (): ErgoBox => (parseSValue({ tag: 'SBox' }, 3, new ByteReader(hex(OVER_BOX_HEX))) as { value: ErgoBox }).value
+const overBox = (): ErgoBox => (parseSValue({ tag: 'SBox' }, 3, new ByteReader(hex(OVER_BOX_HEX)), new Map()) as { value: ErgoBox }).value
 
 describe('Review Focus 4: an input box id is over its bytes as received', () => {
   it('computeBoxId of an over-declared box hashes the raw box bytes', () => {
@@ -64,7 +64,7 @@ describe('Review Focus 4: an input box id is over its bytes as received', () => 
     const factor = 1_250_000
     const received = 45
     const boxHex = vlq(factor * received) + '09c80108d3' + '000000' + 'cb'.repeat(32) + '00'
-    const box = (parseSValue({ tag: 'SBox' }, 0, new ByteReader(hex(boxHex))) as { value: ErgoBox }).value
+    const box = (parseSValue({ tag: 'SBox' }, 0, new ByteReader(hex(boxHex)), new Map()) as { value: ErgoBox }).value
     expect(boxBytesOf(box).length).toBe(received)
     expect(reencodeTreeBytes(box.ergoTreeBytes).length).toBe(box.ergoTreeBytes.length - 1)
     const output = { value: 0n, ergoTreeBytes: hex('0008d3'), creationHeight: 0, tokens: [], registers: {} }
@@ -163,12 +163,12 @@ describe("parseTransaction forces each output tree's re-encoding (ErgoTransactio
 describe('the proof length is a getUShort (ProverResult.scala:34, :40)', () => {
   const boxId = new Array<number>(32).fill(0)
   it('a proof length of 0x10000 rejects: count-out-of-range', () => {
-    const err = errorOf(() => parseInput(new ByteReader(Uint8Array.from([...boxId, 0x80, 0x80, 0x04])), 3))
+    const err = errorOf(() => parseInput(new ByteReader(Uint8Array.from([...boxId, 0x80, 0x80, 0x04])), 3, new Map()))
     expect(err).toBeInstanceOf(TxParseError)
     expect(err?.code).toBe('count-out-of-range')
   })
   it('a proof length of 0xffff is read', () => {
-    const input = parseInput(new ByteReader(Uint8Array.from([...boxId, 0xff, 0xff, 0x03, ...new Array<number>(0xffff).fill(7), 0x00])), 3)
+    const input = parseInput(new ByteReader(Uint8Array.from([...boxId, 0xff, 0xff, 0x03, ...new Array<number>(0xffff).fill(7), 0x00])), 3, new Map())
     expect(input.spendingProof.proofBytes.length).toBe(0xffff)
   })
   it('a proof longer than 0xffff bytes is not written: count-out-of-range', () => {
@@ -187,6 +187,6 @@ describe('a context-extension value peeks before its checked read (ValueSerializ
     // a window: here one that ends before the value, which the checked read would trip first.
     const r = new ByteReader(Uint8Array.from([0x01, 0x00]))
     r.positionLimit = 1
-    expect(errorOf(() => parseContextExtension(r, 3))?.code).toBe('truncated')
+    expect(errorOf(() => parseContextExtension(r, 3, new Map()))?.code).toBe('truncated')
   })
 })

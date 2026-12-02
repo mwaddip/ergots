@@ -117,7 +117,7 @@ export interface StatefulFixtureDeps {
 
 function parseBoxBytes(bytes: Uint8Array): ErgoBox {
     const reader = new ByteReader(bytes);
-    const sv = parseSValue({ tag: 'SBox' }, 0, reader);
+    const sv = parseSValue({ tag: 'SBox' }, 0, reader, new Map());
     if (sv.kind !== 'Box') throw new Error(`parseSValue returned kind=${sv.kind}, expected Box`);
     return sv.value;
 }

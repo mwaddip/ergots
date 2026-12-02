@@ -163,7 +163,7 @@ function statusOf(c: Candidate): Status {
   }
   if (c.kind === 'box') {
     try {
-      parseSValue({ tag: 'SBox' }, c.version, new ByteReader(b))
+      parseSValue({ tag: 'SBox' }, c.version, new ByteReader(b), new Map())
       return { box: 'parsed' }
     } catch (err) {
       return { box: describeError(err) }

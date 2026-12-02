@@ -110,7 +110,7 @@ function buildBox(parts: BoxParts): { bytes: Uint8Array; candidateLength: number
 
 function parseBox(bytes: Uint8Array): { v: SValue; r: ByteReader } {
   const r = new ByteReader(bytes)
-  const v = parseSValue({ tag: 'SBox' }, 0, r)
+  const v = parseSValue({ tag: 'SBox' }, 0, r, new Map())
   return { v, r }
 }
 

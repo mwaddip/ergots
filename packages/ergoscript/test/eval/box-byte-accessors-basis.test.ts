@@ -66,7 +66,7 @@ function serializeBox(box: ErgoBox): Uint8Array {
 
 function parseBox(bytes: Uint8Array): Extract<SValue, { kind: 'Box' }> {
   const r = new ByteReader(bytes)
-  const v = parseSValue({ tag: 'SBox' }, 0, r)
+  const v = parseSValue({ tag: 'SBox' }, 0, r, new Map())
   if (v.kind !== 'Box') throw new Error(`expected Box, got ${v.kind}`)
   return v
 }

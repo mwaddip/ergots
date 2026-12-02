@@ -104,7 +104,8 @@ export function parseTransactionFromReader(
       'count-out-of-range',
     );
   }
-  const inputs = Array.from({ length: nIn }, () => parseInput(r, versions.ergoTree));
+  const store = valDefTypes ?? new Map<number, SType>();
+  const inputs = Array.from({ length: nIn }, () => parseInput(r, versions.ergoTree, store));
 
   // data-inputs — VLQ count, then each DataInput.
   // sigma-rust uses `BoundedVec::opt_empty_vec`: 0 → None (allowed), otherwise [1, 32767].
@@ -143,7 +144,6 @@ export function parseTransactionFromReader(
       'count-out-of-range',
     );
   }
-  const store = valDefTypes ?? new Map<number, SType>();
   const outputCandidates = Array.from({ length: nOut }, () => parseBoxCandidate(r, tokenTable, versions.ergoTree, store));
 
   // ergo-core ErgoTransaction.serializedId is eager (ErgoTransaction.scala:68): constructing the parsed

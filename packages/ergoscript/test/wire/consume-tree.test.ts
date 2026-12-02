@@ -45,11 +45,11 @@ describe('parseErgoTreeBytes — hasSize=true (mainnet h=545,684 burn box shape)
     // re-reads its declared span, numBytes = 2 + 7 = 9 (ErgoTreeSerializer.scala:199-202).
     const bytes = hex('cd07021a8e6f59fd4a')
     const r = new ByteReader(bytes)
-    expect(Array.from(parseErgoTreeBytes(r))).toEqual(Array.from(bytes))
+    expect(Array.from(parseErgoTreeBytes(r, new Map()))).toEqual(Array.from(bytes))
     expect(r.position).toBe(9)
     expect(r.remaining).toBe(0)
     // The same parse with the tree kept: an UnparsedErgoTree carrying rule 1001's error.
-    const tree = parseTreeFromReader(new ByteReader(bytes), { checkType: true }, undefined)
+    const tree = parseTreeFromReader(new ByteReader(bytes), { checkType: true }, new Map())
     expect(isUnparsedTree(tree)).toBe(true)
     if (isUnparsedTree(tree)) expect((tree.error as ErgoTreeParseError).code).toBe('root-not-sigma-prop')
   })
@@ -60,7 +60,7 @@ describe('parseErgoTreeBytes — hasSize=true (mainnet h=545,684 burn box shape)
     // that succeeds (the JVM re-reads [startPos, r.position), ErgoTreeSerializer.scala:179-181).
     const bytes = hex('cd07021a8e6f59fd4a')
     const r = new ByteReader(bytes)
-    expect(isUnparsedTree(parseTreeFromReader(r))).toBe(false)
+    expect(isUnparsedTree(parseTreeFromReader(r, undefined, new Map()))).toBe(false)
     expect(r.position).toBe(4)
   })
 
@@ -73,7 +73,7 @@ describe('parseErgoTreeBytes — hasSize=true (mainnet h=545,684 burn box shape)
     const bytes = hex('08ff7f0102')
     const r = new ByteReader(bytes)
     let err: unknown
-    try { parseErgoTreeBytes(r) } catch (e) { err = e }
+    try { parseErgoTreeBytes(r, new Map()) } catch (e) { err = e }
     expect(err).toBeInstanceOf(ErgoTreeParseError)
     expect((err as ErgoTreeParseError).code).toBe('body-size-overflow')
   })
@@ -90,7 +90,7 @@ describe('parseErgoTreeBytes — hasSize=true parseable body (no regression)', (
     tree[1] = body.length  // VLQ size = 35
     tree.set(body, 2)
     const r = new ByteReader(tree)
-    expect(() => parseErgoTreeBytes(r)).not.toThrow()
+    expect(() => parseErgoTreeBytes(r, new Map())).not.toThrow()
     expect(r.position).toBe(tree.length)
   })
 })
@@ -101,7 +101,7 @@ describe('parseErgoTreeBytes — hasSize=false (strict; matches sigma-rust)', ()
     // + ProveDlog + 33-byte pk. Total = 1 + 1 + 1 + 33 = 36 bytes.
     const tree = new Uint8Array([0x00, 0x08, 0xcd, ...VALID_PK])
     const r = new ByteReader(tree)
-    expect(() => parseErgoTreeBytes(r)).not.toThrow()
+    expect(() => parseErgoTreeBytes(r, new Map())).not.toThrow()
     expect(r.position).toBe(tree.length)
   })
 
@@ -110,6 +110,6 @@ describe('parseErgoTreeBytes — hasSize=false (strict; matches sigma-rust)', ()
     // Opcode 0xff is reserved/unimplemented → throws.
     const bytes = new Uint8Array([0x00, 0xff, 0xff, 0xff])
     const r = new ByteReader(bytes)
-    expect(() => parseErgoTreeBytes(r)).toThrow()
+    expect(() => parseErgoTreeBytes(r, new Map())).toThrow()
   })
 })

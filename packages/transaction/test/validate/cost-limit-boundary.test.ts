@@ -21,7 +21,7 @@ const hexToBytes = (h: string): Uint8Array => {
   return a;
 };
 const parseBox = (h: string): ErgoBox => {
-  const sv = parseSValue({ tag: 'SBox' }, 0, new ByteReader(hexToBytes(h)));
+  const sv = parseSValue({ tag: 'SBox' }, 0, new ByteReader(hexToBytes(h)), new Map());
   if (sv.kind !== 'Box') throw new Error(`parseSValue kind=${sv.kind}, expected Box`);
   return sv.value;
 };

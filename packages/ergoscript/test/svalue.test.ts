@@ -330,7 +330,7 @@ describe('SValue wire round-trip', () => {
       // `parseSValue` returns the data reader's Coll (`fromData`, which calls
       // `CoreDataSerializer.deserializeColl` at 6.0.7, :166-191): compare the
       // actual as it is, name the expected with `asRead(v)`.
-      expect(parseSValue(t, tv, r)).toEqual(asRead(v))
+      expect(parseSValue(t, tv, r, new Map())).toEqual(asRead(v))
       // After parsing the value, the reader must be exhausted (no trailing bytes).
       expect(r.isExhausted).toBe(true)
     })
@@ -360,7 +360,7 @@ describe('SValue ERG-03 zero-length SBigInt', () => {
     const bytes = new Uint8Array([0x00])
     const r = new ByteReader(bytes)
     try {
-      parseSValue({ tag: 'SBigInt' }, 0, r)
+      parseSValue({ tag: 'SBigInt' }, 0, r, new Map())
       throw new Error('expected throw')
     } catch (e) {
       expect(e).toBeInstanceOf(SValueParseError)
@@ -445,7 +445,7 @@ describe('SValue deferred-kind errors', () => {
     it(`parseSValue ${t.tag} throws not-implemented-phase-2a`, () => {
       const r = new ByteReader(new Uint8Array([0x00]))
       try {
-        parseSValue(t, 0, r)
+        parseSValue(t, 0, r, new Map())
         expect.fail(`expected throw for ${t.tag}`)
       } catch (e) {
         expect(e).toBeInstanceOf(SValueParseError)
@@ -460,7 +460,7 @@ describe('SValue deferred-kind errors', () => {
   it('parseSValue SFunc throws data-type-not-serializable (rule 1009)', () => {
     const r = new ByteReader(new Uint8Array([0x00]))
     try {
-      parseSValue({ tag: 'SFunc', args: [{ tag: 'SInt' }], result: { tag: 'SInt' }, tpeParams: [] }, 3, r)
+      parseSValue({ tag: 'SFunc', args: [{ tag: 'SInt' }], result: { tag: 'SInt' }, tpeParams: [] }, 3, r, new Map())
       expect.fail('expected throw for SFunc')
     } catch (e) {
       expect(e).toBeInstanceOf(SValueParseError)
@@ -477,7 +477,7 @@ describe('SValue deferred-kind errors', () => {
       serializeSValue({ tag: 'SString' }, { kind: 'String', value: sample }, 0, w)
       const bytes = w.toBytes()
       const r = new ByteReader(bytes)
-      const parsed = parseSValue({ tag: 'SString' }, 0, r)
+      const parsed = parseSValue({ tag: 'SString' }, 0, r, new Map())
       expect(parsed).toEqual({ kind: 'String', value: sample })
       expect(r.isExhausted).toBe(true)
     })
@@ -488,7 +488,7 @@ describe('SValue deferred-kind errors', () => {
   it('parseSValue SHeader treeVersion=0 throws sheader-tree-version-too-low', () => {
     const r = new ByteReader(new Uint8Array([0x00]))
     try {
-      parseSValue({ tag: 'SHeader' }, 0, r)
+      parseSValue({ tag: 'SHeader' }, 0, r, new Map())
       expect.fail('expected throw for SHeader at treeVersion=0')
     } catch (e) {
       expect(e).toBeInstanceOf(SValueParseError)
@@ -512,7 +512,7 @@ describe('SValue SSigmaProp parse + serialize', () => {
 
   it('parses an SSigmaProp value containing a ProveDlog', () => {
     const r = new ByteReader(rawProveDlog)
-    const v = parseSValue({ tag: 'SSigmaProp' }, 0, r)
+    const v = parseSValue({ tag: 'SSigmaProp' }, 0, r, new Map())
     expect(v.kind).toBe('SigmaProp')
     if (v.kind === 'SigmaProp') {
       // Phase 2g-medium: structural shape — check tag and public key bytes.
@@ -526,7 +526,7 @@ describe('SValue SSigmaProp parse + serialize', () => {
 
   it('round-trips an SSigmaProp value byte-exactly', () => {
     const r = new ByteReader(rawProveDlog)
-    const v = parseSValue({ tag: 'SSigmaProp' }, 0, r)
+    const v = parseSValue({ tag: 'SSigmaProp' }, 0, r, new Map())
     const w = new ByteWriter()
     serializeSValue({ tag: 'SSigmaProp' }, v, 0, w)
     expect(Array.from(w.toBytes())).toEqual(Array.from(rawProveDlog))
@@ -535,7 +535,7 @@ describe('SValue SSigmaProp parse + serialize', () => {
   it('rejects unknown SigmaBoolean opcode', () => {
     const garbage = new Uint8Array([0xff, 0x00])
     const r = new ByteReader(garbage)
-    expect(() => parseSValue({ tag: 'SSigmaProp' }, 0, r)).toThrow()
+    expect(() => parseSValue({ tag: 'SSigmaProp' }, 0, r, new Map())).toThrow()
   })
 })
 
@@ -582,7 +582,7 @@ describe('SValue SOption tag semantics', () => {
     // 0x42 = ZigZag(33) in SInt VLQ: decode_zigzag(0x42) = (0x42 >>> 1) ^ 0 = 33.
     // Both bytes are consumed (tag + payload).
     const r = new ByteReader(new Uint8Array([0x02, 0x42]))
-    const result = parseSValue({ tag: 'SOption', elem: { tag: 'SInt' } }, 3, r)
+    const result = parseSValue({ tag: 'SOption', elem: { tag: 'SInt' } }, 3, r, new Map())
     expect(result).toEqual({ kind: 'Option', elem: { tag: 'SInt' }, value: { kind: 'Int', value: 33 } })
     // Both bytes consumed — cursor is at end.
     expect(r.remaining).toBe(0)
@@ -591,7 +591,7 @@ describe('SValue SOption tag semantics', () => {
   it('SOption: tag byte 0x00 is None (zero = None in both JVM and sigma-rust)', () => {
     // Zero tag always means None in both implementations.
     const r = new ByteReader(new Uint8Array([0x00, 0x42]))
-    const result = parseSValue({ tag: 'SOption', elem: { tag: 'SInt' } }, 3, r)
+    const result = parseSValue({ tag: 'SOption', elem: { tag: 'SInt' } }, 3, r, new Map())
     expect(result).toEqual({ kind: 'Option', elem: { tag: 'SInt' }, value: null })
     // Only the tag byte consumed; 0x42 remains.
     expect(r.remaining).toBe(1)

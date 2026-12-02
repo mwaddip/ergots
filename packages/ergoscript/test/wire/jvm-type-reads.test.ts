@@ -377,7 +377,7 @@ function checkTree(hex: string, want: Want): void {
 function checkBox(hex: string, version: number, want: Want): void {
   let box: SValue
   try {
-    box = parseSValue({ tag: 'SBox' }, version, new ByteReader(fromHex(hex)))
+    box = parseSValue({ tag: 'SBox' }, version, new ByteReader(fromHex(hex)), new Map())
   } catch (err) {
     if (want.kind !== 'rejected') throw new Error(`expected ${want.kind}, got a reject: ${describeError(err)}`)
     expectReject(err, want.code, want.cause)
@@ -945,7 +945,7 @@ describe("a Coll's element type: Evaluation.stypeToRType before any item", () =>
 describe('the top-level version: a box whose R4 is an empty Coll[Int => Int]', () => {
   const BOX = `0100d101010000010c700104040000${'00'.repeat(33)}`
   it('R7: read at 3, the JVM accepts it, and writes it back as read', () => {
-    const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(fromHex(BOX)))
+    const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(fromHex(BOX)), new Map())
     const w = new ByteWriter()
     serializeSValue({ tag: 'SBox' }, box, 3, w)
     expect(toHex(w.toBytes())).toBe(BOX)
@@ -1014,7 +1014,7 @@ describe('SANTA Box.tree_nested_degrade.json (jvm:sigma-state-6.0.6, santa 9fa50
         return
       }
       expect(NESTED_ERRORS[e.name]).toBeUndefined()
-      const box = parseSValue({ tag: 'SBox' }, e.version.ergoTree, new ByteReader(fromHex(e.bytes_hex)))
+      const box = parseSValue({ tag: 'SBox' }, e.version.ergoTree, new ByteReader(fromHex(e.bytes_hex)), new Map())
       const w = new ByteWriter()
       serializeSValue({ tag: 'SBox' }, box, e.version.ergoTree, w)
       expect(toHex(w.toBytes())).toBe(e.expected_bytes_hex ?? e.bytes_hex)

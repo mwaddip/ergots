@@ -176,7 +176,7 @@ describe('Global.serialize — complex types (v6 P5a Task 5)', () => {
     // serialize fails there (methods.scala:1982); the cost walk meets it first here.
     const tree = [0x00, 0xda, 0xd9, 0x01, 0x80, 0x80, 0x80, 0x80, 0x08, 0x04, 0x08, 0xd3, 0x01, 0x04, 0x02]
     const wire = new Uint8Array([0xc0, 0x84, 0x3d, ...tree, 0x00, 0x00, 0x00, ...new Uint8Array(32), 0x00])
-    const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(wire))
+    const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(wire), new Map())
     let err: unknown
     try { evalSer({ tag: 'SBox' }, box) } catch (e) { err = e }
     expect(err).toBeInstanceOf(EvalError)
@@ -398,7 +398,7 @@ describe('Global.serialize — complex types (v6 P5a Task 5)', () => {
     }
     const w = new ByteWriter()
     serializeSValue({ tag: 'SBox' }, seed, 3, w)
-    const parsed = parseSValue({ tag: 'SBox' }, 3, new ByteReader(w.toBytes()))
+    const parsed = parseSValue({ tag: 'SBox' }, 3, new ByteReader(w.toBytes()), new Map())
     if (parsed.kind !== 'Box') throw new Error('expected Box')
     // The parser must have captured the Tuple-Expr register as opaqueBytes.
     expect(parsed.value.registers[4]?.opaqueBytes).toEqual(tupleRegOpaque)

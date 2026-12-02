@@ -213,7 +213,7 @@ describe('the tree charge of a substituted tree is charged from activated 3', ()
     const bodyBytes = hexToBytes(BODY)
     const r = new ByteReader(bodyBytes)
     const tpe = parseSType(r, 0)
-    const value = parseSValue(tpe, 0, r)
+    const value = parseSValue(tpe, 0, r, new Map())
     const selfBox: ErgoBox = {
       ...synthesizeStubBox(),
       ergoTreeBytes: DR_TREE_BYTES,

@@ -148,7 +148,7 @@ describe('Corpus round-trip — synthetic SValue', () => {
 
       // Parse: bytes → SValue (type-driven)
       const reader = new ByteReader(bytes)
-      const parsed = parseSValue(entry.tpe, tv, reader)
+      const parsed = parseSValue(entry.tpe, tv, reader, new Map())
       expect(reader.remaining, `${entry.name}: parser left ${reader.remaining} byte(s) unread`).toBe(0)
       // `hydrateSValue` builds a `Coll[Any]` (with `cls` set) for a Tuple
       // JSON of another arity than two; strip `cls` from both sides so the

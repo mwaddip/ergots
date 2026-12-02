@@ -36,13 +36,13 @@ describe('Box.softfork_header_constant_reject (JVM-blessed: errored)', () => {
 
   it('parseSValue(SBox) REJECTS the box (consensus boxId path)', () => {
     const r = new ByteReader(hexToBytes(entry.bytes_hex))
-    expect(() => parseSValue({ tag: 'SBox' }, TREE_VERSION, r)).toThrow(SValueParseError)
+    expect(() => parseSValue({ tag: 'SBox' }, TREE_VERSION, r, new Map())).toThrow(SValueParseError)
   })
 
   it('the embedded propBytes reject identically bare (parseErgoTreeBytes)', () => {
     const boxBytes = hexToBytes(entry.bytes_hex)
     const r = new ByteReader(boxBytes)
     r.readVlqBigInt() // skip the box value VLQ (c0843d) so the cursor is at the tree
-    expect(() => parseErgoTreeBytes(r)).toThrow(SValueParseError)
+    expect(() => parseErgoTreeBytes(r, new Map())).toThrow(SValueParseError)
   })
 })

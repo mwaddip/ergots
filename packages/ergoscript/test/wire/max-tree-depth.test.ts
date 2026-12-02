@@ -222,7 +222,7 @@ describe('MaxTreeDepth — sigma-boolean (deserializeTo[SigmaProp])', () => {
     const bytes = new Uint8Array(sigmaBytes(candChain(120)))
     let err: unknown
     try {
-      parseSValue(SSIGMAPROP, 3, new ByteReader(bytes))
+      parseSValue(SSIGMAPROP, 3, new ByteReader(bytes), new Map())
     } catch (e) {
       err = e
     }
@@ -293,7 +293,7 @@ describe('MaxTreeDepth — box internals (register / nested ergoTree)', () => {
     // the innermost value at level 110 (accepted). Markers: 107 present (len 1)
     // drive Coll#1..#107 to recurse; the innermost Coll[SByte] reads len 0 (empty).
     const bytes = boxBytesWithDeepRegister(108, new Array(107).fill(1).concat([0]))
-    const sbox = parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes))
+    const sbox = parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes), new Map())
     expect(sbox.kind).toBe('Box')
   })
 
@@ -306,7 +306,7 @@ describe('MaxTreeDepth — box internals (register / nested ergoTree)', () => {
     const bytes = boxBytesWithDeepRegister(109, new Array(108).fill(1).concat([0]))
     let err: unknown
     try {
-      parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes))
+      parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes), new Map())
     } catch (e) {
       err = e
     }
@@ -331,7 +331,7 @@ describe('MaxTreeDepth — levels leaked by a soft-fork degrade', () => {
 
   it('a degrade 10 levels deep leaves the reader at level 10', () => {
     const r = new ByteReader(new Uint8Array(DEGRADING_TREE))
-    const tree = parseTreeFromReader(r)
+    const tree = parseTreeFromReader(r, undefined, new Map())
     expect('unparsedBytes' in tree).toBe(true)
     expect(r.level).toBe(10)
   })
@@ -349,7 +349,7 @@ describe('MaxTreeDepth — levels leaked by a soft-fork degrade', () => {
     w.writeBytes(new Uint8Array(32))            // txId
     w.writeVlqU(0)                              // index
     const r = new ByteReader(w.toBytes())
-    expect(parseSValue({ tag: 'SBox' }, 0, r).kind).toBe('Box')
+    expect(parseSValue({ tag: 'SBox' }, 0, r, new Map()).kind).toBe('Box')
     expect(r.level).toBe(10)
   })
 
@@ -361,7 +361,7 @@ describe('MaxTreeDepth — levels leaked by a soft-fork degrade', () => {
     // (jvm:sigma-state-6.0.6) pins it at the transaction level.
     const hex = '1b37' + '01' + '63' + 'c0843d' + '0b0ad1efefefefefefefeffd' + '00'.repeat(36) + '08d3'
     const r = new ByteReader(new Uint8Array(hex.match(/../g)!.map((x) => parseInt(x, 16))))
-    const tree = parseTreeFromReader(r)
+    const tree = parseTreeFromReader(r, undefined, new Map())
     expect('unparsedBytes' in tree).toBe(false)
     expect(r.level).toBe(10)
   })
@@ -371,7 +371,7 @@ describe('MaxTreeDepth — levels leaked by a soft-fork degrade', () => {
     // (level 1) and the Option element frame (level 2) are open when the pre-v3 Option data gate
     // throws (CoreDataSerializer.scala:96, :145), so 2 levels stay.
     const r = new ByteReader(new Uint8Array([0x19, 0x08, 0x01, 0x0c, 0x28, 0x01, 0x01, 0x02, 0x08, 0xd3]))
-    expect('unparsedBytes' in parseTreeFromReader(r)).toBe(true)
+    expect('unparsedBytes' in parseTreeFromReader(r, undefined, new Map())).toBe(true)
     expect(r.level).toBe(2)
   })
 })

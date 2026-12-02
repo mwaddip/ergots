@@ -176,7 +176,7 @@ const KNOWN_RESIDUAL: Record<string, { residual: string; ergots: Reject | 'accep
 }
 
 function roundTrip(e: Entry): string {
-  const v = parseSValue({ tag: 'SBox' }, e.version.ergoTree, new ByteReader(hex(e.bytes_hex)))
+  const v = parseSValue({ tag: 'SBox' }, e.version.ergoTree, new ByteReader(hex(e.bytes_hex)), new Map())
   const w = new ByteWriter()
   serializeSValue({ tag: 'SBox' }, v, e.version.ergoTree, w)
   return toHex(w.toBytes())
@@ -201,7 +201,7 @@ function expectReject(e: Entry, want: Reject): void {
  * that at tree version 3 would degrade a sized tree and over-accept the carrier).
  */
 function expectWriteReject(e: Entry, want: Reject): void {
-  const v = parseSValue({ tag: 'SBox' }, e.version.ergoTree, new ByteReader(hex(e.bytes_hex)))
+  const v = parseSValue({ tag: 'SBox' }, e.version.ergoTree, new ByteReader(hex(e.bytes_hex)), new Map())
   const w = new ByteWriter()
   let err: unknown
   try {
@@ -246,7 +246,7 @@ for (const [file, count] of FILES) {
           expect(roundTrip(e)).toBe(e.expected_bytes_hex ?? e.bytes_hex)
           const degrade = UNPARSED[e.name]
           if (degrade !== undefined) {
-            const box = parseSValue({ tag: 'SBox' }, e.version.ergoTree, new ByteReader(hex(e.bytes_hex)))
+            const box = parseSValue({ tag: 'SBox' }, e.version.ergoTree, new ByteReader(hex(e.bytes_hex)), new Map())
             const tree = boxTreeOf((box as { value: { ergoTreeBytes: Uint8Array } }).value.ergoTreeBytes)
             if (!isUnparsedTree(tree)) throw new Error(`${e.name}: expected an unparsed tree`)
             expect(tree.error).toBeInstanceOf(degrade.cls)

@@ -17,12 +17,12 @@ const codeOf = (f: () => unknown) => { try { f(); return 'no-throw' } catch (e) 
 
 describe('reencodeTreeBytes', () => {
   it('a seeded over-declared tree re-encodes with the true size', () => {
-    const span = parseErgoTreeBytes(new ByteReader(hex('090308d301')))
+    const span = parseErgoTreeBytes(new ByteReader(hex('090308d301')), new Map())
     expect(Array.from(span)).toEqual([0x09, 0x03, 0x08, 0xd3])       // raw (R1)
     expect(Array.from(reencodeTreeBytes(span))).toEqual([0x09, 0x02, 0x08, 0xd3])
   })
   it('an unparsed tree re-encodes to its raw bytes', () => {
-    const span = parseErgoTreeBytes(new ByteReader(hex('0901d1fd00')))
+    const span = parseErgoTreeBytes(new ByteReader(hex('0901d1fd00')), new Map())
     expect(Array.from(reencodeTreeBytes(span))).toEqual([0x09, 0x01, 0xd1])
   })
   it('a miss parses with the box rules (identity key: a copy is a miss)', () => {
@@ -125,7 +125,7 @@ describe('box ingest seeds the cache (spec 2026-09-28 §8)', () => {
     // numBytes = (6 - 0 + -6) | 0 = 0 (ErgoTreeSerializer.scala:200), an empty UnparsedErgoTree; the
     // box reads on from the tree's first byte.
     const r = new ByteReader(hex('09faffffff0f0402'))
-    const span = parseErgoTreeBytes(r)
+    const span = parseErgoTreeBytes(r, new Map())
     expect(span.length).toBe(0)
     expect(r.position).toBe(0)
     expect(Array.from(reencodeTreeBytes(span))).toEqual([])
@@ -135,7 +135,7 @@ describe('box ingest seeds the cache (spec 2026-09-28 §8)', () => {
   it('a span that ends inside the size VLQ: the seed and a miss agree (Unparsed, raw)', () => {
     // 09 | size fe ff ff ff 0f = toInt -2 | root Int 1: numBytes = (6 - 0 + -2) | 0 = 4.
     const r = new ByteReader(hex('09feffffff0f0402'))
-    const span = parseErgoTreeBytes(r)
+    const span = parseErgoTreeBytes(r, new Map())
     expect(Array.from(span)).toEqual([0x09, 0xfe, 0xff, 0xff])
     expect(Array.from(reencodeTreeBytes(span))).toEqual([0x09, 0xfe, 0xff, 0xff])
     // A miss: the size read runs out on a sized header, the tree's own read.
@@ -161,7 +161,7 @@ describe('box ingest seeds the cache (spec 2026-09-28 §8)', () => {
       ...data,
     ])
     const r = new ByteReader(bytes)
-    const v = parseSValue({ tag: 'SBox' }, 0, r)
+    const v = parseSValue({ tag: 'SBox' }, 0, r, new Map())
     expect(r.position).toBe(89)
     const span = boxOf(v).ergoTreeBytes
     expect(span.length).toBe(50)
@@ -196,7 +196,7 @@ describe('box ingest seeds the cache (spec 2026-09-28 §8)', () => {
     ]
     const bytes = Uint8Array.from([0xc0, 0x84, 0x3d, ...tree])
     const r = new ByteReader(bytes)
-    const v = parseSValue({ tag: 'SBox' }, 0, r)
+    const v = parseSValue({ tag: 'SBox' }, 0, r, new Map())
     expect(r.position).toBe(49)
     const span = boxOf(v).ergoTreeBytes
     expect(toHex(span)).toBe('18080163c0843d083cfd')
@@ -208,7 +208,7 @@ describe('box ingest seeds the cache (spec 2026-09-28 §8)', () => {
     // Box ingest on those bytes alone (nothing after them) rejects hard, as the JVM's getBytes
     // does, marked as a nested run-out whose cause is the error being degraded.
     let err: unknown
-    try { parseErgoTreeBytes(new ByteReader(span.slice())) } catch (e) { err = e }
+    try { parseErgoTreeBytes(new ByteReader(span.slice()), new Map()) } catch (e) { err = e }
     expect((err as { code?: string }).code).toBe('nested-tree-truncated')
     expect(((err as Error).cause as { code?: string }).code).toBe('opcode-reserved')
   })
@@ -218,7 +218,7 @@ describe('a tree that parses but cannot be re-encoded', () => {
   it('a FuncValue arg id of 2^31 (Carve-out 5): reencodeTreeBytes throws, and throws again (no cached failure)', () => {
     // 00 | Apply(FuncValue([(2^31 → toInt -2^31, SInt)], SigmaProp(true)), [Int 1]): the root types as
     // SigmaProp, so box ingest parses it; putUInt rejects the negative id (FuncValueSerializer.scala:23).
-    const span = parseErgoTreeBytes(new ByteReader(hex('00' + 'da' + 'd901' + '8080808008' + '04' + '08d3' + '01' + '0402')))
+    const span = parseErgoTreeBytes(new ByteReader(hex('00' + 'da' + 'd901' + '8080808008' + '04' + '08d3' + '01' + '0402')), new Map())
     expect(codeOf(() => reencodeTreeBytes(span))).toBe('func-value-arg-id-out-of-range')
     expect(codeOf(() => reencodeTreeBytes(span))).toBe('func-value-arg-id-out-of-range')
   })
@@ -248,7 +248,7 @@ describe('the write sites emit the re-encoded tree; ergoTreeBytes stay as receiv
   })
   it('a parsed box: bytes and id as received; its re-serialization re-encodes', () => {
     const received = hex(full('090308d3'))
-    const b = boxOf(parseSValue({ tag: 'SBox' }, 0, new ByteReader(received)))
+    const b = boxOf(parseSValue({ tag: 'SBox' }, 0, new ByteReader(received), new Map()))
     expect(toHex(b.ergoTreeBytes)).toBe('090308d3')
     expect(toHex(boxBytesOf(b))).toBe(toHex(received))
     // The id is over the bytes as received (ErgoBox.scala:87-92); a constructed box with the same

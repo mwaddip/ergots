@@ -100,6 +100,6 @@ it('an invalid minerPk rejects as it is read, before the next read trips the win
   const bad = good.slice(); bad[at] = 0x05        // not a valid compressed-point prefix
   const r = new ByteReader(bad); r.positionLimit = at + 32   // the next read (the nonce) is past the window
   let code: string | undefined
-  try { parseSValue({ tag: 'SHeader' }, 3, r) } catch (e) { code = (e as { code?: string }).code }
+  try { parseSValue({ tag: 'SHeader' }, 3, r, new Map()) } catch (e) { code = (e as { code?: string }).code }
   expect(code).toBe('group-element-invalid-point')
 })

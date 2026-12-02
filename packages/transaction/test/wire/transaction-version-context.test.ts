@@ -384,7 +384,7 @@ describe('parseContextExtension takes the tree version as a required argument', 
   const extHex = '01010c700104040000';
   it('parseContextExtension(r, 3) reads an empty Coll[Int => Int] value', () => {
     const r = new ByteReader(hexToBytes(extHex));
-    const ext = parseContextExtension(r, 3);
+    const ext = parseContextExtension(r, 3, new Map());
     expect(ext.values.size).toBe(1);
     const tpe = ext.values.get(1)?.tpe as { tag: string; elem?: { tag: string; args?: unknown[]; result?: unknown } };
     expect(tpe?.tag).toBe('SColl');
@@ -394,7 +394,7 @@ describe('parseContextExtension takes the tree version as a required argument', 
   });
   it('parseContextExtension(r, 2) refuses it (rule 1018)', () => {
     const r = new ByteReader(hexToBytes(extHex));
-    const err = errorOf(() => parseContextExtension(r, 2));
+    const err = errorOf(() => parseContextExtension(r, 2, new Map()));
     expect(err).toBeInstanceOf(STypeParseError);
     expect((err as STypeParseError).code).toBe('type-code-unknown');
   });

@@ -40,7 +40,7 @@ export function loadSantaTxEntries(file: string): SantaTxEntry[] {
 /** A UTXO box is read outside any version context (ergo UtxoStateReader.scala:122-130): tree
  *  version 1, no activated version on the reader. */
 function parseBox(h: string): ErgoBox {
-  const sv = parseSValue({ tag: 'SBox' }, 1, new ByteReader(hexToBytes(h)));
+  const sv = parseSValue({ tag: 'SBox' }, 1, new ByteReader(hexToBytes(h)), new Map());
   if (sv.kind !== 'Box') throw new Error(`parseSValue kind=${sv.kind}, expected Box`);
   return sv.value;
 }

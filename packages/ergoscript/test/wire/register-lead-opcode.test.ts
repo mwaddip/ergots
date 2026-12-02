@@ -38,7 +38,7 @@ const treeWithBox = (header: string, box: string) => {
 /** The box-rules parse (rule 1001) of `t`, with the cursor after it. */
 const boxRules = (t: string) => {
   const r = new ByteReader(hex(t))
-  return { tree: parseTreeFromReader(r, { checkType: true }, undefined), position: r.position }
+  return { tree: parseTreeFromReader(r, { checkType: true }, new Map()), position: r.position }
 }
 
 describe('a nested register lead with no JVM serializer degrades the enclosing sized tree', () => {
@@ -63,7 +63,7 @@ describe('a nested register lead with no JVM serializer degrades the enclosing s
   })
   it('lead 0x84 outside any tree rejects with the soft code, which nothing degrades there', () => {
     // A top-level output's registers: the JVM rejects the transaction (ValidationException, rule 1002).
-    expect(errOf(() => parseAdditionalRegisters(new ByteReader(hex('0184')), 0))).toMatchObject({ code: 'unknown-opcode' })
+    expect(errOf(() => parseAdditionalRegisters(new ByteReader(hex('0184')), 0, new Map()))).toMatchObject({ code: 'unknown-opcode' })
   })
 })
 

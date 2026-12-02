@@ -81,6 +81,6 @@ export function decodeSValue(j: JsonObj, treeVersion: number, activated: number 
 function parseBytesKind(tpe: SType, hex: string, treeVersion: number, activated: number): Decoded {
   const r = new ByteReader(hexToBytes(hex))
   r.activatedVersion = activated
-  const value = parseSValue(tpe, treeVersion, r)
+  const value = parseSValue(tpe, treeVersion, r, new Map())
   return { value, tpe }
 }

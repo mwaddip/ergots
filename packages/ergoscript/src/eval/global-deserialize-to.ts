@@ -78,7 +78,7 @@ export function evalGlobalDeserializeTo(
     // version parses outside any version context.
     const r = new ByteReader(bytes)
     r.activatedVersion = knownActivatedVersion(ctx)
-    return parseSValue(T, ctx.treeVersion ?? 0, r)
+    return parseSValue(T, ctx.treeVersion ?? 0, r, new Map())
   } catch (e) {
     throw new EvalError(
       `Global.deserializeTo failed: ${(e as Error).message}`,

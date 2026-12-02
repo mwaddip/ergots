@@ -208,7 +208,7 @@ describe('the witnesses: a lookup that fails degrades a sized tree and rejects a
       const r = new ByteReader(fromHex('0100d193db04060402db04060402000000000000000000000000000000000000000000000000000000000000000000000000'))
       let err: unknown
       try {
-        parseSValue({ tag: 'SBox' }, 3, r)
+        parseSValue({ tag: 'SBox' }, 3, r, new Map())
       } catch (x) {
         err = x
       }
@@ -284,7 +284,7 @@ describe('the ids: a degraded tree keeps its bytes', () => {
   // be re-encoded with the Boolean as 01, and the box and transaction ids would follow.
   const BOX = '01080fd1ed93db04060402db040604020102000000000000000000000000000000000000000000000000000000000000000000000000'
   it('R:1: the box re-serializes to its own bytes, its tree unparsed on rule 1016', () => {
-    const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(fromHex(BOX)))
+    const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(fromHex(BOX)), new Map())
     const w = new ByteWriter()
     serializeSValue({ tag: 'SBox' }, box, 3, w)
     expect(toHex(w.toBytes())).toBe(BOX)
