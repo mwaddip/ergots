@@ -75,7 +75,7 @@ describe('TrueLeaf 7f and FalseLeaf 80', () => {
     // back as `01 00` and the size recomputes to 3, so the tree comes back as `0b03d10100`.
     const input = hex('c0843d0b02d1800100001d823ee9ea823cc80232a19181efad41d66849c33ed5d0d6c5750b8d60f1d66400')
     const expected = 'c0843d0b03d101000100001d823ee9ea823cc80232a19181efad41d66849c33ed5d0d6c5750b8d60f1d66400'
-    const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(input))
+    const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(input), new Map())
     const w = new ByteWriter()
     serializeSValue({ tag: 'SBox' }, box, 3, w)
     expect(toHex(w.toBytes())).toBe(expected)
@@ -115,7 +115,7 @@ describe('TrueLeaf 7f and FalseLeaf 80', () => {
     // verbatim (`reencodeTreeBytes` for an unparsed tree, `box-tree.ts:36`).
     const input = hex('c0843d0b02d17f0100001d823ee9ea823cc80232a19181efad41d66849c33ed5d0d6c5750b8d60f1d66400')
     const expected = 'c0843d0b03d101010100001d823ee9ea823cc80232a19181efad41d66849c33ed5d0d6c5750b8d60f1d66400'
-    const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(input))
+    const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(input), new Map())
     const w = new ByteWriter()
     serializeSValue({ tag: 'SBox' }, box, 3, w)
     expect(toHex(w.toBytes())).toBe(expected)
