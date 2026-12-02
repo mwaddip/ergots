@@ -88,10 +88,15 @@ export function parseTransaction(bytes: Uint8Array, versions: VersionContext): E
 export function parseTransactionFromReader(
   r: ByteReader,
   versions: VersionContext,
-  valDefTypes?: Map<number, SType>,
 ): ErgoLikeTransaction {
   assertVersionContext(versions, 'parseTransactionFromReader');
   r.activatedVersion = versions.activated;
+
+  // The shared valDefTypes store is created before any input is parsed,
+  // so ValDefs in input trees (including nested SBox registers in CE values)
+  // are visible to output trees. This mirrors the JVM's single SigmaByteReader
+  // with one valDefTypeStore per transaction.
+  const store = new Map<number, SType>();
 
   // inputs — VLQ count, then each Input.
   // TxIoVec requires [1, i16::MAX=32767] (ergotree-ir/src/chain/context.rs:23);
@@ -104,7 +109,6 @@ export function parseTransactionFromReader(
       'count-out-of-range',
     );
   }
-  const store = valDefTypes ?? new Map<number, SType>();
   const inputs = Array.from({ length: nIn }, () => parseInput(r, versions.ergoTree, store));
 
   // data-inputs — VLQ count, then each DataInput.
