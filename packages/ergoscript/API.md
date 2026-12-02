@@ -148,7 +148,7 @@ Base58 (Bitcoin alphabet) codec. Exposed primarily for testing and tooling; addr
 ### `parseSValue` / `serializeSValue` / `parseSType` / `serializeSType`
 
 ```ts
-function parseSValue(tpe: SType, treeVersion: number, r: ByteReader): SValue;
+function parseSValue(tpe: SType, treeVersion: number, r: ByteReader, valDefTypes: Map<number, SType>): SValue;
 function serializeSValue(tpe: SType, v: SValue, treeVersion: number, w: ByteWriter): void;
 function parseSType(r: ByteReader, treeVersion: number): SType;
 function serializeSType(tpe: SType, w: ByteWriter): void;

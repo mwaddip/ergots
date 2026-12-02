@@ -92,7 +92,7 @@ function parseTransaction(bytes: Uint8Array, versions: VersionContext): ErgoLike
 
 Parse a complete `ErgoLikeTransaction` from sigma-serialized wire bytes under the JVM's `VersionContext` (sigma-state 6.0.7 `VersionContext.scala:17`), a pair of signed bytes the caller names:
 - `versions.activated` is set on the transaction's reader (`@ergots/scorex`, `ByteReader.activatedVersion`), so every output tree, and every tree nested in a register, an extension value or a Box constant, meets the parse's tree-version check — a tree whose version is above `versions.activated` from 2 onwards rejects as `ErgoTreeParseError('tree-version-above-activated')`.
-- `versions.ergoTree` is the version the codec reads output-box registers and context-extension values at (`parseAdditionalRegisters(r, versions.ergoTree)` and `parseContextExtension(r, versions.ergoTree)`), as the JVM reads them under the context's tree-version half.
+- `versions.ergoTree` is the version the codec reads output-box registers and context-extension values at (`parseAdditionalRegisters(r, versions.ergoTree, store)` and `parseContextExtension(r, versions.ergoTree, store)`), as the JVM reads them under the context's tree-version half. A shared `valDefTypes` map is created once before any input is parsed and threaded through `parseInput` → `parseContextExtension` → `parseSValue`, and passed to `parseBoxCandidate` for outputs.
 
 For a block section the pair is `blockVersionContext(blockVersion, headerId)`; for a peer's or a mempool transaction it is `unconfirmedVersionContext(blockVersion)`. A hand-written pair the JVM cannot build (`ergoTree > activated >= 2`, `VersionContext.scala:20`), or a missing pair, is a `RangeError`.
 
@@ -160,10 +160,10 @@ Confirmed byte-correct: `transactionId(parseTransaction(b, v))` equals the node-
 ### `parseContextExtension(r, treeVersion)`
 
 ```ts
-function parseContextExtension(r: ByteReader, treeVersion: number): ContextExtension
+function parseContextExtension(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): ContextExtension
 ```
 
-Read one `ContextExtension` from a shared `@ergots/scorex` `ByteReader` as the JVM's `ContextExtension.serializer.parse` does (sigma-state 6.0.7 `ContextExtension.scala:52-66`): a one-byte count below `0x80`, then each entry a one-byte id below `0x80`, its `SType` and its value, with rule-1019 `CheckV6Type` applied to the declared type. `treeVersion` is the version the declared type and the value's data are read at (as `facts/ergoscript-wire.md`, "Type reads", reads them): the context's tree-version half, which `parseTransaction` passes from its `versions.ergoTree`. The reader's own `activatedVersion` field carries the activated version of a Box constant's tree. Exposed for consumers that rebuild a transaction's context from raw bytes outside the `Input` envelope.
+Read one `ContextExtension` from a shared `@ergots/scorex` `ByteReader` as the JVM's `ContextExtension.serializer.parse` does (sigma-state 6.0.7 `ContextExtension.scala:52-66`): a one-byte count below `0x80`, then each entry a one-byte id below `0x80`, its `SType` and its value, with rule-1019 `CheckV6Type` applied to the declared type. `treeVersion` is the version the declared type and the value's data are read at (as `facts/ergoscript-wire.md`, "Type reads", reads them): the context's tree-version half, which `parseTransaction` passes from its `versions.ergoTree`. The reader's own `activatedVersion` field carries the activated version of a Box constant's tree. `valDefTypes` is a shared scope-wide `Map<ValId, SType>` created before any input is parsed and threaded through `parseInput` → `parseContextExtension` → `parseSValue`, and passed to `parseBoxCandidate` for outputs, so ValDefs in input trees are visible to output trees. Exposed for consumers that rebuild a transaction's context from raw bytes outside the `Input` envelope.
 
 **Throws:**
 - `TxParseError('count-out-of-range')` — the entry count byte is ≥ `0x80`.

@@ -62,9 +62,9 @@ Full transaction envelope with each input's proof replaced by an empty proof (VL
 
 `blake2b256(signingMessage(tx))` — exactly 32 bytes. Equals the node-reported transaction id (lowercase base16 of these bytes). Confirmed byte-correct against the fixture corpus.
 
-### `parseContextExtension(r: ByteReader, treeVersion: number): ContextExtension`
+### `parseContextExtension(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): ContextExtension`
 
-Read one `ContextExtension` from a shared `@ergots/scorex` `ByteReader` as the JVM's `ContextExtension.serializer.parse` does (sigma-state 6.0.7 `ContextExtension.scala:52-66`). `treeVersion` is the version the declared type and the value's data are read at — the context's tree-version half, which `parseTransaction` passes from its `versions.ergoTree`. The reader's own `activatedVersion` field carries the activated version of a Box constant's tree. Exposed for consumers that rebuild a transaction's context from raw bytes outside the `Input` envelope. Throws `TxParseError` with `'count-out-of-range'`, `'extension-id-out-of-range'` or `'extension-v6-type'`, and the inner codec errors unwrapped.
+Read one `ContextExtension` from a shared `@ergots/scorex` `ByteReader` as the JVM's `ContextExtension.serializer.parse` does (sigma-state 6.0.7 `ContextExtension.scala:52-66`). `treeVersion` is the version the declared type and the value's data are read at — the context's tree-version half, which `parseTransaction` passes from its `versions.ergoTree`. `valDefTypes` is a shared scope-wide `Map<ValId, SType>` created before any input is parsed and threaded through `parseInput` → `parseContextExtension` → `parseSValue`, and passed to `parseBoxCandidate` for outputs, so ValDefs in input trees are visible to output trees. The reader's own `activatedVersion` field carries the activated version of a Box constant's tree. Exposed for consumers that rebuild a transaction's context from raw bytes outside the `Input` envelope. Throws `TxParseError` with `'count-out-of-range'`, `'extension-id-out-of-range'` or `'extension-v6-type'`, and the inner codec errors unwrapped.
 
 ### `blockVersionContext(blockVersion: number, headerId?: Uint8Array): VersionContext`
 
