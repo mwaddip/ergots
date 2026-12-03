@@ -20,7 +20,7 @@ import { hexToBytes, bytesToHex } from '../_helpers';
 function boxOf(boxHex: string): ErgoBox {
   const r = new ByteReader(hexToBytes(boxHex));
   r.activatedVersion = 3;
-  const v = parseSValue({ tag: 'SBox' }, 3, r);
+  const v = parseSValue({ tag: 'SBox' }, 3, r, new Map());
   if (v.kind !== 'Box') throw new Error('not a box');
   return v.value;
 }

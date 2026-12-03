@@ -30,7 +30,7 @@ const standInReader: ExtensionReader = (r: ByteReader, treeVersion: number) => {
   for (let i = 0; i < n; i++) {
     const id = r.readU8()
     const tpe = parseSType(r, treeVersion)
-    values.set(id, { tpe, value: parseSValue(tpe, treeVersion, r) })
+    values.set(id, { tpe, value: parseSValue(tpe, treeVersion, r, new Map()) })
   }
   return { values }
 }

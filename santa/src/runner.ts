@@ -475,7 +475,7 @@ function buildFullCtxOpts(
       let bytes: Uint8Array
       try { bytes = hexToBytes(h) } catch { throw new Error(`context.${key}[${i}] bad hex`) }
       try {
-        const sv = parseSValue({ tag: 'SBox' }, treeVersion, new ByteReader(bytes))
+        const sv = parseSValue({ tag: 'SBox' }, treeVersion, new ByteReader(bytes), new Map())
         return (sv as { kind: 'Box'; value: ErgoBox }).value
       } catch (err) {
         if (err instanceof SValueParseError) throw new FullCtxRefused(`context.${key}[${i}]: ${err.message}`)
@@ -606,7 +606,7 @@ function runWireEntryInner(e: WireEntry, tx: WireTxCodec): WireResult {
       try {
         const r = new ByteReader(bytes)
         r.activatedVersion = activatedVersion
-        const value = parseSValue(SBOX, treeVersion, r)
+        const value = parseSValue(SBOX, treeVersion, r, new Map())
         const w = new ByteWriter()
         serializeSValue(SBOX, value, treeVersion, w)
         return { bytes_hex: bytesToHex(w.toBytes()), error: null }
@@ -651,7 +651,7 @@ function runWireEntryInner(e: WireEntry, tx: WireTxCodec): WireResult {
         const r = new ByteReader(bytes)
         r.activatedVersion = activatedVersion
         const type = parseSType(r, treeVersion)
-        const value = parseSValue(type, treeVersion, r)
+        const value = parseSValue(type, treeVersion, r, new Map())
         const w = new ByteWriter()
         serializeSType(type, w)
         serializeSValue(type, value, treeVersion, w)
@@ -787,7 +787,7 @@ function runTxEntry(e: TxEntry): TxResult {
     // UtxoStateReader.scala:122-130): tree version 1, no activated version on the reader. So a
     // v4 input box is read, not refused, at every entry's version.
     const box = (hex: string): ErgoBox =>
-      (parseSValue(SBOX, 1, new ByteReader(hexToBytes(hex))) as { value: ErgoBox }).value
+      (parseSValue(SBOX, 1, new ByteReader(hexToBytes(hex)), new Map()) as { value: ErgoBox }).value
     // The transaction's parse context follows the block (ergo BlockTransactions.scala:184-202):
     // from block version 4 it is (blockVersion - 1, blockVersion - 1), below that (1, 1). The
     // entry carries the voted block version in parameters (SANTA's contract) and falls back to
@@ -808,7 +808,7 @@ function runTxEntry(e: TxEntry): TxResult {
     }
   } catch (err) {
     const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
-    return { valid: null, cost: null, error: 'errored', reason }
+    return { valid: false, cost: null, error: null, reason }
   }
   try {
     const cost = validateStateful(tx, deps)
@@ -1086,7 +1086,7 @@ export function runDocument(raw: RawVector): Record<string, unknown> {
   if (schema === 'santa-authds/v1') return runAuthdsVector(raw as unknown as AuthdsVector)
   if (schema === 'santa-nipopow/v1') return runNipopowVector(raw as unknown as NipopowVector)
   if (schema !== undefined && EVAL_SCHEMAS.has(schema)) {
-    return runVector(raw as unknown as Vector, parseContextExtension)
+    return runVector(raw as unknown as Vector, (r, tv) => parseContextExtension(r, tv, new Map()))
   }
   return unread(raw)
 }

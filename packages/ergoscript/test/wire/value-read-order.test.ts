@@ -46,9 +46,9 @@ describe('value reads: depth, then peek, then the checked read', () => {
     const atCap = new ByteReader(hex('010402'))
     for (let i = 0; i < 110; i++) atCap.enterDepth()
     atCap.positionLimit = 0
-    expect(codeOf(() => parseAdditionalRegisters(atCap, 0))).toBe('max-tree-depth-exceeded')
+    expect(codeOf(() => parseAdditionalRegisters(atCap, 0, new Map()))).toBe('max-tree-depth-exceeded')
     const atEnd = new ByteReader(hex('01')); atEnd.positionLimit = 0
-    expect(codeOf(() => parseAdditionalRegisters(atEnd, 0))).toBe('truncated')
+    expect(codeOf(() => parseAdditionalRegisters(atEnd, 0, new Map()))).toBe('truncated')
   })
 })
 

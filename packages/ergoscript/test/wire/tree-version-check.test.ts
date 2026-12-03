@@ -29,7 +29,7 @@ type Row = [name: string, activated: number, ergoTree: number, jvm: Verdict, box
 function readBox(boxHex: string, activated: number | undefined, ergoTree: number): { tree: 'parsed' | 'unparsed'; written: string } {
   const r = new ByteReader(hex(boxHex))
   r.activatedVersion = activated
-  const v = parseSValue({ tag: 'SBox' }, ergoTree, r)
+  const v = parseSValue({ tag: 'SBox' }, ergoTree, r, new Map())
   expect(r.isExhausted).toBe(true)
   const w = new ByteWriter()
   serializeSValue({ tag: 'SBox' }, v, ergoTree, w)

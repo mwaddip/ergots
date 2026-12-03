@@ -79,7 +79,7 @@ describe('valDefTypes threading through parseTreeFromReader and parseErgoTreeByt
 
     // Bare ValUse(1) with no ValDef — should throw val-use-unknown-id
     try {
-      parseTreeFromReader(new ByteReader(bareValuse), undefined, undefined)
+      parseTreeFromReader(new ByteReader(bareValuse), undefined, new Map())
     } catch (e) {
       expect(e).toBeInstanceOf(ExprParseError)
       expect((e as ExprParseError).code).toBe('val-use-unknown-id')

@@ -76,7 +76,7 @@ function makeMinimalBox(overrides: Partial<ErgoBox> = {}): ErgoBox {
 
 /** The index of the box in `bytesHex`, as parsed. */
 function parsedIndex(bytesHex: string): number {
-  const v = parseSValue({ tag: 'SBox' }, 0, new ByteReader(hexToBytes(bytesHex)))
+  const v = parseSValue({ tag: 'SBox' }, 0, new ByteReader(hexToBytes(bytesHex)), new Map())
   return v.kind === 'Box' ? v.value.index : -1
 }
 
@@ -89,7 +89,7 @@ describe('SBox wire round-trip', () => {
     if (parsedIndex(entry.bytes_hex) > 0x7fff) {
       it(`parses ${entry.name}, whose index the JVM cannot write back: ${entry.description}`, () => {
         const reader = new ByteReader(hexToBytes(entry.bytes_hex))
-        const v = parseSValue({ tag: 'SBox' }, 0, reader)
+        const v = parseSValue({ tag: 'SBox' }, 0, reader, new Map())
         expect(reader.isExhausted).toBe(true)
         expect(() => serializeSValue({ tag: 'SBox' }, v, 0, new ByteWriter()))
           .toThrow(expect.objectContaining({ code: 'sbox-index-out-of-range' }))
@@ -101,7 +101,7 @@ describe('SBox wire round-trip', () => {
 
       // Parse
       const reader = new ByteReader(original)
-      const v = parseSValue({ tag: 'SBox' }, 0, reader)
+      const v = parseSValue({ tag: 'SBox' }, 0, reader, new Map())
 
       // Verify fully consumed (no trailing bytes)
       expect(reader.isExhausted).toBe(true)

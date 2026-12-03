@@ -67,7 +67,7 @@ describe('encode — composites', () => {
 describe('encode — bytes-kinds (Box round-trip)', () => {
   const BOX_HEX = '0a0b0208d3000000000000000000000000000000000000000000000000000000000000000000000000'
   it('Box → bytes_hex equals ergots box serialization (round-trip)', () => {
-    const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(hexToBytes(BOX_HEX)))
+    const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(hexToBytes(BOX_HEX)), new Map())
     expect(box.kind).toBe('Box')
     expect(encodeSValue(box, 3)).toEqual({ kind: 'Box', bytes_hex: BOX_HEX })
   })
@@ -77,7 +77,7 @@ describe('encode — bytes-kinds (AvlTree round-trip)', () => {
   // vectors/eval/v5/spec/AvlTree_properties_equivalence.json entry #0 input.
   const AVL_HEX = '000183807f66b301530120ff7fc6bd6601ff01ff7f7d2bedbbffff00187fe8909406010101'
   it('AvlTree → bytes_hex equals ergots AvlTreeData serialization (round-trip)', () => {
-    const tree = parseSValue({ tag: 'SAvlTree' }, 3, new ByteReader(hexToBytes(AVL_HEX)))
+    const tree = parseSValue({ tag: 'SAvlTree' }, 3, new ByteReader(hexToBytes(AVL_HEX)), new Map())
     expect(tree.kind).toBe('AvlTree')
     expect(encodeSValue(tree, 3)).toEqual({ kind: 'AvlTree', bytes_hex: AVL_HEX })
   })
@@ -97,7 +97,7 @@ describe('encode — a Box is the bytes it was read from', () => {
     expect(boxes.length).toBe(6)
     for (const e of boxes) {
       const hex = e.expected.value!.bytes_hex
-      const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(hexToBytes(hex)))
+      const box = parseSValue({ tag: 'SBox' }, 3, new ByteReader(hexToBytes(hex)), new Map())
       expect(encodeSValue(box, 3), e.name).toEqual({ kind: 'Box', bytes_hex: hex })
     }
   })

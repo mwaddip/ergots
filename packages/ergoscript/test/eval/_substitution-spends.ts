@@ -104,7 +104,7 @@ type Entry = { tpe: SType; value: SValue }
 function constant(hex: string): Entry {
   const r = new ByteReader(hexToBytes(hex))
   const tpe = parseSType(r, 0)
-  const value = parseSValue(tpe, 0, r)
+  const value = parseSValue(tpe, 0, r, new Map())
   if (!r.isExhausted) throw new Error(`constant ${hex}: ${r.remaining} bytes left over`)
   return { tpe, value }
 }

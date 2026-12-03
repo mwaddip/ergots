@@ -81,7 +81,7 @@ export function parseBoxCandidate(
   r: ByteReader,
   tokenTable: Uint8Array[],
   treeVersion: number,
-  valDefTypes?: Map<number, SType>,
+  valDefTypes: Map<number, SType>,
 ): ErgoBoxCandidate {
   // Arm the 4096-byte MaxBoxSize candidate window (sigma-rust
   // parse_box_with_indexed_digests:430-432). Lazy + strict-`>`; the candidate

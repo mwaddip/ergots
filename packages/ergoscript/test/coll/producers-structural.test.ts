@@ -73,7 +73,7 @@ describe('data reader (deserializeColl :166-191)', () => {
   it('a Coll[Byte] constant is specialised', () => {
     const r = new ByteReader(hexToBytes('02030102fd'))
     const t: SType = { tag: 'SColl', elem: { tag: 'SByte' } }
-    const v = parseSValue(t, 0, r)
+    const v = parseSValue(t, 0, r, new Map())
     expect(classOf(asColl(v))).toEqual(SPEC_BYTE)
   })
 
@@ -81,7 +81,7 @@ describe('data reader (deserializeColl :166-191)', () => {
     // Boolean bit-packed: length 3, one byte with bits 0b00000101 → [true, false, true]
     const r = new ByteReader(hexToBytes('0305'))
     const t: SType = { tag: 'SColl', elem: { tag: 'SBoolean' } }
-    const v = parseSValue(t, 0, r)
+    const v = parseSValue(t, 0, r, new Map())
     expect(classOf(asColl(v))).toEqual(SPEC_BOOL)
   })
 
@@ -89,7 +89,7 @@ describe('data reader (deserializeColl :166-191)', () => {
     // Int items are ZigZag-VLQ. length 2, 0, 2 (= 1).
     const r = new ByteReader(hexToBytes('020002'))
     const t: SType = { tag: 'SColl', elem: { tag: 'SInt' } }
-    const v = parseSValue(t, 0, r)
+    const v = parseSValue(t, 0, r, new Map())
     expect(classOf(asColl(v))).toEqual(PLAIN_INT)
   })
 
@@ -98,7 +98,7 @@ describe('data reader (deserializeColl :166-191)', () => {
     const r = new ByteReader(hexToBytes('010204'))
     const pairT: SType = { tag: 'STuple', items: [{ tag: 'SInt' }, { tag: 'SInt' }] }
     const t: SType = { tag: 'SColl', elem: pairT }
-    const v = parseSValue(t, 0, r)
+    const v = parseSValue(t, 0, r, new Map())
     expect(classOf(asColl(v))).toEqual({
       shape: 'pairs',
       ls: PLAIN_INT,
@@ -110,7 +110,7 @@ describe('data reader (deserializeColl :166-191)', () => {
     // length 1, inner length 2, bytes 01 02.
     const r = new ByteReader(hexToBytes('01020102'))
     const t: SType = { tag: 'SColl', elem: { tag: 'SColl', elem: { tag: 'SByte' } } }
-    const v = parseSValue(t, 0, r)
+    const v = parseSValue(t, 0, r, new Map())
     const outer = asColl(v)
     expect(classOf(outer)).toEqual(PLAIN_COLL)
     const inner = asColl(outer.items[0]!)

@@ -61,7 +61,7 @@ describe('SString data decodes as the JVM new String(bytes, UTF_8) (CoreDataSeri
   // split an ill-formed surrogate into three U+FFFD; Java does neither.
   const parseString = (hex: string) => {
     const bytes = new Uint8Array(hex.match(/../g)!.map((x) => parseInt(x, 16)))
-    return parseSValue({ tag: 'SString' }, 0, new ByteReader(bytes))
+    return parseSValue({ tag: 'SString' }, 0, new ByteReader(bytes), new Map())
   }
   const serializeString = (value: string) => {
     const w = new ByteWriter()

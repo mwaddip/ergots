@@ -45,7 +45,7 @@ describe('a box whose R4 is the CONSTANT (1, 2, 3) keeps its bytes and its id', 
 
   it('parses R4 as tupleColl([1, 2, 3])', () => {
     const r = new ByteReader(rawBytes)
-    const sv = parseSValue({ tag: 'SBox' }, 3, r)
+    const sv = parseSValue({ tag: 'SBox' }, 3, r, new Map())
     expect(sv.kind).toBe('Box')
     if (sv.kind !== 'Box') return
     const r4 = sv.value.registers[4]
@@ -58,14 +58,14 @@ describe('a box whose R4 is the CONSTANT (1, 2, 3) keeps its bytes and its id', 
   })
 
   it('`boxBytesOf(parsed)` equals the input bytes (retained slice)', () => {
-    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes))
+    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes), new Map())
     if (sv.kind !== 'Box') throw new Error(`unreachable: ${sv.kind}`)
     const bytes = boxBytesOf(sv.value)
     expect(bytes).toEqual(rawBytes)
   })
 
   it('`boxIdOf(parsed)` equals blake2b256(rawBytes)', () => {
-    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes))
+    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes), new Map())
     if (sv.kind !== 'Box') throw new Error(`unreachable: ${sv.kind}`)
     const id = boxIdOf(sv.value)
     expect(id).toEqual(blake2b256(rawBytes))

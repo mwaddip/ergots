@@ -159,7 +159,7 @@ describe('rule-1012 — substConstants template header is gated too (separate in
 describe('rule-1012 — box-carried ErgoTree ingress (parseErgoTreeBytes)', () => {
   it('rejects a version>0 / no-size box script (W6 bytes via the box ingress)', () => {
     expectErgoTreeParseError(
-      () => parseErgoTreeBytes(new ByteReader(hexToBytes('03050101017300'))),
+      () => parseErgoTreeBytes(new ByteReader(hexToBytes('03050101017300')), new Map()),
       'header-version-requires-size',
     )
   })
@@ -169,6 +169,6 @@ describe('rule-1012 — box-carried ErgoTree ingress (parseErgoTreeBytes)', () =
     // Mainnet box scripts are exactly this shape (v>0 + size) — the gate must NOT
     // reject them. Body is now parsed (not skipped), but `ab cd` is a valid Expr
     // (opcode 0xab = ... check) — or it degrades to Unparsed if unrecognized.
-    parseErgoTreeBytes(new ByteReader(hexToBytes('0b02abcd')))
+    parseErgoTreeBytes(new ByteReader(hexToBytes('0b02abcd')), new Map())
   })
 })

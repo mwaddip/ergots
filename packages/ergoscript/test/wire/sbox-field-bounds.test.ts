@@ -63,27 +63,27 @@ const VLQ_65536 = [0x80, 0x80, 0x04]
 describe('SBox integer field bounds (audit follow-up)', () => {
   it('parser rejects creation_height above i32 (2^31, > Int.MaxValue)', () => {
     const bytes = sboxBytes(VLQ_2_POW_31, [0x00])
-    expect(() => parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes))).toThrow(
+    expect(() => parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes), new Map())).toThrow(
       /creation_height.*exceeds 2\^31-1/,
     )
   })
 
   it('parser accepts creation_height at the i32 ceiling (2^31 - 1)', () => {
-    const sbox = parseSValue({ tag: 'SBox' }, 0, new ByteReader(sboxBytes(VLQ_I32_MAX, [0x00])))
+    const sbox = parseSValue({ tag: 'SBox' }, 0, new ByteReader(sboxBytes(VLQ_I32_MAX, [0x00])), new Map())
     if (sbox.kind !== 'Box') throw new Error(`expected Box, got ${sbox.kind}`)
     expect(sbox.value.creationHeight).toBe(0x7fffffff)
   })
 
   it('parser rejects index above u16', () => {
     const bytes = sboxBytes([0x01], VLQ_65536)
-    expect(() => parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes))).toThrow(
+    expect(() => parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes), new Map())).toThrow(
       /index.*out of u16 range/,
     )
   })
 
   it('serializer rejects creation_height above i32 (2^31, > Int.MaxValue)', () => {
     // Parse a valid box, bump creation_height past i32 max, expect serialize to reject.
-    const sbox = parseSValue({ tag: 'SBox' }, 0, new ByteReader(sboxBytes([0x01], [0x00])))
+    const sbox = parseSValue({ tag: 'SBox' }, 0, new ByteReader(sboxBytes([0x01], [0x00])), new Map())
     if (sbox.kind !== 'Box') throw new Error(`expected Box, got ${sbox.kind}`)
     sbox.value.creationHeight = 0x8000_0000 // 2^31, > Int.MaxValue
     const w = new ByteWriter()
@@ -93,13 +93,13 @@ describe('SBox integer field bounds (audit follow-up)', () => {
   })
 
   it('serializer accepts (round-trips) creation_height at the i32 ceiling', () => {
-    const sbox = parseSValue({ tag: 'SBox' }, 0, new ByteReader(sboxBytes(VLQ_I32_MAX, [0x00])))
+    const sbox = parseSValue({ tag: 'SBox' }, 0, new ByteReader(sboxBytes(VLQ_I32_MAX, [0x00])), new Map())
     if (sbox.kind !== 'Box') throw new Error(`expected Box, got ${sbox.kind}`)
     expect(sbox.value.creationHeight).toBe(0x7fffffff)
     const w = new ByteWriter()
     serializeSValue({ tag: 'SBox' }, sbox, 0, w)
     // round-trips: re-parse yields the same height
-    const reparsed = parseSValue({ tag: 'SBox' }, 0, new ByteReader(w.toBytes()))
+    const reparsed = parseSValue({ tag: 'SBox' }, 0, new ByteReader(w.toBytes()), new Map())
     if (reparsed.kind !== 'Box') throw new Error(`expected Box, got ${reparsed.kind}`)
     expect(reparsed.value.creationHeight).toBe(0x7fffffff)
   })

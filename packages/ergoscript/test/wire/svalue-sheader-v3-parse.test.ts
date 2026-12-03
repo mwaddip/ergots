@@ -36,7 +36,7 @@ describe('parseSValue SHeader V3 gating', () => {
     const headerBytes = loadHeaderFixtureBytes()
     const r = new ByteReader(headerBytes)
 
-    const v = parseSValue(SHEADER, 3, r)
+    const v = parseSValue(SHEADER, 3, r, new Map())
 
     expect(v.kind).toBe('Header')
     if (v.kind !== 'Header') throw new Error('unreachable')
@@ -50,7 +50,7 @@ describe('parseSValue SHeader V3 gating', () => {
     const headerBytes = loadHeaderFixtureBytes()
     const r = new ByteReader(headerBytes)
 
-    expect(() => parseSValue(SHEADER, 2, r)).toThrow(
+    expect(() => parseSValue(SHEADER, 2, r, new Map())).toThrow(
       expect.objectContaining({ code: 'sheader-tree-version-too-low' })
     )
   })
@@ -59,7 +59,7 @@ describe('parseSValue SHeader V3 gating', () => {
     const headerBytes = loadHeaderFixtureBytes()
     const r = new ByteReader(headerBytes)
 
-    expect(() => parseSValue(SHEADER, 0, r)).toThrow(
+    expect(() => parseSValue(SHEADER, 0, r, new Map())).toThrow(
       expect.objectContaining({ code: 'sheader-tree-version-too-low' })
     )
   })

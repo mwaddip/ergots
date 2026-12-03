@@ -73,8 +73,8 @@ type ErgoTree, TreeHeader
 Reader-based readers factored out of the `SBox` data parser (`parse-svalue.ts`, `case 'SBox'`) and forwarded top-level from the package index so `@ergots/transaction`'s ErgoBoxCandidate codec consumes the box-body grammar from ONE place rather than re-deriving the ergoTree-length / register-section layout. Both operate on a shared `ByteReader` and advance the cursor in place.
 
 ```ts
-parseErgoTreeBytes(r: ByteReader, valDefTypes?: Map<number, SType>): Uint8Array
-parseAdditionalRegisters(r: ByteReader, treeVersion: number, valDefTypes?: Map<number, SType>): AdditionalRegisters
+parseErgoTreeBytes(r: ByteReader, valDefTypes: Map<number, SType>): Uint8Array
+parseAdditionalRegisters(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): AdditionalRegisters
 type AdditionalRegisters = Record<number, { tpe: SType; value: SValue; opaqueBytes?: Uint8Array } | undefined>
 ```
 
@@ -169,7 +169,7 @@ parseSTypeWithFirstByte(c: number, r: ByteReader, treeVersion: number): SType
 serializeSType(t: SType, w: ByteWriter): void
 
 // wire/parse-svalue.ts / wire/serialize-svalue.ts
-parseSValue(tpe: SType, treeVersion: number, r: ByteReader): SValue
+parseSValue(tpe: SType, treeVersion: number, r: ByteReader, valDefTypes: Map<number, SType>): SValue
 serializeSValue(tpe: SType, v: SValue, treeVersion: number, w: ByteWriter): void
 
 // wire/ergo-tree.ts — serializer-level constant substitution (body copied
@@ -184,13 +184,13 @@ substituteConstantsBytes(
 // wire/ergo-tree.ts — the JVM's deserializeErgoTree: the tree parsed on the reader it
 // arrives on, under a 4096-byte window; the declared size used only on a degrade
 // (see "parseTreeFromReader" below)
-parseTreeFromReader(r: ByteReader, opts?: ParseTreeOptions, valDefTypes?: Map<number, SType>): ErgoTree
+parseTreeFromReader(r: ByteReader, opts?: ParseTreeOptions, valDefTypes: Map<number, SType>): ErgoTree
 
 // wire/ergo-tree.ts — consume one ergoTree under the box rules (checkType: true),
 // return its raw span and seed the box-tree cache with the parsed tree. Re-exported
 // top-level (see "ErgoBox sub-structure readers" above); consumed by
 // @ergots/transaction's ErgoBoxCandidate codec.
-parseErgoTreeBytes(r: ByteReader, valDefTypes?: Map<number, SType>): Uint8Array
+parseErgoTreeBytes(r: ByteReader, valDefTypes: Map<number, SType>): Uint8Array
 
 // wire/box-tree.ts (cache in wire/box-tree-cache.ts) — a box's tree under the box
 // rules and its re-encoding. Re-exported top-level (see "Box trees" above).
@@ -202,7 +202,7 @@ seedBoxTree(ergoTreeBytes: Uint8Array, tree: ErgoTree): void
 // Const/Tuple Expr, opaqueBytes for the Tuple-Expr form, rule-1019 CheckV6Type on
 // each complete value). Re-exported top-level; consumed by @ergots/transaction's
 // candidate codec.
-parseAdditionalRegisters(r: ByteReader, treeVersion: number): AdditionalRegisters
+parseAdditionalRegisters(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): AdditionalRegisters
 
 // wire/parse-svalue.ts — rule-1019 CheckV6Type predicate, shared by the register
 // leg and @ergots/transaction's context-extension leg. Re-exported top-level.
@@ -280,7 +280,7 @@ methodSignature(typeId: number, methodId: number): MethodSignature | undefined
 resolveReturnTpe(sig: MethodSignature, receiver: SType, argTpes: readonly SType[], explicitTypeArgs: Record<string, SType>): SType
 ```
 
-`parseExpr` accepts the parallel-indexed segregated constant arrays from the surrounding ErgoTree envelope. `constantTypes` is consulted by the `ConstantPlaceholder` handler to recover a placeholder's `SType` from its id; `constantValues` is reserved for substitution-at-parse-time semantics (sigma-rust's `substitute_placeholders` flag — not currently used). `valDefTypes` is a shared scope-wide `Map<ValId, SType>` populated by `ValDef` parsers and read by `ValUse` parsers (mirrors sigma-rust's `SigmaByteReader.val_def_type_store`); the outer envelope creates a fresh empty map per tree, and recursive descent shares it across the whole Expr graph. The JVM instead keeps one store per reader, shared by every tree that reader parses (residual 10).
+`parseExpr` accepts the parallel-indexed segregated constant arrays from the surrounding ErgoTree envelope. `constantTypes` is consulted by the `ConstantPlaceholder` handler to recover a placeholder's `SType` from its id; `constantValues` is reserved for substitution-at-parse-time semantics (sigma-rust's `substitute_placeholders` flag — not currently used). `valDefTypes` is a shared scope-wide `Map<ValId, SType>` populated by `ValDef` parsers and read by `ValUse` parsers (mirrors sigma-rust's `SigmaByteReader.val_def_type_store`); the outer envelope creates a fresh empty map per tree, and recursive descent shares it across the whole Expr graph. The JVM instead keeps one store per reader, shared by every tree that reader parses.
 
 **`treeVersion` threading.** `parseSValue` / `serializeSValue` carry a `treeVersion: number`, threaded through every recursive call site (Coll, Tuple, Option arms) — it drives the V3-gated value codecs (SHeader, SOption), and, through a Box value's registers, their type reads. `parseSType` takes it too, required, since 2026-09-30 (see "Type reads"). The internal `parseExpr` / `serializeExpr` entry points accept `treeVersion` as a **required** parameter; the optional-defaulted-to-0 form was a threading-class landmine — compound nodes silently parsed nested constants at v0. `parseTree` / `serializeTree` inject `treeVersion` from `tree.header.version`. `SHeader` value parse/serialize delegate to `@ergots/scorex`'s `parseHeader` / `serializeHeader`.
 

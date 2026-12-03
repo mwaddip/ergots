@@ -92,7 +92,7 @@ export function hexToBytes(hex: string): Uint8Array {
  */
 function hydrateCanonicalBytes(tag: 'SBox' | 'SHeader' | 'SAvlTree', hex: string): SValue {
   const r = new ByteReader(hexToBytes(hex))
-  const v = parseSValue({ tag }, 3, r)
+  const v = parseSValue({ tag }, 3, r, new Map())
   if (r.remaining !== 0) {
     throw new Error(`hydrateCanonicalBytes(${tag}): ${r.remaining} trailing bytes after parse`)
   }

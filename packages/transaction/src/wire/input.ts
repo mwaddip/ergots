@@ -33,7 +33,7 @@
  */
 
 import { ByteReader, ByteWriter } from '@ergots/scorex';
-import { parseSType, parseSValue, serializeSType, serializeSValue, violatesCheckV6Type } from '@ergots/ergoscript';
+import { parseSType, parseSValue, serializeSType, serializeSValue, violatesCheckV6Type, type SType } from '@ergots/ergoscript';
 import type { ContextExtension, Input } from '../types';
 import { TxParseError } from '../errors';
 
@@ -45,7 +45,7 @@ import { TxParseError } from '../errors';
  *  `treeVersion` is the version in force outside any tree (the second half of
  *  the JVM's `VersionContext`): a value's declared type and data are read at it.
  *  The activated version is the reader's own field. */
-export function parseContextExtension(r: ByteReader, treeVersion: number): ContextExtension {
+export function parseContextExtension(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): ContextExtension {
   const n = r.readU8();
   if (n >= 0x80) {
     // :53-55 (since sigma-state v4.0).
@@ -71,7 +71,7 @@ export function parseContextExtension(r: ByteReader, treeVersion: number): Conte
       throw new TxParseError(`context extension variable ${varId} has a type containing Option, Header or UnsignedBigInt`, 'extension-v6-type');
     }
     // :65 `toMap` — a repeated id keeps its first position and takes the last value.
-    values.set(varId, { tpe, value: parseSValue(tpe, treeVersion, r) });
+    values.set(varId, { tpe, value: parseSValue(tpe, treeVersion, r, valDefTypes) });
     r.exitDepth();
   }
   return { values };
@@ -93,7 +93,7 @@ export function serializeContextExtension(ext: ContextExtension, w: ByteWriter):
   }
 }
 
-export function parseInput(r: ByteReader, treeVersion: number): Input {
+export function parseInput(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): Input {
   const boxId = r.readBytes(32);
   const proofLen = r.readVlqU();
   // ProverResult.serializer (sigma/interpreter/ProverResult.scala:40): the proof length is a getUShort.
@@ -101,7 +101,7 @@ export function parseInput(r: ByteReader, treeVersion: number): Input {
     throw new TxParseError(`proof length ${proofLen} exceeds 0xFFFF (JVM getUShort)`, 'count-out-of-range');
   }
   const proofBytes = r.readBytes(proofLen);
-  const contextExtension = parseContextExtension(r, treeVersion);
+  const contextExtension = parseContextExtension(r, treeVersion, valDefTypes);
   return { boxId, spendingProof: { proofBytes, contextExtension } };
 }
 

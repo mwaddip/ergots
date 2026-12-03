@@ -21,13 +21,13 @@ const boxBody = (tree2: string) => '63' + 'c0843d' + tree2 + '00' + '00' + '00' 
 describe('declared size is ignored when the body parses', () => {
   it('over: 09 03 08 d3 parses and the cursor stops after the 2-byte body', () => {
     const r = new ByteReader(hex('090308d301'))
-    const t = parseTreeFromReader(r)
+    const t = parseTreeFromReader(r, undefined, new Map())
     expect(isUnparsedTree(t)).toBe(false)
     expect(r.position).toBe(4)
   })
   it('under: 09 01 08 d3 parses the whole body anyway', () => {
     const r = new ByteReader(hex('090108d301'))
-    expect(isUnparsedTree(parseTreeFromReader(r))).toBe(false)
+    expect(isUnparsedTree(parseTreeFromReader(r, undefined, new Map()))).toBe(false)
     expect(r.position).toBe(4)
   })
 })
@@ -35,33 +35,33 @@ describe('declared size is ignored when the body parses', () => {
 describe('the degrade uses the declared size', () => {
   it('a failure inside the span keeps [start, bodyPos + declared)', () => {
     const r = new ByteReader(hex('0b0ad1efefefefefefefeffd'))
-    const t = parseTreeFromReader(r)
+    const t = parseTreeFromReader(r, undefined, new Map())
     expect(isUnparsedTree(t)).toBe(true)
     expect(r.position).toBe(12)
   })
   it('a failure past the span still keeps only the declared span', () => {
     const r = new ByteReader(hex('0901d1fd00'))
-    const t = parseTreeFromReader(r)
+    const t = parseTreeFromReader(r, undefined, new Map())
     expect(isUnparsedTree(t)).toBe(true)
     if (isUnparsedTree(t)) expect(Array.from(t.unparsedBytes)).toEqual([0x09, 0x01, 0xd1])
     expect(r.position).toBe(3)
   })
   it('a negative span (size wraps to -7) is body-size-overflow', () => {
-    expect(codeOf(() => parseTreeFromReader(new ByteReader(hex('09f9ffffff0ffd'))))).toBe('body-size-overflow')
+    expect(codeOf(() => parseTreeFromReader(new ByteReader(hex('09f9ffffff0ffd')), undefined, new Map()))).toBe('body-size-overflow')
   })
   it('a span past the end is body-size-overflow', () => {
-    expect(codeOf(() => parseTreeFromReader(new ByteReader(hex('097ffd'))))).toBe('body-size-overflow')
+    expect(codeOf(() => parseTreeFromReader(new ByteReader(hex('097ffd')), undefined, new Map()))).toBe('body-size-overflow')
   })
   it('the span is Int arithmetic (:200): an overflowing sum wraps negative', () => {
     // Declared 0x7fffffff: 6 + 2147483647 wraps to -2147483643 in the JVM's Int, so its getBytes
     // fails on a negative size. The verdict equals the past-the-end case; the reason is pinned.
     let err: unknown
-    try { parseTreeFromReader(new ByteReader(hex('09ffffffff07fd'))) } catch (e) { err = e }
+    try { parseTreeFromReader(new ByteReader(hex('09ffffffff07fd')), undefined, new Map()) } catch (e) { err = e }
     expect((err as ErgoTreeParseError).code).toBe('body-size-overflow')
     expect((err as Error).message).toMatch(/-2147483643 is negative/)
   })
   it('a size above u32 is rejected before the body (getUInt)', () => {
-    expect(codeOf(() => parseTreeFromReader(new ByteReader(hex('09808080801008d3'))))).toBe('vlq-overflow')
+    expect(codeOf(() => parseTreeFromReader(new ByteReader(hex('09808080801008d3')), undefined, new Map()))).toBe('vlq-overflow')
   })
   it('a span longer than the 4096-byte window is re-read whole (getBytes checks once, on entry)', () => {
     // 08, declared 5000, body fd (a soft-fork failure), then 4999 more bytes. The span
@@ -70,7 +70,7 @@ describe('the degrade uses the declared size', () => {
     const bytes = Uint8Array.from([0x08, ...vlq(5000), 0xfd, ...new Array(4999).fill(0)])
     const r = new ByteReader(bytes)
     r.positionLimit = 777777
-    const t = parseTreeFromReader(r)
+    const t = parseTreeFromReader(r, undefined, new Map())
     expect(isUnparsedTree(t)).toBe(true)
     if (isUnparsedTree(t)) expect(t.unparsedBytes.length).toBe(5003)
     expect(r.position).toBe(5003)
@@ -81,13 +81,13 @@ describe('the degrade uses the declared size', () => {
     // VLQ. The JVM's getBytes reads them from startPos, and the degraded ErgoTree (DefaultHeader,
     // no constants) passes its constructor's two requires (ErgoTree.scala:102, 104).
     const r1 = new ByteReader(hex('09feffffff0ffd0000'))
-    const t1 = parseTreeFromReader(r1)
+    const t1 = parseTreeFromReader(r1, undefined, new Map())
     expect(isUnparsedTree(t1)).toBe(true)
     if (isUnparsedTree(t1)) expect(Array.from(t1.unparsedBytes)).toEqual([0x09, 0xfe, 0xff, 0xff])
     expect(r1.position).toBe(4)
     // Declared -6: numBytes = 0, an empty span, and the cursor back at the tree's start.
     const r2 = new ByteReader(hex('09faffffff0ffd0000'))
-    const t2 = parseTreeFromReader(r2)
+    const t2 = parseTreeFromReader(r2, undefined, new Map())
     expect(isUnparsedTree(t2)).toBe(true)
     if (isUnparsedTree(t2)) expect(t2.unparsedBytes.length).toBe(0)
     expect(r2.position).toBe(0)
@@ -107,20 +107,20 @@ describe('unsized trees, nested trees, and the degrade set', () => {
   })
   it('a nested rule-1012 failure degrades its sized parent', () => {
     const r = new ByteReader(hex('0b2a' + boxBody('01d3')))
-    expect(isUnparsedTree(parseTreeFromReader(r))).toBe(true)
+    expect(isUnparsedTree(parseTreeFromReader(r, undefined, new Map()))).toBe(true)
     expect(r.position).toBe(44)
   })
   it('a read past the window degrades a sized tree (rule 1014)', () => {
     const big = new Array(4200).fill(0)
     const bytes = Uint8Array.from([0x08, 0x05, 0x93, 0x0e, ...vlq(4200), ...big, 0x0e, 0x00])
     const r = new ByteReader(bytes)
-    expect(isUnparsedTree(parseTreeFromReader(r))).toBe(true)
+    expect(isUnparsedTree(parseTreeFromReader(r, undefined, new Map()))).toBe(true)
     expect(r.position).toBe(7)
   })
   it('a read past the window at the end of the input is a hard truncated (the peek)', () => {
     const big = new Array(4200).fill(0)
     const bytes = Uint8Array.from([0x08, 0x05, 0x93, 0x0e, ...vlq(4200), ...big])
-    expect(codeOf(() => parseTreeFromReader(new ByteReader(bytes)))).toBe('truncated')
+    expect(codeOf(() => parseTreeFromReader(new ByteReader(bytes), undefined, new Map()))).toBe('truncated')
   })
 })
 
@@ -138,8 +138,8 @@ describe("a nested tree's run-out is marked for boxTreeOf's miss rule (spec §8)
     // Two trees on one reader, as a transaction's outputs are: the first parses, and the
     // second tree's run-out is its own (top level), not a nested tree's.
     const r = new ByteReader(hex('0008d3' + '00d1'))
-    parseTreeFromReader(r)
-    expect(codeOf(() => parseTreeFromReader(r))).toBe('truncated')
+    parseTreeFromReader(r, undefined, new Map())
+    expect(codeOf(() => parseTreeFromReader(r, undefined, new Map()))).toBe('truncated')
   })
 })
 
@@ -148,14 +148,14 @@ describe('the window is restored like the JVM finally', () => {
     for (const h of ['00' + '08d3', '0b0ad1efefefefefefefeffd']) {
       const r = new ByteReader(hex(h + '00'))
       r.positionLimit = 999
-      parseTreeFromReader(r)
+      parseTreeFromReader(r, undefined, new Map())
       expect(r.positionLimit).toBe(999)
     }
   })
   it('not restored when the header throws (outside the try)', () => {
     const r = new ByteReader(hex('0301'))
     r.positionLimit = 999
-    expect(codeOf(() => parseTreeFromReader(r))).toBe('header-version-requires-size')
+    expect(codeOf(() => parseTreeFromReader(r, undefined, new Map()))).toBe('header-version-requires-size')
     expect(r.positionLimit).toBe(4096)
   })
 })
@@ -177,28 +177,28 @@ describe('constants count (getUInt().toInt, > 0, safeNewArray 100000)', () => {
 describe('rule 1001 (checkType): box paths only, JVM root type', () => {
   it('unsized Int root: parseTree accepts (lenient), box ingest rejects', () => {
     expect(isUnparsedTree(parseTree(hex('000402')))).toBe(false)
-    expect(codeOf(() => parseErgoTreeBytes(new ByteReader(hex('000402'))))).toBe('soft-fork-without-size-bit')
+    expect(codeOf(() => parseErgoTreeBytes(new ByteReader(hex('000402')), new Map()))).toBe('soft-fork-without-size-bit')
   })
   it('sized Int root: box ingest degrades to the declared span', () => {
     const r = new ByteReader(hex('08020402'))
-    expect(parseErgoTreeBytes(r).length).toBe(4)
+    expect(parseErgoTreeBytes(r, new Map()).length).toBe(4)
     expect(r.position).toBe(4)
   })
   it('the burn box: lenient parse stops at the body, box ingest lands on byte 9', () => {
     const lenient = new ByteReader(hex('cd07021a8e6f59fd4a'))
-    expect(isUnparsedTree(parseTreeFromReader(lenient))).toBe(false)
+    expect(isUnparsedTree(parseTreeFromReader(lenient, undefined, new Map()))).toBe(false)
     expect(lenient.position).toBe(4)
     const box = new ByteReader(hex('cd07021a8e6f59fd4a'))
-    expect(parseErgoTreeBytes(box).length).toBe(9)
+    expect(parseErgoTreeBytes(box, new Map()).length).toBe(9)
     expect(box.position).toBe(9)
   })
   it('Apply of a Coll[SigmaProp] passes rule 1001 (the element type)', () => {
     const r = new ByteReader(hex('00da1401d3010400'))
-    expect(parseErgoTreeBytes(r).length).toBe(8)
+    expect(parseErgoTreeBytes(r, new Map()).length).toBe(8)
   })
   it('Apply of an Int fails rule 1001 (NoType) and degrades a sized tree', () => {
     const r = new ByteReader(hex('0806da0400010400'))
-    expect(parseErgoTreeBytes(r).length).toBe(8)
+    expect(parseErgoTreeBytes(r, new Map()).length).toBe(8)
   })
   it('checkType on parseTree is opt-in', () => {
     expect(codeOf(() => parseTree(hex('000402'), { checkType: true }))).toBe('soft-fork-without-size-bit')
@@ -234,12 +234,12 @@ describe('a hard count reject inside a sized tree is not swallowed by the degrad
   it('a SigmaAnd count of 100001 is sigma-and-too-many-items, not an UnparsedErgoTree', () => {
     const body = [0xea, ...vlq(100001)]
     const bytes = Uint8Array.from([0x08, body.length, ...body])
-    expect(codeOf(() => parseTreeFromReader(new ByteReader(bytes)))).toBe('sigma-and-too-many-items')
+    expect(codeOf(() => parseTreeFromReader(new ByteReader(bytes), undefined, new Map()))).toBe('sigma-and-too-many-items')
   })
   it('a ConcreteCollection count of 0x10000 is collection-size-out-of-range, not an UnparsedErgoTree', () => {
     const body = [0x83, ...vlq(0x10000)]
     const bytes = Uint8Array.from([0x08, body.length, ...body])
-    expect(codeOf(() => parseTreeFromReader(new ByteReader(bytes)))).toBe('collection-size-out-of-range')
+    expect(codeOf(() => parseTreeFromReader(new ByteReader(bytes), undefined, new Map()))).toBe('collection-size-out-of-range')
   })
 })
 

@@ -41,7 +41,7 @@ describe('rule 1001 fails a root typed as a declared SAny', () => {
   for (const [name, body] of PROBES) {
     it(`${name}, unsized: box ingest and parseTree with checkType reject`, () => {
       const bytes = hex('00' + body)
-      for (const run of [() => parseErgoTreeBytes(new ByteReader(bytes)), () => parseTree(bytes, { checkType: true })]) {
+      for (const run of [() => parseErgoTreeBytes(new ByteReader(bytes), new Map()), () => parseTree(bytes, { checkType: true })]) {
         const err = errOf(run)
         expect(err).toMatchObject({ code: 'soft-fork-without-size-bit' })
         expect((err as Error).cause).toMatchObject({ code: 'root-not-sigma-prop' })
@@ -53,7 +53,7 @@ describe('rule 1001 fails a root typed as a declared SAny', () => {
     it(`${name}, sized: box ingest degrades it to the declared span`, () => {
       const bytes = hex('08' + (body.length / 2).toString(16).padStart(2, '0') + body)
       const r = new ByteReader(bytes)
-      const tree = parseTreeFromReader(r, { checkType: true }, undefined)
+      const tree = parseTreeFromReader(r, { checkType: true }, new Map())
       expect(isUnparsedTree(tree)).toBe(true)
       if (isUnparsedTree(tree)) expect(tree.error).toMatchObject({ code: 'root-not-sigma-prop' })
       expect(r.position).toBe(bytes.length)
@@ -269,7 +269,7 @@ const BY_INDEX_TUPLE = 'b2860204000400040000'
 /** The box-rules parse of `h`, on one reader, with the cursor after it. */
 const boxRules = (h: string) => {
   const r = new ByteReader(hex(h))
-  const tree = parseTreeFromReader(r, { checkType: true }, undefined)
+  const tree = parseTreeFromReader(r, { checkType: true }, new Map())
   return { tree, position: r.position }
 }
 
@@ -296,7 +296,7 @@ describe("rule 1001 fails a root typed through ByIndex over a tuple, the JVM's S
     })
   }
   it('an unsized root ByIndex(tuple) rejects under the box rules (the JVM SerializerException)', () => {
-    const err = errOf(() => parseErgoTreeBytes(new ByteReader(hex('00' + BY_INDEX_TUPLE))))
+    const err = errOf(() => parseErgoTreeBytes(new ByteReader(hex('00' + BY_INDEX_TUPLE)), new Map()))
     expect(err).toMatchObject({ code: 'soft-fork-without-size-bit' })
     expect((err as Error).cause).toMatchObject({ code: 'root-not-sigma-prop' })
   })

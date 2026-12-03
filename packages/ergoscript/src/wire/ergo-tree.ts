@@ -263,7 +263,7 @@ export interface ParseTreeOptions {
 export function parseTreeFromReader(
   r: ByteReader,
   opts: ParseTreeOptions = {},
-  valDefTypes?: Map<number, SType>
+  valDefTypes: Map<number, SType>
 ): ErgoTree {
   const start = r.position
   const savedLimit = r.positionLimit
@@ -372,7 +372,7 @@ export function parseTreeFromReader(
  */
 export function parseErgoTreeBytes(
   r: ByteReader,
-  valDefTypes?: Map<number, SType>
+  valDefTypes: Map<number, SType>
 ): Uint8Array {
   const treeStart = r.position
   const tree = parseTreeFromReader(r, { checkType: true }, valDefTypes)   // JVM ErgoBoxCandidate.scala:194 (checkType = true)
@@ -405,7 +405,7 @@ export function parseTree(bytes: Uint8Array, opts: ParseTreeOptions = {}): ErgoT
   }
   const outer = new ByteReader(bytes)
   outer.activatedVersion = opts.activatedVersion
-  const tree = parseTreeFromReader(outer, opts)
+  const tree = parseTreeFromReader(outer, opts, new Map())
   if (!outer.isExhausted && !(tree.header.hasSize && bytes.length <= declaredSpanEnd(bytes, opts.activatedVersion))) {
     throw new ErgoTreeParseError(`${outer.remaining} trailing bytes after ErgoTree envelope`, 'trailing-bytes')
   }
@@ -636,7 +636,7 @@ export function substituteConstantsBytes(
         // its structure flags.
         const tpe = parseSType(r, treeVersion)
         constantTypes.push(tpe)
-        constants.push(parseSValue(tpe, treeVersion, r))
+        constants.push(parseSValue(tpe, treeVersion, r, new Map()))
       }
     }
   }

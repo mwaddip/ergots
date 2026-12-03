@@ -17,30 +17,30 @@ const reader = (bytes: number[], limit?: number) => { const r = new ByteReader(U
 
 describe('SString', () => {
   it('a length above 2^31-1 rejects right after the length', () => {
-    expect(codeOf(() => parseSValue({ tag: 'SString' }, 0, reader(vlq(2 ** 31))))).toBe('string-too-long')
+    expect(codeOf(() => parseSValue({ tag: 'SString' }, 0, reader(vlq(2 ** 31)), new Map()))).toBe('string-too-long')
   })
 })
 
 describe('SBigInt length (toShort)', () => {
   it('33 rejects at once, even past the window', () => {
-    expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader(vlq(33), 0)))).toBe('bigint-too-large')
+    expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader(vlq(33), 0), new Map()))).toBe('bigint-too-large')
   })
   it('0x8000 checks the window first', () => {
-    expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader(vlq(0x8000), 1)))).toBe('position-limit-exceeded')
-    expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader(vlq(0x8000))))).toBe('bigint-too-large')
+    expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader(vlq(0x8000), 1), new Map()))).toBe('position-limit-exceeded')
+    expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader(vlq(0x8000)), new Map()))).toBe('bigint-too-large')
   })
   it('0 checks the window first', () => {
-    expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader([0x00], 0)))).toBe('position-limit-exceeded')
-    expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader([0x00])))).toBe('bigint-empty')
+    expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader([0x00], 0), new Map()))).toBe('position-limit-exceeded')
+    expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader([0x00]), new Map()))).toBe('bigint-empty')
   })
 })
 
 describe('SUnsignedBigInt length (toShort)', () => {
   it('0x8000 checks the window first', () => {
-    expect(codeOf(() => parseSValue({ tag: 'SUnsignedBigInt' }, 3, reader(vlq(0x8000), 1)))).toBe('position-limit-exceeded')
+    expect(codeOf(() => parseSValue({ tag: 'SUnsignedBigInt' }, 3, reader(vlq(0x8000), 1), new Map()))).toBe('position-limit-exceeded')
   })
   it('0 is the value 0 (the JVM accepts)', () => {
-    expect(codeOf(() => parseSValue({ tag: 'SUnsignedBigInt' }, 3, reader([0x00])))).toBe('no-throw')
+    expect(codeOf(() => parseSValue({ tag: 'SUnsignedBigInt' }, 3, reader([0x00]), new Map()))).toBe('no-throw')
   })
 })
 
@@ -76,7 +76,7 @@ describe('SAvlTree data-length bound — controller ruling (2026-09-28)', () => 
     serializeSValue({ tag: 'SAvlTree' }, v, 0, w)
     const bytes = w.toBytes()
 
-    const parsedBack = parseSValue({ tag: 'SAvlTree' }, 0, new ByteReader(bytes))
+    const parsedBack = parseSValue({ tag: 'SAvlTree' }, 0, new ByteReader(bytes), new Map())
     expect(parsedBack).toEqual(v)
 
     const w2 = new ByteWriter()
@@ -106,7 +106,7 @@ describe('SAvlTree data-length bound — controller ruling (2026-09-28)', () => 
 
   it('parsing keyLength VLQ 0x80000000 (80 80 80 80 08) still succeeds — the JVM accepts it too, it wraps', () => {
     const bytes = [...Array(33).fill(0), 0x07, 0x80, 0x80, 0x80, 0x80, 0x08, 0x00]
-    const v = parseSValue({ tag: 'SAvlTree' }, 0, reader(bytes))
+    const v = parseSValue({ tag: 'SAvlTree' }, 0, reader(bytes), new Map())
     expect(v.kind).toBe('AvlTree')
     expect((v as Extract<SValue, { kind: 'AvlTree' }>).value.keyLength).toBe(0x80000000)
   })

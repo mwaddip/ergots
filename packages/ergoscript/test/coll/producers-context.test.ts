@@ -519,7 +519,7 @@ describe('review focus 5 twin — a box PARSED from its own serialised bytes', (
   const w = new ByteWriter()
   serializeSValue({ tag: 'SBox' }, { kind: 'Box', value: built }, 0, w)
   const r = new ByteReader(w.toBytes())
-  const parsed = parseSValue({ tag: 'SBox' }, 0, r)
+  const parsed = parseSValue({ tag: 'SBox' }, 0, r, new Map())
   if (parsed.kind !== 'Box') throw new Error(`parseSValue(SBox): got ${parsed.kind}`)
   const boxC: Expr = { tag: 'Const', tpe: { tag: 'SBox' }, value: parsed }
 
@@ -580,7 +580,7 @@ describe('a parsed Coll[Byte] constant is the data reader\'s SPECIALISED class',
     // producers' table — the class the facade falls back to when a value
     // comes in without `cls`.
     const r = new ByteReader(hexToBytes('02030102fd'))
-    const v = parseSValue({ tag: 'SColl', elem: SBYTE }, 0, r)
+    const v = parseSValue({ tag: 'SColl', elem: SBYTE }, 0, r, new Map())
     expectClass(v, SPEC_BYTE)
   })
 })

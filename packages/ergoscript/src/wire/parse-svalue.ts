@@ -116,7 +116,7 @@ const ERGO_BOX_MAX_SIZE = 4096
 function parseRegisterExpr(
   r: ByteReader,
   treeVersion: number,
-  valDefTypes?: Map<number, SType>
+  valDefTypes: Map<number, SType>
 ): { tpe: SType; value: SValue; tag: number } {
   // A register value is an Expr read via the JVM's `r.getValue()`
   // (`ValueSerializer.deserialize`, `SigmaByteReader.scala:46`), which bumps the
@@ -223,7 +223,7 @@ export type AdditionalRegisters = Record<
  * owns any surrounding read-window (positionLimit) save/restore; this helper
  * only consumes the count + register bytes.
  */
-export function parseAdditionalRegisters(r: ByteReader, treeVersion: number, valDefTypes?: Map<number, SType>): AdditionalRegisters {
+export function parseAdditionalRegisters(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): AdditionalRegisters {
   const regCount = r.readU8() // getUByte (ErgoBoxCandidate.scala:226)
   const registers: AdditionalRegisters = {}
   for (let i = 0; i < regCount; i++) {
@@ -352,7 +352,7 @@ function checkStypeToRType(t: SType): void {
  * Mirrors sigma-rust `ergotree-ir/src/serialization/data.rs:196` where the
  * same version check is `r.tree_version() >= ErgoTreeVersion::V3`.
  */
-export function parseSValue(t: SType, treeVersion: number, r: ByteReader, valDefTypes?: Map<number, SType>): SValue {
+export function parseSValue(t: SType, treeVersion: number, r: ByteReader, valDefTypes: Map<number, SType>): SValue {
   // MaxTreeDepth bound (consensus) — mirrors the JVM `CoreByteReader.level`:
   // `CoreDataSerializer.deserialize` does `r.level = depth + 1` at the top of
   // EVERY data-value call and `r.level = r.level - 1` at the bottom
@@ -382,7 +382,7 @@ export function parseSValue(t: SType, treeVersion: number, r: ByteReader, valDef
  * every `switch` arm (including the early-returning ones) without repeating
  * the exit per arm.
  */
-function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTypes?: Map<number, SType>): SValue {
+function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTypes: Map<number, SType>): SValue {
   switch (t.tag) {
     case 'SBoolean':
       // sigma-rust: `Literal::Boolean(r.get_u8()? != 0)`. Any nonzero byte

@@ -45,7 +45,7 @@ export function parseConstFromByte(
   firstByte: number,
   treeVersion: number,
   r: ByteReader,
-  valDefTypes?: Map<number, SType>
+  valDefTypes: Map<number, SType>
 ): Const {
   const tpe = parseSTypeWithFirstByte(firstByte, r, treeVersion)
   const value = parseSValue(tpe, treeVersion, r, valDefTypes)

@@ -36,7 +36,7 @@ describe('SValue length fields reject > u32 (audit ERG-PARSE-01)', () => {
       ...VLQ_2_POW_32, // keyLength = 2^32 (> u32 max)
       0x00, // valueLengthOpt tag = None
     ])
-    expect(() => parseSValue({ tag: 'SAvlTree' }, 0, new ByteReader(bytes))).toThrow(
+    expect(() => parseSValue({ tag: 'SAvlTree' }, 0, new ByteReader(bytes), new Map())).toThrow(
       /exceeds u32 range/,
     )
   })
@@ -49,14 +49,14 @@ describe('SValue length fields reject > u32 (audit ERG-PARSE-01)', () => {
       0x01, // valueLengthOpt tag = Some
       ...VLQ_2_POW_32, // valueLengthOpt = 2^32 (> u32 max)
     ])
-    expect(() => parseSValue({ tag: 'SAvlTree' }, 0, new ByteReader(bytes))).toThrow(
+    expect(() => parseSValue({ tag: 'SAvlTree' }, 0, new ByteReader(bytes), new Map())).toThrow(
       /exceeds u32 range/,
     )
   })
 
   it('rejects SString length above u32 at the length read', () => {
     const bytes = new Uint8Array([...VLQ_2_POW_32]) // len = 2^32
-    expect(() => parseSValue({ tag: 'SString' }, 0, new ByteReader(bytes))).toThrow(
+    expect(() => parseSValue({ tag: 'SString' }, 0, new ByteReader(bytes), new Map())).toThrow(
       /exceeds u32 range/,
     )
   })

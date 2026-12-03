@@ -88,7 +88,7 @@ export function jsonBinding(j: JsonObj, treeVersion: number, activated: number):
   const r = new ByteReader(bytes)
   r.activatedVersion = activated
   const tpe = parseSType(r, activated)
-  const value = parseSValue(tpe, activated, r)
+  const value = parseSValue(tpe, activated, r, new Map())
   if (r.position !== bytes.length) {
     throw new Error(`ergots read ${r.position} of the ${bytes.length} bytes it wrote for a JSON binding`)
   }
@@ -120,7 +120,7 @@ export function extensionBinding(j: JsonObj, treeVersion: number, activated: num
 export function registerBinding(j: JsonObj, treeVersion: number, activated: number): Binding {
   if (j['kind'] !== 'Value') return jsonBinding(j, treeVersion, activated)
   const regs = readWhole(framed([0x01], hexToBytes(j['bytes_hex'] as string)), activated,
-    (r) => parseAdditionalRegisters(r, activated))
+    (r) => parseAdditionalRegisters(r, activated, new Map()))
   const reg = regs[4]
   if (!reg) throw new BindingRefused('the register reader returned no R4')
   return reg

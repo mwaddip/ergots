@@ -32,7 +32,7 @@ for (const [file, names] of FILES) {
     for (const e of entries) {
       it(e.name, () => {
         const run = () => {
-          const v = parseSValue({ tag: 'SBox' }, e.version.ergoTree, new ByteReader(hex(e.bytes_hex)))
+          const v = parseSValue({ tag: 'SBox' }, e.version.ergoTree, new ByteReader(hex(e.bytes_hex)), new Map())
           const w = new ByteWriter(); serializeSValue({ tag: 'SBox' }, v, e.version.ergoTree, w); return toHex(w.toBytes())
         }
         if (e.error === 'errored') {

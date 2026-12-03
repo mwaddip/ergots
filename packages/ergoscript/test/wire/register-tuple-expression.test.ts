@@ -42,7 +42,7 @@ function readRegister(hex: string, treeVersion = 3): { tpe: SType; value: SValue
   framed[0] = 1
   framed.set(bytes, 1)
   const r = new ByteReader(framed)
-  const regs = parseAdditionalRegisters(r, treeVersion)
+  const regs = parseAdditionalRegisters(r, treeVersion, new Map())
   expect(r.isExhausted).toBe(true)
   const entry = regs[4]
   expect(entry).toBeDefined()
@@ -120,7 +120,7 @@ describe('a box whose R4 is the Tuple(1, 2) EXPRESSION keeps its bytes and its i
   const rawBytes = hexToBytes(TUPLE_EXPR_BOX_HEX)
 
   it('parses R4 as tupleColl([1, 2]) with opaqueBytes retained', () => {
-    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes))
+    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes), new Map())
     if (sv.kind !== 'Box') throw new Error(`unreachable: ${sv.kind}`)
     const r4 = sv.value.registers[4]
     expect(r4).toBeDefined()
@@ -129,14 +129,14 @@ describe('a box whose R4 is the Tuple(1, 2) EXPRESSION keeps its bytes and its i
   })
 
   it('boxBytesOf(parsed) equals the input bytes', () => {
-    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes))
+    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes), new Map())
     if (sv.kind !== 'Box') throw new Error(`unreachable: ${sv.kind}`)
     const bytes = boxBytesOf(sv.value)
     expect(bytes).toEqual(rawBytes)
   })
 
   it('boxIdOf(parsed) equals blake2b256(rawBytes)', () => {
-    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes))
+    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes), new Map())
     if (sv.kind !== 'Box') throw new Error(`unreachable: ${sv.kind}`)
     const id = boxIdOf(sv.value)
     expect(id).toEqual(blake2b256(rawBytes))
@@ -146,7 +146,7 @@ describe('a box whose R4 is the Tuple(1, 2) EXPRESSION keeps its bytes and its i
     // The register's node stays the expression: a read of R4 reads its value,
     // but does not rewrite the register. The box's bytes and its id are
     // derived from the retained wire slice, not the value.
-    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes))
+    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes), new Map())
     if (sv.kind !== 'Box') throw new Error(`unreachable: ${sv.kind}`)
     const bytesBefore = boxBytesOf(sv.value)
     const idBefore = boxIdOf(sv.value)
@@ -225,7 +225,7 @@ describe('a box whose R4 is the Tuple(1, 2) EXPRESSION keeps its bytes and its i
     // the expression walk charges TupleCode 1 + count 1 + per-item (putType 1
     // + Int 3) × 2 = 10; the constant walk charges putType(STuple) 1 +
     // (Int 3) × 2 = 7. The shared box walk is identical for the two boxes.
-    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes))
+    const sv = parseSValue({ tag: 'SBox' }, 3, new ByteReader(rawBytes), new Map())
     if (sv.kind !== 'Box') throw new Error(`unreachable: ${sv.kind}`)
     const ctx = makeContext({ treeVersion: 3 })
     serializeCost({ tag: 'SBox' }, sv, ctx)
@@ -241,7 +241,7 @@ describe('a box whose R4 is the Tuple(1, 2) EXPRESSION keeps its bytes and its i
       '580204' +
       '0000000000000000000000000000000000000000000000000000000000000000' +
       '00'
-    const twin = parseSValue({ tag: 'SBox' }, 3, new ByteReader(hexToBytes(CONST_TWIN_HEX)))
+    const twin = parseSValue({ tag: 'SBox' }, 3, new ByteReader(hexToBytes(CONST_TWIN_HEX)), new Map())
     if (twin.kind !== 'Box') throw new Error(`unreachable: ${twin.kind}`)
     const twinCtx = makeContext({ treeVersion: 3 })
     serializeCost({ tag: 'SBox' }, twin, twinCtx)
@@ -255,7 +255,7 @@ describe('a box whose R4 is the Tuple(1, 2) EXPRESSION keeps its bytes and its i
     serializeSValue({ tag: 'SBox' }, sv, 3, w)
     expect(w.toBytes()).toEqual(rawBytes)
     // Reparse of the written bytes gives the same cost.
-    const sv2 = parseSValue({ tag: 'SBox' }, 3, new ByteReader(w.toBytes()))
+    const sv2 = parseSValue({ tag: 'SBox' }, 3, new ByteReader(w.toBytes()), new Map())
     const ctx2 = makeContext({ treeVersion: 3 })
     serializeCost({ tag: 'SBox' }, sv2, ctx2)
     expect(ctx2.jitCost).toBe(ctx.jitCost)

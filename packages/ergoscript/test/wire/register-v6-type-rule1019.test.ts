@@ -97,7 +97,7 @@ describe('rule-1019 CheckV6Type — box register type contains v6-only type', ()
   function expectRegisterReject(regBytes: number[], treeVersion = 3, code = 'register-v6-type'): void {
     let thrown: unknown
     try {
-      parseSValue({ tag: 'SBox' }, treeVersion, new ByteReader(sboxWithRegister(regBytes)))
+      parseSValue({ tag: 'SBox' }, treeVersion, new ByteReader(sboxWithRegister(regBytes)), new Map())
     } catch (e) {
       thrown = e
     }
@@ -132,7 +132,7 @@ describe('rule-1019 CheckV6Type — box register type contains v6-only type', ()
     const box = new Uint8Array([0x80, 0x01, ...P2PK_TREE, 0x00, 0x00, 0x01, T_SHEADER, ...validHeaderData().slice(0, 40)])
     let code: string | undefined
     try {
-      parseSValue({ tag: 'SBox' }, 3, new ByteReader(box))
+      parseSValue({ tag: 'SBox' }, 3, new ByteReader(box), new Map())
     } catch (e) {
       code = (e as { code?: string }).code
     }
@@ -145,7 +145,7 @@ describe('rule-1019 CheckV6Type — box register type contains v6-only type', ()
 
   // --- Negative controls: plain types must NOT reject ---
   function expectRegisterAccepts(regBytes: number[]): void {
-    const v = parseSValue({ tag: 'SBox' }, 3, new ByteReader(sboxWithRegister(regBytes)))
+    const v = parseSValue({ tag: 'SBox' }, 3, new ByteReader(sboxWithRegister(regBytes)), new Map())
     expect(v.kind).toBe('Box')
   }
 
@@ -179,7 +179,7 @@ describe('rule-1019 CheckV6Type — box register type contains v6-only type', ()
   it('rejects an SUnsignedBigInt register at tree-version 0 on its type (rule 1017)', () => {
     let thrown: unknown
     try {
-      parseSValue({ tag: 'SBox' }, 0, new ByteReader(sboxWithRegister([T_UBI, 0x01, 0x05])))
+      parseSValue({ tag: 'SBox' }, 0, new ByteReader(sboxWithRegister([T_UBI, 0x01, 0x05])), new Map())
     } catch (e) {
       thrown = e
     }

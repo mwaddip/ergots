@@ -13,7 +13,7 @@ function enc(v: bigint): Uint8Array {
   return w.toBytes()
 }
 function dec(bytes: Uint8Array): SValue {
-  return parseSValue(UBI, 3, new ByteReader(bytes))
+  return parseSValue(UBI, 3, new ByteReader(bytes), new Map())
 }
 
 describe('SUnsignedBigInt value codec (unsigned magnitude BE)', () => {

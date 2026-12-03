@@ -23,7 +23,7 @@ const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2,
 const errOf = (f: () => unknown): unknown => { try { f(); return undefined } catch (e) { return e } }
 
 /** The box-rules parse (rule 1001) of `h`, re-encoded, as the JVM's box path writes it. */
-const reencoded = (h: string): string => toHex(reencodeTreeBytes(parseErgoTreeBytes(new ByteReader(hex(h)))))
+const reencoded = (h: string): string => toHex(reencodeTreeBytes(parseErgoTreeBytes(new ByteReader(hex(h)), new Map())))
 
 describe('a ConcreteCollection of Boolean constants re-encodes as 0x85', () => {
   for (const [name, wire, jvm] of [

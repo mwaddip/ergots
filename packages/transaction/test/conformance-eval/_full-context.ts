@@ -227,7 +227,7 @@ function readExtensionValueBinding(bytesHex: string, treeVersion: number): { tpe
   const r = new ByteReader(frame)
   let ext: ContextExtension
   try {
-    ext = parseContextExtension(r, treeVersion)
+    ext = parseContextExtension(r, treeVersion, new Map())
   } catch (err) {
     if (isWireCodecError(err)) {
       throw new FullCtxRefused(
@@ -369,7 +369,7 @@ function parseBytesKind(tpe: SType, hex: string, treeVersion: number): SValue {
   // makeContext.
   void treeVersion
   const r = new ByteReader(hexToBytes(hex))
-  return parseSValue(tpe, 3, r)
+  return parseSValue(tpe, 3, r, new Map())
 }
 
 function sTypeOfSValue(v: SValue): SType {
@@ -457,7 +457,7 @@ function parseBoxList(key: string, arr: unknown, treeVersion: number): ErgoBox[]
       throw new Error(`context.${key}[${i}] bad hex`)
     }
     try {
-      const sv = parseSValue({ tag: 'SBox' }, treeVersion, new ByteReader(bytes))
+      const sv = parseSValue({ tag: 'SBox' }, treeVersion, new ByteReader(bytes), new Map())
       return (sv as { kind: 'Box'; value: ErgoBox }).value
     } catch (err) {
       if (isWireCodecError(err)) {

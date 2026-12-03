@@ -672,7 +672,7 @@ describe('SANTA 7e2f5f4: the same cases at the transaction level', () => {
   // #16-#18: DeserializeRegister(R1) over SELF's segregated tree, whose bytes 10 01 04 ... read as a value are the
   // constant Coll[Int](2): type 10, length 01, item 04; the decode ignores the rest. The input box is SANTA's.
   const santaSelf = (boxHex: string): M.ErgoBox => {
-    const v = parseSValue({ tag: 'SBox' }, 3, new ByteReader(hexToBytes(boxHex)))
+    const v = parseSValue({ tag: 'SBox' }, 3, new ByteReader(hexToBytes(boxHex)), new Map())
     if (v.kind !== 'Box') throw new Error('not a box')
     return v.value
   }

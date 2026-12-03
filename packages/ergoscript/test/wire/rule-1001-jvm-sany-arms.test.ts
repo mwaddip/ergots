@@ -88,7 +88,7 @@ function verdictOf(mode: 'box' | 'lenient', tree: string): Verdict {
       t = parseTree(hex(tree))
     } else {
       const r = new ByteReader(hex(tree))
-      t = parseTreeFromReader(r, { checkType: true }, undefined)
+      t = parseTreeFromReader(r, { checkType: true }, new Map())
       end = r.position
     }
   } catch {

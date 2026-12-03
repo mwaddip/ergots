@@ -32,7 +32,7 @@ describe('serializeSValue SHeader V3 gating', () => {
   test('serializes SHeader at tree-version 3 byte-equal to source bytes', () => {
     const headerBytes = loadHeaderFixtureBytes()
     // Parse at V3 to get the Header SValue.
-    const v = parseSValue(SHEADER, 3, new ByteReader(headerBytes))
+    const v = parseSValue(SHEADER, 3, new ByteReader(headerBytes), new Map())
 
     const w = new ByteWriter()
     serializeSValue(SHEADER, v, 3, w)
@@ -42,7 +42,7 @@ describe('serializeSValue SHeader V3 gating', () => {
   test('rejects SHeader at tree-version 2 with sheader-tree-version-too-low', () => {
     const headerBytes = loadHeaderFixtureBytes()
     // Parse at V3 to get a valid Header SValue; then attempt to serialize at V2.
-    const v = parseSValue(SHEADER, 3, new ByteReader(headerBytes))
+    const v = parseSValue(SHEADER, 3, new ByteReader(headerBytes), new Map())
 
     const w = new ByteWriter()
     expect(() => serializeSValue(SHEADER, v, 2, w)).toThrow(

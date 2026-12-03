@@ -46,7 +46,7 @@ describe('treeByteLength', () => {
   it("a box's tree: the length of the span box ingest kept", () => {
     // The tree, then two bytes that belong to the box after it.
     const r = new ByteReader(hexToBytes('00d193d40401048200' + 'ffff'))
-    const span = parseErgoTreeBytes(r)
+    const span = parseErgoTreeBytes(r, new Map())
     expect(span.length).toBe(9)
     const tree = boxTreeOf(span)
     if (isUnparsedTree(tree)) throw new Error('expected a parsed tree')

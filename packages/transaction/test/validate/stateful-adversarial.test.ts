@@ -153,7 +153,7 @@ describe('validateStateful — adversarial mutations on real fixtures', () => {
     // the bytes it came from.
     const bytes = hexToBytes(loadStatefulFixture(name).inputBoxesHex[0]!);
     bytes[0] = bytes[0]! ^ 0x01;
-    const sv = parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes));
+    const sv = parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes), new Map());
     if (sv.kind !== 'Box') throw new Error(`parseSValue kind=${sv.kind}, expected Box`);
     expect(sv.value.value).not.toBe(d.inputBoxes[0]!.value);
     d.inputBoxes[0] = sv.value;
