@@ -66,8 +66,8 @@ export function bigIntToValue(kind: NumericKind, n: bigint): SValue {
 // ---------------------------------------------------------------------------
 
 /** Numeric width rank (Byte < Short < Int < Long < BigInt), matching JVM
- *  SNumericType ordering used by `applyUpcast`'s `t1 max t2`. */
-const NUMERIC_WIDTH: Record<NumericKind, number> = {
+ *  SNumericType ordering used by `applyUpcast`'s `t1 max t2` and `Upcast` widening check. */
+export const NUMERIC_WIDTH: Record<NumericKind, number> = {
   Byte: 0,
   Short: 1,
   Int: 2,

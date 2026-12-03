@@ -88,16 +88,9 @@ export function evalSCollFlatMap(
     )
   }
 
-  // 4. Defensive body restriction (sigma-rust scoll.rs:78-84).
-  //    USE THE RUNTIME closure.body — works for both inline FuncValue and
-  //    ValUse-source lambdas. The runtime body is the resolved Expr in both
-  //    cases; sigma-rust's lambda.body field is populated identically.
-  if (closure.body.tag === 'MethodCall' && closure.body.args.length > 0) {
-    throw new EvalError(
-      `SColl.flatMap: lambda body MethodCall must take 0 args (property-call only); got ${closure.body.args.length}`,
-      'lambda-not-callable'
-    )
-  }
+  // 4. (JVM parity: SColl.flatMap has no restriction on MethodCall lambda bodies
+  //    with arguments; the prior sigma-rust scoll.rs:78-84 restriction was a
+  //    divergence from JVM methods.scala:1012-1020.)
 
   // 5. Elem-type check.
   //    Static check via mc.args[0] when it's a FuncValue MIR node; skipped

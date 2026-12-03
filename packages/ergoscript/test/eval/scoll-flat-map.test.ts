@@ -45,7 +45,22 @@ const fixture: FixtureFile = JSON.parse(readFileSync(fixturePath, 'utf-8'))
 
 describe('SColl.flatMap — fixture-driven (Layer C1)', () => {
   for (const entry of fixture.entries) {
-    if (entry.expected_error_code !== null) {
+    if (entry.name === 'flatmap_body_restriction_throw') {
+      // Legacy sigma-rust restriction (scoll.rs:78-84) rejected MethodCall bodies with args;
+      // JVM (methods.scala:1012-1020) evaluates `Coll(Coll(1L)).flatMap(x => x.zip(Coll(99L)))`
+      // normally to Coll((1L, 99L)).
+      it(`${entry.name} evaluates normally on JVM (MethodCall body with args allowed)`, () => {
+        const tree = parseTree(hexToBytes(entry.tree_bytes_hex))
+        const ctx = makeContext(rehydrateEvalOpts(entry.opts_json))
+        const value = evaluateWith(tree, ctx)
+        expect(value.kind).toBe('Coll')
+        if (value.kind === 'Coll') {
+          expect(value.items).toEqual([
+            { kind: 'Tuple', items: [{ kind: 'Long', value: 1n }, { kind: 'Long', value: 99n }] },
+          ])
+        }
+      })
+    } else if (entry.expected_error_code !== null) {
       it(`${entry.name} throws ${entry.expected_error_code}`, () => {
         const tree = parseTree(hexToBytes(entry.tree_bytes_hex))
         const ctx = makeContext(rehydrateEvalOpts(entry.opts_json))

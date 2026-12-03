@@ -146,19 +146,38 @@ describe('sValueEquals — Option[Int] (unit tests, no fixture)', () => {
 })
 
 // ---------------------------------------------------------------------------
-// sValueEquals unit tests: Context (not fixture-driven — Context is never a
-// Const literal, so no fixture can express Context == Context directly)
+// sValueEquals unit tests: Context / Global / Lambda / String (JVM DataValueComparer.scala:397-414)
 // ---------------------------------------------------------------------------
-// Value::Context is a unit variant; falls into data_value_comparer.rs catch-all:
-// EQ_PRIM_COST = 3. Context == Context is always true.
 
-describe('sValueEquals — Context (unit tests, no fixture)', () => {
-  it('Context == Context → true, cost 3 (EQ_PRIM_COST)', () => {
+describe('sValueEquals — non-data types throw and String charges MatchType + EQ_COA_Short', () => {
+  it('Context == Context throws EvalError (JVM DataValueComparer default arm)', () => {
     const ctx = makeContext()
     const context: { kind: 'Context' } = { kind: 'Context' }
-    const result = sValueEquals(context, context, ctx)
-    expect(result).toBe(true)
-    expect(ctx.jitCost).toBe(3)
+    expect(() => sValueEquals(context, context, ctx)).toThrow()
+  })
+
+  it('Global == Global throws EvalError (JVM DataValueComparer default arm)', () => {
+    const ctx = makeContext()
+    const g: { kind: 'Global' } = { kind: 'Global' }
+    expect(() => sValueEquals(g, g, ctx)).toThrow()
+  })
+
+  it('String equality charges MatchType(1) + PerItemCost(15, 2, 96, len), short-circuiting on length mismatch', () => {
+    const ctxEq = makeContext()
+    expect(sValueEquals({ kind: 'String', value: 'hello' }, { kind: 'String', value: 'hello' }, ctxEq)).toBe(true)
+    // MatchType(1) + (15 + ceil(5/96)*2 = 17) = 18
+    expect(ctxEq.jitCost).toBe(18)
+
+    const ctxLong = makeContext()
+    const s200 = 'a'.repeat(200)
+    expect(sValueEquals({ kind: 'String', value: s200 }, { kind: 'String', value: s200 }, ctxLong)).toBe(true)
+    // MatchType(1) + (15 + ceil(200/96)*2 = 15 + 3*2 = 21) = 22
+    expect(ctxLong.jitCost).toBe(22)
+
+    const ctxMismatch = makeContext()
+    expect(sValueEquals({ kind: 'String', value: 'hi' }, { kind: 'String', value: 'hello' }, ctxMismatch)).toBe(false)
+    // MatchType(1) only on length mismatch
+    expect(ctxMismatch.jitCost).toBe(1)
   })
 })
 

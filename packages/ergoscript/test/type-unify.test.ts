@@ -7,7 +7,7 @@ import { describe, it, expect } from 'vitest'
 import { unifyTypes, unifyTypeLists, applySubst } from '../src/mir/type-unify'
 import type { STypeSubst } from '../src/mir/type-unify'
 import type { SType } from '../src/mir/types'
-import { SANY_JVM } from '../src/mir/types'
+import { NOTYPE_JVM, SANY_JVM } from '../src/mir/types'
 
 const SBYTE: SType = { tag: 'SByte' }
 const SINT: SType = { tag: 'SInt' }
@@ -81,8 +81,15 @@ describe('type-unify — unifyTypeLists', () => {
   it('conflicting binding of the same var → null', () => {
     expect(unifyTypeLists([tv('T'), tv('T')], [SINT, SLONG])).toBeNull()
   })
-  it('length mismatch → null (strict; JVM .zipped would truncate)', () => {
-    expect(unifyTypeLists([tv('T')], [SINT, SLONG])).toBeNull()
+  it('length mismatch truncates to shorter list (JVM .zipped, package.scala:19)', () => {
+    expect(unifyTypeLists([tv('T')], [SINT, SLONG])).toEqual(sub([['T', SINT]]))
+    expect(unifyTypeLists([tv('T'), tv('U')], [SINT])).toEqual(sub([['T', SINT]]))
+  })
+  it('SANY_JVM vs NOTYPE_JVM binding conflict → null (JVM SAny != NoType)', () => {
+    expect(unifyTypeLists([tv('T'), tv('T')], [SANY_JVM, NOTYPE_JVM])).toBeNull()
+    expect(unifyTypeLists([tv('T'), tv('T')], [NOTYPE_JVM, SANY_JVM])).toBeNull()
+    expect(unifyTypeLists([tv('T'), tv('T')], [SANY_JVM, SANY_JVM])).toEqual(sub([['T', SANY_JVM]]))
+    expect(unifyTypeLists([tv('T'), tv('T')], [NOTYPE_JVM, NOTYPE_JVM])).toEqual(sub([['T', NOTYPE_JVM]]))
   })
 })
 

@@ -565,6 +565,13 @@ export function serializeSValue(t: SType, v: SValue, treeVersion: number, w: Byt
       )
 
     case 'SUnsignedBigInt': {
+      // JVM CoreDataSerializer.scala:39: SUnsignedBigInt data serialization is gated on treeVersion >= 3.
+      if (treeVersion < 3) {
+        throw new SValueSerializeError(
+          `SUnsignedBigInt requires treeVersion >= 3, got ${treeVersion}`,
+          'unsigned-bigint-tree-version-too-low',
+        )
+      }
       assertKind(t, v, 'UnsignedBigInt')
       const bytes = encodeUnsignedBigIntBE(v.value)
       if (bytes.length > 32) {

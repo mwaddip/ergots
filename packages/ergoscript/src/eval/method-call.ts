@@ -50,7 +50,7 @@ import { SCOLL_BYTE, creationInfoTupleSValue } from './_box-synthesis'
 import { boxBytesOf, boxIdOf } from './_box-id'
 import { serializeBoxBytesWithoutRef } from '../wire/ergo-box-bytes'
 import { sValueEquals } from './bin-op/relation'
-import { decodePoint, pointNegate, encodePoint, expPoint } from '../crypto/secp256k1'
+import { decodePoint, pointAdd, pointNegate, encodePoint, expPoint } from '../crypto/secp256k1'
 import {
   evalSAvlTreeContains,
   evalSAvlTreeDigest,
@@ -91,6 +91,7 @@ import { numericV6Handlers } from './_numeric-v6'
 import { getRegisterEntry } from './extract-register-as'
 import { sTypeEquals } from '../mir/stype-helpers'
 import { evalSOptionMap } from './soption-map'
+import { evalSOptionFilter } from './soption-filter'
 import { umod, umodInverse } from './_ubi-modular'
 import {
   evalSHeaderId,
@@ -1060,6 +1061,47 @@ function registerHandlers(): void {
     return collUpdateMany(obj, indexNumbers, valuesArg)
   } })
 
+  // SOption.isDefined (PropertyCall, typeId=36, methodId=2) — JVM SOptionMethods.IsDefinedMethod
+  // Source: sigma/ast/methods.scala:750-756, OptionIsDefined.costKind = FixedCost(JitCost(10)), V0+.
+  HANDLERS.set(handlerKey(36, 2), { handler: (obj, args, ctx) => {
+    ctx.addCost(10)
+    if (obj.kind !== 'Option') {
+      throw new EvalError(
+        `SOption.isDefined expects an Option obj; got '${obj.kind}'`,
+        'option-input-not-option'
+      )
+    }
+    if (args.length !== 0) {
+      throw new EvalError(
+        `SOption.isDefined expects 0 args; got ${args.length}`,
+        'method-not-implemented'
+      )
+    }
+    return { kind: 'Boolean', value: obj.value !== null }
+  } })
+
+  // SOption.get (PropertyCall, typeId=36, methodId=3) — JVM SOptionMethods.GetMethod
+  // Source: sigma/ast/methods.scala:758-763, OptionGet.costKind = FixedCost(JitCost(15)), V0+.
+  HANDLERS.set(handlerKey(36, 3), { handler: (obj, args, ctx) => {
+    ctx.addCost(15)
+    if (obj.kind !== 'Option') {
+      throw new EvalError(
+        `SOption.get expects an Option obj; got '${obj.kind}'`,
+        'option-input-not-option'
+      )
+    }
+    if (args.length !== 0) {
+      throw new EvalError(
+        `SOption.get expects 0 args; got ${args.length}`,
+        'method-not-implemented'
+      )
+    }
+    if (obj.value === null) {
+      throw new EvalError('SOption.get: called on None', 'option-empty')
+    }
+    return obj.value
+  } })
+
   // SOption.map (MethodCall, typeId=36, methodId=7) — campaign iter-29
   // Source: ergotree-interpreter/src/eval/soption.rs:13-60 — map_eval
   // Fixed cost 20 (Pattern A, charged first inside the handler). Some(t)→Some(lambda(t)),
@@ -1076,6 +1118,154 @@ function registerHandlers(): void {
       return evalSOptionMap(obj, args, ctx, extra.env)
     },
   })
+
+  // SOption.filter (MethodCall, typeId=36, methodId=8) — JVM SOptionMethods.FilterMethod
+  // Source: sigma/ast/methods.scala:784-791, FixedCost(JitCost(20)), V0+.
+  HANDLERS.set(handlerKey(36, 8), {
+    handler: (obj, args, ctx, _explicitTypeArgs, extra) => {
+      if (extra === undefined) {
+        throw new EvalError(
+          `SOption.filter requires extra={mc, env}; got undefined (programming error)`,
+          'method-not-implemented'
+        )
+      }
+      return evalSOptionFilter(obj, args, ctx, extra.env)
+    },
+  })
+
+  // SGroupElement.exp (MethodCall, typeId=7, methodId=3) — JVM SGroupElementMethods.ExponentiateMethod
+  // Source: sigma/ast/methods.scala:647-654, Exponentiate.costKind = FixedCost(JitCost(900)), V0+.
+  HANDLERS.set(handlerKey(7, 3), { handler: (obj, args, ctx) => {
+    ctx.addCost(900)
+    if (obj.kind !== 'GroupElement') {
+      throw new EvalError(
+        `SGroupElement.exp expects a GroupElement obj; got '${obj.kind}'`,
+        'group-op-input-not-group-element'
+      )
+    }
+    const k = args[0]
+    if (args.length !== 1 || k === undefined || k.kind !== 'BigInt') {
+      throw new EvalError(
+        `SGroupElement.exp expects a BigInt exponent; got '${k?.kind}'`,
+        'predef-input-not-bigint'
+      )
+    }
+    return { kind: 'GroupElement', value: expPoint(obj.value, k.value) }
+  } })
+
+  // SGroupElement.multiply (MethodCall, typeId=7, methodId=4) — JVM SGroupElementMethods.MultiplyMethod
+  // Source: sigma/ast/methods.scala:662-667, MultiplyGroup.costKind = FixedCost(JitCost(40)), V0+.
+  HANDLERS.set(handlerKey(7, 4), { handler: (obj, args, ctx) => {
+    ctx.addCost(40)
+    if (obj.kind !== 'GroupElement') {
+      throw new EvalError(
+        `SGroupElement.multiply expects a GroupElement obj; got '${obj.kind}'`,
+        'group-op-input-not-group-element'
+      )
+    }
+    const other = args[0]
+    if (args.length !== 1 || other === undefined || other.kind !== 'GroupElement') {
+      throw new EvalError(
+        `SGroupElement.multiply expects a GroupElement argument; got '${other?.kind}'`,
+        'group-op-input-not-group-element'
+      )
+    }
+    return {
+      kind: 'GroupElement',
+      value: encodePoint(pointAdd(decodePoint(obj.value), decodePoint(other.value))),
+    }
+  } })
+
+  // SContext.INPUTS (PropertyCall, typeId=101, methodId=4) — JVM SContextMethods.inputsMethod
+  // Source: sigma/ast/methods.scala:1772, Inputs.costKind = FixedCost(JitCost(10)), V0+.
+  HANDLERS.set(handlerKey(101, 4), { handler: (obj, _args, ctx) => {
+    ctx.addCost(10)
+    if (obj.kind !== 'Context') {
+      throw new EvalError(
+        `SContext.INPUTS expects a Context obj; got '${obj.kind}'`,
+        'context-obj-not-context'
+      )
+    }
+    if (ctx.inputs === undefined) {
+      throw new EvalError('SContext.INPUTS: ctx.inputs is undefined', 'context-field-missing')
+    }
+    return dataInputsCollOf(ctx.inputs)
+  } })
+
+  // SContext.OUTPUTS (PropertyCall, typeId=101, methodId=5) — JVM SContextMethods.outputsMethod
+  // Source: sigma/ast/methods.scala:1773, Outputs.costKind = FixedCost(JitCost(10)), V0+.
+  HANDLERS.set(handlerKey(101, 5), { handler: (obj, _args, ctx) => {
+    ctx.addCost(10)
+    if (obj.kind !== 'Context') {
+      throw new EvalError(
+        `SContext.OUTPUTS expects a Context obj; got '${obj.kind}'`,
+        'context-obj-not-context'
+      )
+    }
+    if (ctx.outputs === undefined) {
+      throw new EvalError('SContext.OUTPUTS: ctx.outputs is undefined', 'context-field-missing')
+    }
+    return dataInputsCollOf(ctx.outputs)
+  } })
+
+  // SContext.HEIGHT (PropertyCall, typeId=101, methodId=6) — JVM SContextMethods.heightMethod
+  // Source: sigma/ast/methods.scala:1774, Height.costKind = FixedCost(JitCost(26)), V0+.
+  HANDLERS.set(handlerKey(101, 6), { handler: (obj, _args, ctx) => {
+    ctx.addCost(26)
+    if (obj.kind !== 'Context') {
+      throw new EvalError(
+        `SContext.HEIGHT expects a Context obj; got '${obj.kind}'`,
+        'context-obj-not-context'
+      )
+    }
+    if (ctx.height === undefined) {
+      throw new EvalError('SContext.HEIGHT: ctx.height is undefined', 'context-field-missing')
+    }
+    return { kind: 'Int', value: ctx.height | 0 }
+  } })
+
+  // SContext.SELF (PropertyCall, typeId=101, methodId=7) — JVM SContextMethods.selfMethod
+  // Source: sigma/ast/methods.scala:1775, Self.costKind = FixedCost(JitCost(10)), V0+.
+  HANDLERS.set(handlerKey(101, 7), { handler: (obj, _args, ctx) => {
+    ctx.addCost(10)
+    if (obj.kind !== 'Context') {
+      throw new EvalError(
+        `SContext.SELF expects a Context obj; got '${obj.kind}'`,
+        'context-obj-not-context'
+      )
+    }
+    if (ctx.selfBox === undefined) {
+      throw new EvalError('SContext.SELF: ctx.selfBox is undefined', 'context-field-missing')
+    }
+    return { kind: 'Box', value: ctx.selfBox }
+  } })
+
+  // SCollection.apply (MethodCall, typeId=12, methodId=10) — JVM SCollectionMethods.ApplyMethod
+  // Source: sigma/ast/methods.scala:970-978, ByIndex.costKind = FixedCost(JitCost(30)), V0+.
+  HANDLERS.set(handlerKey(12, 10), { handler: (obj, args, ctx) => {
+    ctx.addCost(30)
+    if (obj.kind !== 'Coll') {
+      throw new EvalError(
+        `SCollection.apply expects a Coll obj; got '${obj.kind}'`,
+        'coll-input-not-coll'
+      )
+    }
+    const idxArg = args[0]
+    if (args.length !== 1 || idxArg === undefined || idxArg.kind !== 'Int') {
+      throw new EvalError(
+        `SCollection.apply expects an Int index; got '${idxArg?.kind}'`,
+        'coll-by-index-index-not-int'
+      )
+    }
+    const idx = idxArg.value
+    if (idx < 0 || idx >= obj.items.length) {
+      throw new EvalError(
+        `SCollection.apply: index ${idx} out of bounds for collection size ${obj.items.length}`,
+        'coll-by-index-out-of-range'
+      )
+    }
+    return obj.items[idx]!
+  } })
 
   // ---------- SAvlTree Tier-1 (pure accessors) — phase 2h-b ----------
   // All 7 are Pattern A cost 15. Source: ergotree-interpreter/src/eval/savltree.rs:29-75.

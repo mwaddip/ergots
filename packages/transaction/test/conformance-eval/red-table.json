@@ -305,23 +305,6 @@
       "pre-getOrElse.out-B.preHeader.votes-itemZ.direct-v0-a2#115"
     ]
   },
-  "v5/Coll.patch_array_class_context.json": {
-    "method-not-implemented": [
-      "ctx-patch-B.context.self.id-Bconst0-v0-a2#143",
-      "ctx-patch-B.context.self.id-Bconst1-v0-a2#153",
-      "ctx-patch-B.context.self.id-Bmap0-v0-a2#144",
-      "ctx-patch-B.context.self.id-Cconst0-v0-a2#152",
-      "ctx-patch-B.context.self.id-Iconst0-v0-a2#147",
-      "ctx-patch-B.context.self.id-Iidx0-v0-a2#148",
-      "ctx-patch-B.context.self.id-Lconst0-v0-a2#149",
-      "ctx-patch-B.context.self.id-Nconst0-v0-a2#150",
-      "ctx-patch-B.context.self.id-Pconst0-v0-a2#151",
-      "ctx-patch-B.context.self.id-Zconst0-v0-a2#145",
-      "ctx-patch-B.context.self.id-Zmap0-v0-a2#146",
-      "ctx-patch-B.context.self.id-ctl0-v0-a2#141",
-      "ctx-patch-B.context.self.id-ctl1-v0-a2#142"
-    ]
-  },
   "v6/Coll.generic_producers_v6.json": {
     "comparer": [
       "pre-endsWith-B.preHeader.votes-Iidx1-v3-a3#301",
@@ -1050,36 +1033,6 @@
       "pre-getOrElse.out-B.preHeader.votes-itemS.direct-v3-a3#448",
       "pre-getOrElse.out-B.preHeader.votes-itemZ.direct-v0-a3#426",
       "pre-getOrElse.out-B.preHeader.votes-itemZ.direct-v3-a3#427"
-    ]
-  },
-  "v6/Coll.patch_array_class_context_v6.json": {
-    "method-not-implemented": [
-      "ctx-patch-B.context.self.id-Bconst0-v0-a3#286",
-      "ctx-patch-B.context.self.id-Bconst0-v3-a3#287",
-      "ctx-patch-B.context.self.id-Bconst1-v0-a3#306",
-      "ctx-patch-B.context.self.id-Bconst1-v3-a3#307",
-      "ctx-patch-B.context.self.id-Bmap0-v0-a3#288",
-      "ctx-patch-B.context.self.id-Bmap0-v3-a3#289",
-      "ctx-patch-B.context.self.id-Cconst0-v0-a3#304",
-      "ctx-patch-B.context.self.id-Cconst0-v3-a3#305",
-      "ctx-patch-B.context.self.id-Iconst0-v0-a3#294",
-      "ctx-patch-B.context.self.id-Iconst0-v3-a3#295",
-      "ctx-patch-B.context.self.id-Iidx0-v0-a3#296",
-      "ctx-patch-B.context.self.id-Iidx0-v3-a3#297",
-      "ctx-patch-B.context.self.id-Lconst0-v0-a3#298",
-      "ctx-patch-B.context.self.id-Lconst0-v3-a3#299",
-      "ctx-patch-B.context.self.id-Nconst0-v0-a3#300",
-      "ctx-patch-B.context.self.id-Nconst0-v3-a3#301",
-      "ctx-patch-B.context.self.id-Pconst0-v0-a3#302",
-      "ctx-patch-B.context.self.id-Pconst0-v3-a3#303",
-      "ctx-patch-B.context.self.id-Zconst0-v0-a3#290",
-      "ctx-patch-B.context.self.id-Zconst0-v3-a3#291",
-      "ctx-patch-B.context.self.id-Zmap0-v0-a3#292",
-      "ctx-patch-B.context.self.id-Zmap0-v3-a3#293",
-      "ctx-patch-B.context.self.id-ctl0-v0-a3#282",
-      "ctx-patch-B.context.self.id-ctl0-v3-a3#283",
-      "ctx-patch-B.context.self.id-ctl1-v0-a3#284",
-      "ctx-patch-B.context.self.id-ctl1-v3-a3#285"
     ]
   }
 }

@@ -470,6 +470,22 @@ export function serializeTree(tree: ErgoTree): Uint8Array {
     )
   }
 
+  // JVM ErgoTree.scala:102,104 constructor invariants:
+  //   require(isConstantSegregation || constants.isEmpty)
+  //   require(version == 0 || hasSize)
+  if (!tree.header.constantSegregation && tree.constants.length > 0) {
+    throw new ErgoTreeSerializeError(
+      `constants must be empty when constantSegregation is false (got ${tree.constants.length})`,
+      'constants-without-segregation'
+    )
+  }
+  if (tree.header.version > 0 && !tree.header.hasSize) {
+    throw new ErgoTreeSerializeError(
+      `ErgoTree version ${tree.header.version} requires hasSize=true (JVM ErgoTree.scala:104)`,
+      'header-version-requires-size'
+    )
+  }
+
   // Two-pass: build the (constants + body) bytes first so we know the
   // size to emit when hasSize is set. Even when hasSize is false the
   // two-pass approach is cleaner — it avoids interleaving size-tracking

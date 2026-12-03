@@ -61,6 +61,7 @@ import {
   bigIntToValue,
   isNumeric,
   valueToBigInt,
+  NUMERIC_WIDTH,
   UPCAST_COST_BIGINT_TARGET,
   UPCAST_COST_OTHER_TARGET,
   type NumericKind,
@@ -113,6 +114,15 @@ export function evalUpcast(e: Upcast, env: Env, ctx: EvalContext): SValue {
     )
   }
   const targetKind = sTypeToNumericKind(e.tpe)
+  // JVM SType.scala:402-514 — every SNumericType.upcast only accepts values of
+  // equal or smaller numeric width (Byte <= Short <= Int <= Long <= BigInt).
+  // Reject narrowing upcasts (e.g. Int -> Short, Long -> Byte).
+  if (NUMERIC_WIDTH[targetKind] < NUMERIC_WIDTH[input.kind]) {
+    throw new EvalError(
+      `Upcast: cannot upcast ${input.kind} to narrower type ${targetKind}`,
+      'bin-op-not-numeric'
+    )
+  }
   // V3 gate: sigma-rust eval/upcast.rs:18 — BigInt → BigInt no-op only.
   // Non-BigInt sources widening to BigInt are unconditional at any version.
   if (input.kind === 'BigInt' && targetKind === 'BigInt' && (ctx.treeVersion ?? 0) < 3) {

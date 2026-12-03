@@ -219,6 +219,13 @@ export function ergoTreeFromAddress(address: string): ErgoTree {
     }
   }
   const prefix = headWithBody[0]!
+  const networkNibble = prefix & 0xf0
+  if (networkNibble !== 0x00 && networkNibble !== 0x10) {
+    throw new AddressDecodeError(
+      `unknown network prefix nibble 0x${networkNibble.toString(16).padStart(2, '0')}`,
+      'unknown-network'
+    )
+  }
   const typeNibble = prefix & 0x0f
   const contentBytes = headWithBody.subarray(1)
   if (typeNibble === 0x01) {

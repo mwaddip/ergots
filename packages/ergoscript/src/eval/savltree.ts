@@ -77,19 +77,15 @@
 import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import type { AvlTreeData, SType, SValue } from '../mir/types'
-import { byteColl, fromArray } from './_coll'
-import { verifyAvlBatchPartial } from '@ergots/avltree'
+import { byteColl, classOf, fromArray, type CollValue } from './_coll'
+import { BatchAVLVerifier, verifyAvlBatchPartial } from '@ergots/avltree'
 import type { AvlTreeConfig, Operation } from '@ergots/avltree'
 import {
   avlTreeDataToConfig,
-  buildInsertOps,
-  buildInsertOrUpdateOps,
-  buildLookupOps,
-  buildRemoveOps,
   buildSingleLookupOp,
-  buildUpdateOps,
-  extractByteArrayList,
+  expectEntryPair,
   extractBytes,
+  isDigestSpecialised,
   withUpdatedDigest,
   withUpdatedFlags,
 } from './_avltree-adapter'
@@ -145,16 +141,15 @@ export function evalSAvlTreeDigest(
 ): SValue {
   ctx.addCost(ACCESSOR_COST)
   expectAvlTree('SAvlTree.digest', obj)
-  return byteColl(obj.value.digest, true)
+  return byteColl(obj.value.digest, isDigestSpecialised(obj.value))
 }
 
 /**
  * `SAvlTree.enabledOperations` (100:2) — `treeFlags` as signed Byte.
- * Source: savltree.rs:36-40.
- *
- * Rust: `Value::Byte(avl_tree_data.tree_flags.serialize() as i8)`. We
- * sign-extend the u8 (`(x << 24) >> 24`) so values 128..255 surface as
- * negative i8 — matches Rust's `as i8` cast.
+ * Source: JVM `CAvlTree.enabledOperations` (`CAvlTree.scala:14`) →
+ * `AvlTreeFlags.serializeFlags` (`AvlTreeData.scala:28-35`): only bits 0..2
+ * (`insert`, `update`, `remove`) exist on `AvlTreeFlags`, so high bits 3..7
+ * are masked off (`& 0x07`).
  */
 export function evalSAvlTreeEnabledOperations(
   obj: SValue,
@@ -163,8 +158,7 @@ export function evalSAvlTreeEnabledOperations(
 ): SValue {
   ctx.addCost(ACCESSOR_COST)
   expectAvlTree('SAvlTree.enabledOperations', obj)
-  const u8 = obj.value.treeFlags & 0xff
-  return { kind: 'Byte', value: (u8 << 24) >> 24 }
+  return { kind: 'Byte', value: obj.value.treeFlags & 0x07 }
 }
 
 /**
@@ -445,21 +439,6 @@ function chargePerOp(
   for (let i = 0; i < times; i++) ctx.addPerItemCost(base, perChunk, 1, nItems)
 }
 
-/**
- * Charged-op count for the forall-style modify loops (insert/update/
- * insertOrUpdate) and getMany's map: full success charges every op;
- * a per-op failure charges the successful prefix + the failing op;
- * a construct failure charges exactly the first op attempt (JVM: every
- * op on a broken verifier fails immediately; forall breaks at op 1).
- */
-function chargedOps(
-  partial: { opsCompleted: number } | null,
-  opsLength: number
-): number {
-  if (partial === null) return Math.min(1, opsLength)
-  return partial.opsCompleted < opsLength ? partial.opsCompleted + 1 : opsLength
-}
-
 /** `Coll[Byte]` SType — element type of returned bytes Coll. */
 const SCOLL_BYTE: SType = { tag: 'SColl', elem: { tag: 'SByte' } }
 /** `Option[Coll[Byte]]` SType — `get` return shape + `getMany` element shape. */
@@ -705,66 +684,103 @@ export function evalSAvlTreeGetMany(
 ): SValue {
   expectAvlTree('SAvlTree.getMany', obj)
   expectTwoArgs('SAvlTree.getMany', args)
-  expectCollArg('SAvlTree.getMany', args[0]!, 'keys')
+  const keysArg = expectCollArg('SAvlTree.getMany', args[0]!, 'keys')
   const proofArg = expectCollArg('SAvlTree.getMany', args[1]!, 'proof')
   // CreateAvlVerifier `addSeqCost(CreateAvlVerifier_Info, proof.length)`
-  // wraps the proof cast at `CAvlTreeVerifier.scala:55-60`; the charge
-  // fires before the array is read. The batch verifier takes all cast keys
-  // at once, so the per-op charge sums after the verifier runs.
+  // wraps the proof cast at `CAvlTreeVerifier.scala:55-60`.
   chargeCreateVerifier(ctx, proofArg.items.length)
   const proof = extractBytes(proofArg)
-  const keys = extractByteArrayList(args[0]!)
   const config = avlTreeDataToConfig(obj.value)
-  const ops = buildLookupOps(keys)
-  const partial = verifyWithShapeRouting(obj.value, proof, config, ops)
-  // One LookupAvlTree charge per key the JVM's keys.map reached: all keys on
-  // success; the successful prefix + the failing key on failure (the JVM
-  // throws out of the map at the first Failure — CErgoTreeEvaluator.scala:126;
-  // a shape-bad key fails at its own index, keys before it replay — T7.5).
-  // RAW treeHeight (no max-1 floor; 0 on construct-shape), loop-constant.
-  const h = constructShapeBad(obj.value) ? 0 : treeHeight(obj.value)
-  chargePerOp(ctx, 40, 10, h, chargedOps(partial, ops.length))
-  // ops.length === 0: the JVM's keys.map over an empty coll runs zero lookups —
-  // no Failure can surface even on a construct-broken verifier → empty Coll
-  // (charges: createVerifier only). CErgoTreeEvaluator.scala:111-130.
-  if (ops.length > 0 && (partial === null || partial.opsCompleted < ops.length)) {
-    throw new EvalError(
-      'SAvlTree.getMany: tree proof is incorrect',
-      'avl-tree-proof-failed'
-    )
+  const badConstruct = constructShapeBad(obj.value)
+  const h = badConstruct ? 0 : treeHeight(obj.value)
+  const verifier = badConstruct ? null : new BatchAVLVerifier(obj.value.digest, proof, config)
+  const items: SValue[] = []
+  // JVM `CErgoTreeEvaluator.getMany_eval` (:120-132): step-by-step map over
+  // keys; each iteration charges LookupAvlTree, casts `key.toArray`, and
+  // throws on the first failure without inspecting later keys.
+  for (let i = 0; i < keysArg.items.length; i++) {
+    ctx.addPerItemCost(40, 10, 1, h)
+    const key = extractBytes(keysArg.items[i]!)
+    if (verifier === null || keyShapeBad(key, config.keyLength)) {
+      throw new EvalError(
+        'SAvlTree.getMany: tree proof is incorrect',
+        'avl-tree-proof-failed'
+      )
+    }
+    const res = verifier.performOneOperation({ tag: 'Lookup', key })
+    if (!res.success) {
+      throw new EvalError(
+        'SAvlTree.getMany: tree proof is incorrect',
+        'avl-tree-proof-failed'
+      )
+    }
+    items.push(res.value === null ? noneCollByte() : someCollByte(res.value))
   }
-  const items: SValue[] = (partial === null ? [] : partial.results).map((found) =>
-    found === null ? noneCollByte() : someCollByte(found)
-  )
-  // JVM `getMany` builds the outer collection via `keys.map`
-  // (`CErgoTreeEvaluator.scala:124`), whose result in `CollOverArray`
-  // (`CollsOverArrays.scala:317-324`) is a plain `CollOverArray` over the
-  // reference item type `Option[Coll[Byte]]`.
   return fromArray(SOPTION_COLL_BYTE, items, false)
 }
 
 /**
- * `SAvlTree.insert` (100:12) — batch-Insert returning successor AvlTree.
- * Source: CErgoTreeEvaluator.scala:132-164 (JVM-canonical, F4).
+ * Step-by-step `forall` helper shared by `insert`, `update`, and
+ * `insertOrUpdate` (`CErgoTreeEvaluator.scala:143-228`).
  *
- * JVM cost model (F4):
- *   1. isInsertAllowed_Info Fixed(15) — charge-then-check (CErgoTreeEvaluator.scala:133).
- *   2. CreateAvlVerifier PerItem(110,20,64) on proof.length — BEFORE construction.
- *   3. InsertIntoAvlTree PerItem(40,10,1) × chargedOps on `max(treeHeight, 1)`.
- *      ("when the tree is empty we still need to add the insert cost",
- *      CErgoTreeEvaluator.scala:139). Full success: ops.length; construct-fail:
- *      min(1, ops.length); per-op-fail: opsCompleted+1.
- *   4. updateDigest Fixed(40) on the success path only (CErgoTreeEvaluator.scala:159).
- *
- * Failure model (JVM-canonical, F4) — construct failure is not a distinct
- * observable (scorex swallows reconstruction errors; broken verifier → every
- * op returns Failure). Construct-fail = first-op-fail:
- *   - ops.length === 0: empty forall never runs; even a construct failure
- *     cannot surface → digest → None at every version.
- *   - ops.length > 0 AND (ctx.treeVersion ?? 0) < 3: V<3 throws
- *     'avl-tree-proof-failed' (CErgoTreeEvaluator.scala:150).
- *   - ops.length > 0 AND treeVersion >= 3: forall breaks → digest None → None.
+ * Extracts each entry lazily so a failed op short-circuits the `forall` loop
+ * without casting or inspecting subsequent entries (ES-16).
  */
+function runForAllModifyOps(
+  ctx: EvalContext,
+  data: AvlTreeData,
+  entriesArg: SValue & { kind: 'Coll' },
+  proof: Uint8Array,
+  opTag: 'Insert' | 'Update' | 'InsertOrUpdate',
+  opBase: number,
+  opPerChunk: number,
+  throwOnFailPreV3: boolean
+): SValue {
+  const config = avlTreeDataToConfig(data)
+  const badConstruct = constructShapeBad(data)
+  const h = badConstruct ? 0 : treeHeight(data)
+  const nItems = Math.max(h, 1)
+  const verifier = badConstruct ? null : new BatchAVLVerifier(data.digest, proof, config)
+  let failed = false
+  for (let i = 0; i < entriesArg.items.length; i++) {
+    // Pattern match `case (key, value) =>` runs before `addSeqCost` in Scala.
+    const [keyVal, valueVal] = expectEntryPair(entriesArg.items[i]!, i)
+    ctx.addPerItemCost(opBase, opPerChunk, 1, nItems)
+    const key = extractBytes(keyVal)
+    const value = extractBytes(valueVal)
+    let ok = false
+    if (
+      verifier !== null &&
+      !keyShapeBad(key, config.keyLength) &&
+      (config.valueLengthOpt === null || value.length === config.valueLengthOpt)
+    ) {
+      const res = verifier.performOneOperation({ tag: opTag, key, value })
+      ok = res.success
+    }
+    if (!ok) {
+      failed = true
+      if (throwOnFailPreV3 && (ctx.treeVersion ?? 0) < 3) {
+        throw new EvalError(
+          'SAvlTree.insert: incorrect insert',
+          'avl-tree-proof-failed'
+        )
+      }
+      // `forall` short-circuits on the first false result; subsequent entries
+      // are never inspected or cast.
+      break
+    }
+  }
+  if (failed || verifier === null) {
+    return noneAvlTree()
+  }
+  const newDigest = verifier.digest()
+  if (newDigest === null) {
+    return noneAvlTree()
+  }
+  ctx.addCost(40) // updateDigest_Info on success
+  return someAvlTree(withUpdatedDigest(data, newDigest))
+}
+
 export function evalSAvlTreeInsert(
   ctx: EvalContext,
   obj: SValue,
@@ -772,7 +788,7 @@ export function evalSAvlTreeInsert(
 ): SValue {
   expectAvlTree('SAvlTree.insert', obj)
   expectTwoArgs('SAvlTree.insert', args)
-  expectCollArg('SAvlTree.insert', args[0]!, 'entries')
+  const entriesArg = expectCollArg('SAvlTree.insert', args[0]!, 'entries')
   const proofArg = expectCollArg('SAvlTree.insert', args[1]!, 'proof')
   // isInsertAllowed_Info Fixed(15) — charge-then-check (CErgoTreeEvaluator.scala:133).
   ctx.addCost(15)
@@ -783,53 +799,9 @@ export function evalSAvlTreeInsert(
   // wraps the proof cast at `CAvlTreeVerifier.scala:55-60`.
   chargeCreateVerifier(ctx, proofArg.items.length)
   const proof = extractBytes(proofArg)
-  const ops = buildInsertOps(args[0]!)
-  const config = avlTreeDataToConfig(obj.value)
-  // InsertIntoAvlTree PerItem(40,10,1) × charged ops on max(height, 1)
-  // ("when the tree is empty we still need to add the insert cost",
-  // CErgoTreeEvaluator.scala:139). Construct-shape violations see height 0
-  // → max(0,1) = 1 (T7.5).
-  const h = constructShapeBad(obj.value) ? 0 : treeHeight(obj.value)
-  const nItems = Math.max(h, 1)
-  const partial = verifyWithShapeRouting(obj.value, proof, config, ops)
-  chargePerOp(ctx, 40, 10, nItems, chargedOps(partial, ops.length))
-  if (partial === null || partial.opsCompleted < ops.length) {
-    // An op actually failed (construct failure manifests as the first op
-    // failing — scorex swallows reconstruction errors). V<3 throws
-    // (CErgoTreeEvaluator.scala:150 syntax.error, !isV3OrLater); V3+ breaks
-    // → digest None → None. With ZERO ops the forall never runs, so even a
-    // construct failure cannot reach the V<3 throw — it falls to digest →
-    // None at every version.
-    if (ops.length > 0 && (ctx.treeVersion ?? 0) < 3) {
-      throw new EvalError(
-        'SAvlTree.insert: incorrect insert',
-        'avl-tree-proof-failed'
-      )
-    }
-    return noneAvlTree()
-  }
-  // updateDigest_Info Fixed(40) on the success path only (CErgoTreeEvaluator.scala:159).
-  ctx.addCost(40)
-  return someAvlTree(withUpdatedDigest(obj.value, partial.newDigest))
+  return runForAllModifyOps(ctx, obj.value, entriesArg, proof, 'Insert', 40, 10, true)
 }
 
-/**
- * `SAvlTree.update` (100:13) — batch-Update returning successor AvlTree.
- * Source: CErgoTreeEvaluator.scala:165-195 (JVM-canonical, F4).
- *
- * JVM cost model (F4):
- *   1. isUpdateAllowed_Info Fixed(15) — charge-then-check (CErgoTreeEvaluator.scala:169).
- *   2. CreateAvlVerifier PerItem(110,20,64) on proof.length — BEFORE construction.
- *   3. UpdateAvlTree PerItem(120,20,1) × chargedOps on `max(treeHeight, 1)`
- *      (CErgoTreeEvaluator.scala:175-181).
- *   4. updateDigest Fixed(40) on the success path only (CErgoTreeEvaluator.scala:189).
- *
- * Failure model (JVM-canonical, F4) — JVM update NEVER throws (no version
- * split): per-op Failure breaks the forall (CErgoTreeEvaluator.scala:178-186);
- * construct failure joins the same path (scorex swallows reconstruction errors).
- * Either failure → digest None → None. Pre-F4 ergots threw on construct fail
- * (sigma-rust `?`-on-construct fork) — that divergence is now closed.
- */
 export function evalSAvlTreeUpdate(
   ctx: EvalContext,
   obj: SValue,
@@ -837,7 +809,7 @@ export function evalSAvlTreeUpdate(
 ): SValue {
   expectAvlTree('SAvlTree.update', obj)
   expectTwoArgs('SAvlTree.update', args)
-  expectCollArg('SAvlTree.update', args[0]!, 'entries')
+  const entriesArg = expectCollArg('SAvlTree.update', args[0]!, 'entries')
   const proofArg = expectCollArg('SAvlTree.update', args[1]!, 'proof')
   // isUpdateAllowed_Info Fixed(15) — charge-then-check (CErgoTreeEvaluator.scala:169).
   ctx.addCost(15)
@@ -848,54 +820,9 @@ export function evalSAvlTreeUpdate(
   // wraps the proof cast at `CAvlTreeVerifier.scala:55-60`.
   chargeCreateVerifier(ctx, proofArg.items.length)
   const proof = extractBytes(proofArg)
-  const ops = buildUpdateOps(args[0]!)
-  const config = avlTreeDataToConfig(obj.value)
-  // UpdateAvlTree PerItem(120,20,1) × charged ops on max(height, 1)
-  // (CErgoTreeEvaluator.scala:175-181). Construct-shape violations see
-  // height 0 → max(0,1) = 1 (T7.5).
-  const h = constructShapeBad(obj.value) ? 0 : treeHeight(obj.value)
-  const nItems = Math.max(h, 1)
-  const partial = verifyWithShapeRouting(obj.value, proof, config, ops)
-  chargePerOp(ctx, 120, 20, nItems, chargedOps(partial, ops.length))
-  if (partial === null || partial.opsCompleted < ops.length) {
-    // JVM update never throws: per-op Failure breaks the forall (no version
-    // split — CErgoTreeEvaluator.scala:178-186), digest None → None.
-    // Construct failure joins the same path. Pre-F4 ergots threw on
-    // construct failure (the sigma-rust `?`-on-construct fork).
-    return noneAvlTree()
-  }
-  ctx.addCost(40) // updateDigest_Info on success (CErgoTreeEvaluator.scala:189)
-  return someAvlTree(withUpdatedDigest(obj.value, partial.newDigest))
+  return runForAllModifyOps(ctx, obj.value, entriesArg, proof, 'Update', 120, 20, false)
 }
 
-/**
- * `SAvlTree.remove` (100:14) — batch-Remove returning successor AvlTree.
- * Source: CErgoTreeEvaluator.scala:230-254 (JVM-canonical, F4).
- *
- * JVM cost model (F4):
- *   1. isRemoveAllowed_Info Fixed(15) — charge-then-check (CErgoTreeEvaluator.scala:233).
- *   2. CreateAvlVerifier PerItem(110,20,64) on proof.length — BEFORE construction.
- *   3. RemoveAvlTree PerItem(100,15,1) × ALL ops.length on max(treeHeight, 1).
- *      The JVM uses `cfor` (CErgoTreeEvaluator.scala:240-245) — no break, no fast-exit
- *      on failure; every op is charged even after the verifier is poisoned by a bad proof.
- *   4. digest_Info Fixed(15) — UNCONDITIONAL (:246), charged before the digest inspect
- *      regardless of whether any op succeeded.
- *   5. updateDigest_Info Fixed(40) on the success path only (:249).
- *
- * Failure model (JVM-canonical, F4) — remove NEVER throws:
- *   scorex `BatchAVLVerifier` swallows construction errors (topNode = None); every
- *   subsequent op returns Failure; per-op results are DISCARDED by the cfor (no break).
- *   After the loop, `bv.digest()` returns None (construct-fail or any op-fail), so
- *   the digest match falls to the None arm → return None (:247-252).
- *
- *   - construct-fail → verifier poisoned → digest None → None
- *   - any per-op Remove fail → result discarded (cfor continues) → digest None → None
- *   - full success → digest Some(newDigest) → Some(AvlTree(newDigest)) + updateDigest(40)
- *
- * Pre-F4 ergots threw on both construct-fail and per-op-fail, matching sigma-rust's
- * `?`-on-construct fork (savltree.rs:316,322). That divergence is now closed;
- * ergots leads per JVM. Route divergence note to sigma-rust via SANTA post-F4.
- */
 export function evalSAvlTreeRemove(
   ctx: EvalContext,
   obj: SValue,
@@ -903,7 +830,7 @@ export function evalSAvlTreeRemove(
 ): SValue {
   expectAvlTree('SAvlTree.remove', obj)
   expectTwoArgs('SAvlTree.remove', args)
-  expectCollArg('SAvlTree.remove', args[0]!, 'keys')
+  const keysArg = expectCollArg('SAvlTree.remove', args[0]!, 'keys')
   const proofArg = expectCollArg('SAvlTree.remove', args[1]!, 'proof')
   // isRemoveAllowed_Info Fixed(15) — charge-then-check (CErgoTreeEvaluator.scala:233).
   ctx.addCost(15)
@@ -914,42 +841,39 @@ export function evalSAvlTreeRemove(
   // wraps the proof cast at `CAvlTreeVerifier.scala:55-60`.
   chargeCreateVerifier(ctx, proofArg.items.length)
   const proof = extractBytes(proofArg)
-  const keys = extractByteArrayList(args[0]!)
   const config = avlTreeDataToConfig(obj.value)
-  const ops = buildRemoveOps(keys)
-  // RemoveAvlTree PerItem(100,15,1) × ALL ops on max(height, 1).
-  // The JVM uses cfor with per-op results DISCARDED (CErgoTreeEvaluator.scala:240-245):
-  // no fast-break, every op is charged even after the verifier is poisoned —
-  // shape-bad keys included (T7.5). Construct-shape → height 0 → max(0,1)=1.
-  const h = constructShapeBad(obj.value) ? 0 : treeHeight(obj.value)
+  const badConstruct = constructShapeBad(obj.value)
+  const h = badConstruct ? 0 : treeHeight(obj.value)
   const nItems = Math.max(h, 1)
-  const partial = verifyWithShapeRouting(obj.value, proof, config, ops)
-  chargePerOp(ctx, 100, 15, nItems, ops.length)
-  // digest_Info Fixed(15) — UNCONDITIONAL (:246), before the digest inspect.
+  const verifier = badConstruct ? null : new BatchAVLVerifier(obj.value.digest, proof, config)
+  let failed = false
+  // JVM `remove_eval` (:243-248) uses `cfor` with no break: every op is
+  // charged and its key is cast via `.toArray` even after an earlier failure.
+  for (let i = 0; i < keysArg.items.length; i++) {
+    ctx.addPerItemCost(100, 15, 1, nItems)
+    const key = extractBytes(keysArg.items[i]!)
+    if (!failed && verifier !== null) {
+      if (keyShapeBad(key, config.keyLength)) {
+        failed = true
+      } else {
+        const res = verifier.performOneOperation({ tag: 'Remove', key })
+        if (!res.success) failed = true
+      }
+    }
+  }
+  // digest_Info Fixed(15) — UNCONDITIONAL (:249), before the digest inspect.
   ctx.addCost(15)
-  if (partial === null || partial.opsCompleted < ops.length) {
-    // JVM remove NEVER throws: failures (construct or per-op) poison the verifier;
-    // digest → None → None (:247-252). Pre-F4 ergots threw on both (the only modify
-    // handler with a per-op throw — sigma-rust fork, now closed).
+  if (failed || verifier === null) {
     return noneAvlTree()
   }
-  ctx.addCost(40) // updateDigest_Info on success (:249)
-  return someAvlTree(withUpdatedDigest(obj.value, partial.newDigest))
+  const newDigest = verifier.digest()
+  if (newDigest === null) {
+    return noneAvlTree()
+  }
+  ctx.addCost(40) // updateDigest_Info on success (:252)
+  return someAvlTree(withUpdatedDigest(obj.value, newDigest))
 }
 
-/**
- * `SAvlTree.updateOperations` (100:8) — replaces treeFlags byte.
- * Source: savltree.rs:77-88 — UPDATE_OPERATIONS_EVAL_FN.
- *
- * Pattern A Fixed(45) — addCost(45) BEFORE shape check (matches sigma-rust's
- * `ctx.add_jit_cost(45)?` at line 78). Pure projection over AvlTreeData;
- * no @ergots/avltree call.
- *
- * SType: (SAvlTree, SByte) → SAvlTree.
- *
- * Defensive checks reuse 'avl-tree-obj-not-avl-tree' (existing) and
- * 'method-not-implemented' (existing per compact-taxonomy).
- */
 export function evalSAvlTreeUpdateOperations(
   ctx: EvalContext,
   obj: SValue,
@@ -964,33 +888,10 @@ export function evalSAvlTreeUpdateOperations(
       'method-not-implemented'
     )
   }
-  const newFlags = args[0]!.value & 0xff  // i8 → u8
+  const newFlags = args[0]!.value & 0x07
   return { kind: 'AvlTree', value: withUpdatedFlags(obj.value, newFlags) }
 }
 
-/**
- * `SAvlTree.updateDigest` (100:15) — replaces the digest with any-length bytes.
- * Source: savltree.rs:90-102 — UPDATE_DIGEST_EVAL_FN.
- *
- * Pattern A Fixed(40) — addCost(40) BEFORE shape check (matches sigma-rust's
- * `ctx.add_jit_cost(40)?` at line 91). Pure projection over AvlTreeData;
- * no @ergots/avltree call.
- *
- * SType: (SAvlTree, SColl(SByte)) → SAvlTree.
- *
- * JVM `CAvlTree.scala:31-34` has NO length require on `updateDigest` — the
- * implementation simply does `AvlTreeData(newDigest, ...)`. Any Coll[Byte]
- * length is accepted verbatim. The previous 33-byte gate mirrored sigma-rust's
- * `ADDigest::try_from` shape (a convergent over-reject not present in the JVM);
- * it is now removed per the F4 epilogue acceptance-corpus bless (2026-06-07).
- *
- * Blessed vectors: AvlTree.updateDigest_any_length.json (3-byte/empty/40-byte
- * → AvlTree cost 46; 3-byte readback via `.digest` → Coll[1,2,3] cost 65).
- * `'avl-tree-bad-digest-length'` code retired from the taxonomy (codes 80→79).
- *
- * `withUpdatedDigest` (_avltree-adapter.ts:68-75) is pure field-substitution
- * with no length gate — exactly the JVM semantics.
- */
 export function evalSAvlTreeUpdateDigest(
   ctx: EvalContext,
   obj: SValue,
@@ -999,45 +900,13 @@ export function evalSAvlTreeUpdateDigest(
   ctx.addCost(40)
   expectAvlTree('SAvlTree.updateDigest', obj)
   expectOneArg('SAvlTree.updateDigest', args)
-  const newDigest = extractBytes(args[0]!)
-  return { kind: 'AvlTree', value: withUpdatedDigest(obj.value, newDigest) }
+  const digestArg = args[0]!
+  const newDigest = extractBytes(digestArg)
+  const cls = classOf(digestArg as CollValue)
+  const specialised = cls.shape === 'array' ? cls.specialised : true
+  return { kind: 'AvlTree', value: withUpdatedDigest(obj.value, newDigest, specialised) }
 }
 
-/**
- * `SAvlTree.insertOrUpdate` (100:16) — V3-gated InsertOrUpdate batch.
- * Source: CErgoTreeEvaluator.scala:196-228 (JVM-canonical, F4).
- *         savltree.rs:441-498 — INSERT_OR_UPDATE_EVAL_FN (reference, pre-F4
- *         sigma-rust still has the `?`-on-construct fork; ergots leads here).
- *
- * V-gating: dispatcher-level via `minVersion: 3` on the HANDLERS entry. The
- * dispatcher throws 'tree-version-too-low' BEFORE invoking this handler when
- * (ctx.treeVersion ?? 0) < 3. Mirrors sigma-rust's MethodDesc.min_version
- * gate. Receiver-eval + envelope cost (4) are still charged; the handler's
- * per-handler costs are not.
- *
- * JVM cost model (F4):
- *   1. isUpdateAllowed_Info Fixed(15) — charged FIRST (CErgoTreeEvaluator.scala:199).
- *   2. isInsertAllowed_Info Fixed(15) — charged SECOND (CErgoTreeEvaluator.scala:200).
- *      BOTH charges occur before the combined flag check. Blessed flags-deny 73
- *      = envelope 43 + 15 + 15 pins the double charge.
- *   3. Combined flag check (insert AND update both required): either unset → None.
- *   4. CreateAvlVerifier PerItem(110,20,64) on proof.length — BEFORE construction.
- *   5. UpdateAvlTree PerItem(120,20,1) × chargedOps on `max(treeHeight, 1)`.
- *      insertOrUpdate shares update's descriptor (CErgoTreeEvaluator.scala:215).
- *   6. updateDigest Fixed(40) on success only (CErgoTreeEvaluator.scala:223).
- *
- * Failure model (JVM-canonical, F4):
- *   JVM has NO construct-throw path (scorex swallows reconstruction errors;
- *   broken verifier → topNode=None → every op returns Failure).
- *   Construct-fail = first-op-fail → forall breaks → digest None → None.
- *   The blessed bad-proof entry (None @ 443) pins this path: flags 30 +
- *   createVerifier(143 B → 170) + ONE UpdateAvlTree(120+20·4) on the
- *   construct-broken verifier, NO updateDigest. Pre-F4 ergots threw
- *   'avl-tree-proof-failed' here — the sigma-rust `?`-on-construct fork;
- *   ergots leads the fix (JVM canonical). V<3 unreachable (dispatcher gate).
- *
- * Route the divergence note to sigma-rust via SANTA post-F4.
- */
 export function evalSAvlTreeInsertOrUpdate(
   ctx: EvalContext,
   obj: SValue,
@@ -1045,7 +914,7 @@ export function evalSAvlTreeInsertOrUpdate(
 ): SValue {
   expectAvlTree('SAvlTree.insertOrUpdate', obj)
   expectTwoArgs('SAvlTree.insertOrUpdate', args)
-  expectCollArg('SAvlTree.insertOrUpdate', args[0]!, 'entries')
+  const entriesArg = expectCollArg('SAvlTree.insertOrUpdate', args[0]!, 'entries')
   const proofArg = expectCollArg('SAvlTree.insertOrUpdate', args[1]!, 'proof')
   // BOTH flag costs, isUpdateAllowed FIRST (CErgoTreeEvaluator.scala:199-200),
   // charged before the combined check — blessed flags-deny 73 = envelope 43
@@ -1062,26 +931,5 @@ export function evalSAvlTreeInsertOrUpdate(
   // wraps the proof cast at `CAvlTreeVerifier.scala:55-60`.
   chargeCreateVerifier(ctx, proofArg.items.length)
   const proof = extractBytes(proofArg)
-  const ops = buildInsertOrUpdateOps(args[0]!)
-  const config = avlTreeDataToConfig(obj.value)
-  // UpdateAvlTree_Info (120,20,1) — insertOrUpdate shares update's descriptor
-  // (CErgoTreeEvaluator.scala:215), × charged ops on max(height, 1).
-  // Construct-shape violations see height 0 → max(0,1) = 1 (T7.5).
-  const h = constructShapeBad(obj.value) ? 0 : treeHeight(obj.value)
-  const nItems = Math.max(h, 1)
-  const partial = verifyWithShapeRouting(obj.value, proof, config, ops)
-  chargePerOp(ctx, 120, 20, nItems, chargedOps(partial, ops.length))
-  if (partial === null || partial.opsCompleted < ops.length) {
-    // Failures discarded (forall fast-break), digest None → None
-    // (CErgoTreeEvaluator.scala:209-226). V<3 unreachable (dispatcher
-    // minVersion 3). The blessed bad-proof entry (None @ 443) pins this
-    // exact path: flags 30 + createVerifier(143 B → 170) + ONE
-    // UpdateAvlTree(120+20·4) on the construct-broken verifier. Pre-F4
-    // ergots threw 'avl-tree-proof-failed' here — the sigma-rust
-    // `?`-on-construct fork shared by all three conformers; ergots leads
-    // the fix (JVM canonical).
-    return noneAvlTree()
-  }
-  ctx.addCost(40) // updateDigest_Info on success (CErgoTreeEvaluator.scala:223)
-  return someAvlTree(withUpdatedDigest(obj.value, partial.newDigest))
+  return runForAllModifyOps(ctx, obj.value, entriesArg, proof, 'InsertOrUpdate', 120, 20, false)
 }

@@ -222,9 +222,7 @@
   "patch-array-class.json": {
     "method-not-implemented": [
       "patch-array-class-spend-coll5-patch-B.globalxor-ctl0-v0-a3#100",
-      "patch-array-class-spend-coll5-patch-B.globalxor-ctl0-v3-a3#101",
-      "patch-array-class-spend-ctx-patch-B.context.self.id-ctl0-v0-a3#184",
-      "patch-array-class-spend-ctx-patch-B.context.self.id-ctl0-v3-a3#185"
+      "patch-array-class-spend-coll5-patch-B.globalxor-ctl0-v3-a3#101"
     ]
   }
 }
