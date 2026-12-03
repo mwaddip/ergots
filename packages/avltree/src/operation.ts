@@ -142,13 +142,10 @@ export function updateFn(op: Operation, oldValue: Uint8Array | null): UpdateFnRe
         // operation.rs:92 @568e7c3 — delta < 0 on absent key.
         return { ok: false, reason: 'decrement-on-absent-key' }
       }
-      // Audit AVL-02: pre-fix beBytesToI64 threw RangeError when oldValue
-      // was not exactly 8 bytes (variable-length-value trees can legitimately
-      // store any-length values; an UpdateLongBy that lands on a non-8-byte
-      // leaf cannot be applied). Surface as a typed failure reason rather
-      // than letting the DataView constructor panic past the verifier's
-      // null-on-failure path.
-      if (oldValue.length !== 8) {
+      // JVM scrypto UpdateLongBy (`Longs.fromByteArray`) and Rust
+      // `BigEndian::read_i64` both require `oldValue.length >= 8` and read the
+      // first 8 big-endian bytes; values shorter than 8 bytes fail without throwing.
+      if (oldValue.length < 8) {
         return { ok: false, reason: 'invalid-long-value-length' }
       }
       // operation.rs:93-103 @568e7c3 — key present: add delta to existing value.

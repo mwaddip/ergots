@@ -100,20 +100,15 @@ function readU32BE(s: ReaderState): number | null {
 // ---------------------------------------------------------------------------
 
 /**
- * Internal-node token byte → AVL `Balance` ∈ {-1, 0, 1}.
+ * Internal-node token byte → signed `i8` balance.
  *
- * Rust source `n as Balance` is a `u8 → i8` reinterpret (line 170 @568e7c3). Valid
- * balance bytes are 0x00, 0x01, and 0xff (= -1 under two's complement i8).
- * The Rust prover ONLY emits those three values (batch_node.rs:13 @568e7c3 comment).
- * Any other byte that lands in this branch — values 5..=254 — is rejected
- * as `proof-malformed`. (Rust permissively casts and lets digest mismatch
- * downstream; we fail-fast for a cleaner error.)
+ * Matches JVM scrypto `BatchAVLVerifier.reconstructTree` and Rust
+ * `n as Balance` (line 170 @568e7c3, `pub type Balance = i8`): any byte not in
+ * `{2, 3, 4}` (LEAF, LABEL, END_OF_TREE) is interpreted as a signed two's-complement
+ * `i8` balance (`0x00..0x7f` → `0..127`, `0x80..0xff` → `-128..-1`).
  */
-function balanceFromByte(b: number): Balance | null {
-  if (b === 0x00) return 0
-  if (b === 0x01) return 1
-  if (b === 0xff) return -1
-  return null
+function balanceFromByte(b: number): Balance {
+  return ((b << 24) >> 24) as Balance
 }
 
 /**
@@ -274,10 +269,9 @@ export function parseProofPackedTree(
       continue
     }
 
-    // Internal-node token: the byte IS the balance, reinterpreted as i8.
-    // Rust lines 163-171 @568e7c3.
+    // Internal-node token: the byte IS the balance, reinterpreted as signed i8.
+    // Rust lines 163-171 @568e7c3; JVM scrypto BatchAVLVerifier.reconstructTree.
     const balance = balanceFromByte(tok)
-    if (balance === null) return { ok: false, reason: 'proof-malformed' }
     // Pop right first, then left (lines 164-169 @568e7c3).
     const right = stack.pop()
     const left = stack.pop()

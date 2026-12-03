@@ -94,6 +94,16 @@ type DeleteInner =
  */
 type SavedNodeRef = { node: LeafNode | null }
 
+/** Signed 8-bit wrapping arithmetic matching JVM `Byte` / Rust `i8` balance updates. */
+function toI8(n: number): Balance {
+  return ((n << 24) >> 24) as Balance
+}
+
+/** True iff `b` is a valid AVL balance ∈ {-1, 0, 1} accepted by double rotations. */
+function isValidRotationBalance(b: number): boolean {
+  return b === -1 || b === 0 || b === 1
+}
+
 // ---------------------------------------------------------------------------
 // Public entry — deleteHelper
 // ---------------------------------------------------------------------------
@@ -454,7 +464,7 @@ function hardDeleteLeftDescent(
 
   // Rust lines 636-646 @568e7c3: no rotation, just balance update.
   const newBalance: Balance = childHeightDecreased
-    ? ((rootBalance + 1) as Balance) // was 0 (childGrew can yield +1=balance 1, OK) or -1 → 0
+    ? toI8(rootBalance + 1)
     : rootBalance
   // Rust line 644 @568e7c3 templates this node on `&new_root`, so it inherits
   // new_root's key — which the direction === 0 branch above re-keyed to the
@@ -540,7 +550,7 @@ function rebalanceShrinkLeft(
     // in this slot. Per facts/avltree.md's no-throw contract we reject instead —
     // the same treatment scrypto's JVM `BatchAVLVerifier` gives it by wrapping
     // replay in a `Try`. Mirrors the child guard above (`rootRight.kind`).
-    if (rootRight.left.kind !== 'internal') {
+    if (rootRight.left.kind !== 'internal' || !isValidRotationBalance(rootRight.left.balance)) {
       return { ok: false, reason: 'proof-malformed' }
     }
     // Rust line 613 @568e7c3:
@@ -558,13 +568,13 @@ function rebalanceShrinkLeft(
   //   right_child.balance == 0 → new_left_child.balance = 1.
   //   right_child.balance == 1 → new_left_child.balance = 0.
   // Rust: new_left_child template = r_node (rotateNode), key = rotateNode.key
-  const newLeftChildBalance: Balance = (1 - rootRight.balance) as Balance
+  const newLeftChildBalance: Balance = toI8(1 - rootRight.balance)
   const newLeftChild = newInternal(newLeft, rootRight.left, newLeftChildBalance, rotateNode.key)
 
   // Rust line 624 @568e7c3: new_rbalance = right_child.balance - 1.
   //   right_child.balance == 0 → -1.
   //   right_child.balance == 1 → 0.
-  const newRBalance: Balance = (rootRight.balance - 1) as Balance
+  const newRBalance: Balance = toI8(rootRight.balance - 1)
 
   // Rust lines 625-630 @568e7c3: new_r = update(root_right, new_left_child,
   //                              right_child.right, new_rbalance).
@@ -617,7 +627,7 @@ function hardDeleteRightDescent(
 
   // Rust lines 684-693 @568e7c3: no rotation, just balance update.
   const newBalance: Balance = childHeightDecreased
-    ? ((node.balance - 1) as Balance) // was 0 → -1 (still valid); +1 → 0 (still valid)
+    ? toI8(node.balance - 1)
     : node.balance
   const finalNode = newInternal(node.left, newRight, newBalance, node.key)
   return {
@@ -691,7 +701,7 @@ function rebalanceShrinkRight(
     // the reference's own check rather than diverging from it. We reject per
     // facts/avltree.md's no-throw contract, as scrypto's JVM `BatchAVLVerifier`
     // effectively does via `Try`.
-    if (rootLeft.right.kind !== 'internal') {
+    if (rootLeft.right.kind !== 'internal' || !isValidRotationBalance(rootLeft.right.balance)) {
       return { ok: false, reason: 'proof-malformed' }
     }
     // Rust line 662 @568e7c3:
@@ -709,13 +719,13 @@ function rebalanceShrinkRight(
   //   left_child.balance ==  0 → new_right_child.balance = -1.
   //   left_child.balance == -1 → new_right_child.balance =  0.
   // Rust: new_right_child template = r_node (node), key = node.key
-  const newRightChildBalance: Balance = (-rootLeft.balance - 1) as Balance
+  const newRightChildBalance: Balance = toI8(-rootLeft.balance - 1)
   const newRightChild = newInternal(rootLeft.right, newRight, newRightChildBalance, node.key)
 
   // Rust line 671 @568e7c3: new_rbalance = 1 + left_child.balance.
   //   left_child.balance ==  0 → 1.
   //   left_child.balance == -1 → 0.
-  const newRBalance: Balance = (1 + rootLeft.balance) as Balance
+  const newRBalance: Balance = toI8(1 + rootLeft.balance)
 
   // Rust lines 672-677 @568e7c3: new_r = update(r.left, left_child.left,
   //                              new_right_child, new_rbalance).

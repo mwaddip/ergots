@@ -106,16 +106,27 @@ export type ModifyResult = ModifyOk | ModifyFail
  * `callbacks` provides direction, key-matching, visit-tracking, and failure
  * reporting — the verifier and prover each supply their own implementation.
  */
+/** Signed 8-bit wrapping arithmetic matching JVM `Byte` / Rust `i8` balance updates. */
+function toI8(n: number): Balance {
+  return ((n << 24) >> 24) as Balance
+}
+
+/** True iff `b` is a valid AVL balance ∈ {-1, 0, 1} accepted by double rotations. */
+function isValidRotationBalance(b: number): boolean {
+  return b === -1 || b === 0 || b === 1
+}
+
 export function modifyHelper(
   node: AvlNode,
   op: Operation,
   callbacks: AvlTreeOpsCallbacks,
+  valueLengthOpt: number | null = null,
 ): ModifyResult {
   switch (node.kind) {
     case 'leaf':
-      return handleLeafNode(node, op, callbacks)
+      return handleLeafNode(node, op, callbacks, valueLengthOpt)
     case 'internal':
-      return handleInternalNode(node, op, callbacks)
+      return handleInternalNode(node, op, callbacks, valueLengthOpt)
     case 'label':
       // Rust lines 427-428 @568e7c3: `_ => bail!("...this proof is wrong")`.
       // A LabelNode at this point means the proof's "directions" descended
@@ -144,7 +155,12 @@ export function modifyHelper(
  * the TS variant returns a result with an explicit failure mode for
  * "leaf-key-out-of-order" (proof-malformed → caller rejects).
  */
-function handleLeafNode(leaf: LeafNode, op: Operation, callbacks: AvlTreeOpsCallbacks): ModifyResult {
+function handleLeafNode(
+  leaf: LeafNode,
+  op: Operation,
+  callbacks: AvlTreeOpsCallbacks,
+  valueLengthOpt: number | null,
+): ModifyResult {
   // Rust line 318 @568e7c3: `if self.key_matches_leaf(key, &r)? { ... }`
   const m = callbacks.keyMatchesLeaf(op.key, leaf)
   if (!m.ok) {
@@ -153,9 +169,9 @@ function handleLeafNode(leaf: LeafNode, op: Operation, callbacks: AvlTreeOpsCall
   }
 
   if (m.matches) {
-    return handleLeafMatch(leaf, op, callbacks)
+    return handleLeafMatch(leaf, op, callbacks, valueLengthOpt)
   }
-  return handleLeafGap(leaf, op, callbacks)
+  return handleLeafGap(leaf, op, callbacks, valueLengthOpt)
 }
 
 /**
@@ -182,7 +198,12 @@ function handleLeafNode(leaf: LeafNode, op: Operation, callbacks: AvlTreeOpsCall
  *                             → 'operation-precondition-failed'.
  *   - (Remove, RemoveIfExists — live in delete.ts T16.)
  */
-function handleLeafMatch(leaf: LeafNode, op: Operation, callbacks: AvlTreeOpsCallbacks): ModifyResult {
+function handleLeafMatch(
+  leaf: LeafNode,
+  op: Operation,
+  callbacks: AvlTreeOpsCallbacks,
+  valueLengthOpt: number | null,
+): ModifyResult {
   // Lookup + UnknownModification short-circuit here in TS. Only Lookup has a
   // dedicated arm in the reference (authenticated_tree_ops.rs:320-323 @568e7c3:
   // `(r_node.clone(), false, false, false, Some(r.value))`); UnknownModification
@@ -241,6 +262,12 @@ function handleLeafMatch(leaf: LeafNode, op: Operation, callbacks: AvlTreeOpsCal
     }
   }
 
+  // Fixed value length check (authenticated_tree_ops.rs:334, scrypto AuthenticatedTreeOps):
+  // covers UpdateLongBy (whose op has no `value` field checked upfront) as well as any writer.
+  if (valueLengthOpt !== null && u.newValue.length !== valueLengthOpt) {
+    return { ok: false, reason: 'operation-precondition-failed' }
+  }
+
   // Update / InsertOrUpdate / UpdateLongBy (non-zero result): replace the leaf
   // with a new one carrying the new value, same key and nextLeafKey (Rust line 336 @568e7c3).
   // The Rust impl uses `LeafNode::update(r_node, &r.hdr.key.unwrap(), &v, &r.next_node_key)`.
@@ -275,7 +302,12 @@ function handleLeafMatch(leaf: LeafNode, op: Operation, callbacks: AvlTreeOpsCal
  *   - UpdateLongBy delta == 0 — updateFn returns null (no-op passthrough) → no change.
  *   - (Remove, RemoveIfExists — live in delete.ts T16.)
  */
-function handleLeafGap(leaf: LeafNode, op: Operation, callbacks: AvlTreeOpsCallbacks): ModifyResult {
+function handleLeafGap(
+  leaf: LeafNode,
+  op: Operation,
+  callbacks: AvlTreeOpsCallbacks,
+  valueLengthOpt: number | null,
+): ModifyResult {
   // Lookup + UnknownModification short-circuit (Rust lines 346-349, 352-355 @568e7c3).
   // For UnknownModification on an absent key: updateFn returns null (oldValue=null),
   // which we handle in the null branch below — but we short-circuit here for
@@ -318,6 +350,12 @@ function handleLeafGap(leaf: LeafNode, op: Operation, callbacks: AvlTreeOpsCallb
       oldValue: null,
       needsDelete: false,
     }
+  }
+
+  // Fixed value length check (authenticated_tree_ops.rs:359, scrypto AuthenticatedTreeOps):
+  // catches UpdateLongBy inserting an 8-byte value into a tree with fixed valueLengthOpt != 8.
+  if (valueLengthOpt !== null && u.newValue.length !== valueLengthOpt) {
+    return { ok: false, reason: 'operation-precondition-failed' }
   }
 
   // Insert / InsertOrUpdate / UpdateLongBy (absent, delta > 0): SPLIT — wrap
@@ -384,6 +422,7 @@ function handleInternalNode(
   node: InternalNode,
   op: Operation,
   callbacks: AvlTreeOpsCallbacks,
+  valueLengthOpt: number | null,
 ): ModifyResult {
   // Rust line 373 @568e7c3: `if self.next_direction_is_left(key, &r) { ... }`
   const goLeft = callbacks.nextDirectionIsLeft(op.key, node)
@@ -393,12 +432,12 @@ function handleInternalNode(
   }
 
   if (goLeft) {
-    const childResult = modifyHelper(node.left, op, callbacks)
+    const childResult = modifyHelper(node.left, op, callbacks, valueLengthOpt)
     if (!childResult.ok) return childResult
     callbacks.onNodeVisit(node, op, false)
     return rebalanceLeftDescent(node, childResult)
   }
-  const childResult = modifyHelper(node.right, op, callbacks)
+  const childResult = modifyHelper(node.right, op, callbacks, valueLengthOpt)
   if (!childResult.ok) return childResult
   callbacks.onNodeVisit(node, op, false)
   return rebalanceRightDescent(node, childResult)
@@ -449,7 +488,7 @@ function rebalanceLeftDescent(node: InternalNode, child: ModifyOk): ModifyResult
   const myHeightIncreased: 0 | 1 = childGrew && node.balance === 0 ? 1 : 0
   // Rust line 392 @568e7c3: `r_balance = if child_height_increased { r.balance - 1 } else { r.balance }`.
   const newBalance: Balance = childGrew
-    ? ((node.balance - 1) as Balance) // -1 → -2 is impossible here (would have rotated)
+    ? toI8(node.balance - 1)
     : node.balance
 
   // Rust line 393 @568e7c3: new internal node with new left, same right, new balance.
@@ -544,7 +583,7 @@ function rotateLeftDescent(
   // the reference's own check rather than diverging from it. We reject per
   // facts/avltree.md's no-throw contract (scrypto's JVM `BatchAVLVerifier`
   // poisons the tree via `Try` for the same input).
-  if (newLeftm.right.kind !== 'internal') {
+  if (newLeftm.right.kind !== 'internal' || !isValidRotationBalance(newLeftm.right.balance)) {
     return { ok: false, reason: 'proof-malformed' }
   }
 
@@ -600,7 +639,7 @@ function rebalanceRightDescent(node: InternalNode, child: ModifyOk): ModifyResul
   // Case 3: no rotation. Rust lines 417-419 @568e7c3.
   const myHeightIncreased: 0 | 1 = childGrew && node.balance === 0 ? 1 : 0
   const newBalance: Balance = childGrew
-    ? ((node.balance + 1) as Balance)
+    ? toI8(node.balance + 1)
     : node.balance
 
   // Rust line 419 @568e7c3.
@@ -672,7 +711,7 @@ function rotateRightDescent(
   // :171-174, before calling `.balance()` at :175 — so this guard now mirrors
   // the reference's own check rather than diverging from it. We reject per
   // facts/avltree.md's no-throw contract.
-  if (newRightm.left.kind !== 'internal') {
+  if (newRightm.left.kind !== 'internal' || !isValidRotationBalance(newRightm.left.balance)) {
     return { ok: false, reason: 'proof-malformed' }
   }
 

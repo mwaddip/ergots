@@ -107,6 +107,27 @@ export class BatchAVLProver {
   // -------------------------------------------------------------------------
 
   constructor(keyLength: number, valueLengthOpt: number | null) {
+    if (!Number.isSafeInteger(keyLength) || keyLength <= 0 || keyLength > 0x7fffffff) {
+      throw new AvlVerifyError(
+        `keyLength must be a positive safe integer <= 0x7fffffff; got ${keyLength}`,
+        'invalid-config-key-length',
+      )
+    }
+    if (valueLengthOpt === undefined) {
+      throw new AvlVerifyError(
+        'valueLengthOpt is required (must be number or null); got undefined',
+        'invalid-config-value-length',
+      )
+    }
+    if (
+      valueLengthOpt !== null &&
+      (!Number.isSafeInteger(valueLengthOpt) || valueLengthOpt < 0 || valueLengthOpt > 0x7fffffff)
+    ) {
+      throw new AvlVerifyError(
+        `valueLengthOpt must be a non-negative safe integer <= 0x7fffffff or null; got ${valueLengthOpt}`,
+        'invalid-config-value-length',
+      )
+    }
     this.keyLength = keyLength
     this.valueLengthOpt = valueLengthOpt
 
@@ -426,7 +447,7 @@ export class BatchAVLProver {
 
     // Phase 1: modifyHelper (authenticated_tree_ops.rs:272-273 @568e7c3)
     const callbacks = this.buildCallbacks(onLeaf)
-    const modifyResult = modifyHelper(this._root, op, callbacks)
+    const modifyResult = modifyHelper(this._root, op, callbacks, this.valueLengthOpt)
     if (!modifyResult.ok) {
       // Rollback directions (batch_avl_prover.rs:127-139 @568e7c3)
       const oldByteLength = (this.replayIndex + 7) >> 3

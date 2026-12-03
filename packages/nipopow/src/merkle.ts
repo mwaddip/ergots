@@ -106,6 +106,12 @@ export function parseBatchMerkleProof(r: ByteReader): BatchMerkleProof {
   const indices: BatchMerkleProofIndex[] = [];
   for (let i = 0; i < indicesLen; i++) {
     const index = readU32BE(r, 'index');
+    if (index > 0x7fffffff) {
+      throw new ProofParseError(
+        `index entry ${i}: leaf index ${index} exceeds signed i32 max`,
+        'invalid-index',
+      );
+    }
     let hashBytes: Uint8Array;
     try {
       hashBytes = r.readBytes(32);
@@ -262,35 +268,26 @@ export function verifyBatchMerkleProof(
     return true;
   }
 
-  // Sort indices by index position (sigma-rust sorts e by key before validating).
-  const sorted = [...proof.indices].sort((a, b) => a.index - b.index);
-
   // Recompute leaf hashes from the provided leaf data and verify they match the
-  // proof's stored hashes. This ensures the proof indices are consistent with
-  // the leaf data.
-  //
-  // The proof indices store leaf hashes; sigma-rust's extension_batch_proof_for
-  // finds leaf hashes by calling MerkleNode::from_bytes(kv_to_leaf(kv)) which
-  // gives prefixedHash(LEAF_PREFIX, [2u8] ++ key ++ val).
-  //
-  // We compute the leaf hashes from the leaves array in the order they appear,
-  // then match them against the sorted proof indices.
+  // proof's stored hashes. Preserve wire order (JVM scrypto BatchMerkleProof.valid
+  // does NOT sort proof.indices; unsorted indices must not be silently canonicalized).
   const leafHashes = leaves.map(kv => hashExtensionLeaf(kv));
 
   // Verify each index's stored hash matches our recomputed leaf hash.
   // The indices in the proof reference positions in the leaf array (0-based).
-  for (const entry of sorted) {
-    if (entry.index >= leafHashes.length) return false;
+  for (const entry of proof.indices) {
+    if (!Number.isInteger(entry.index) || entry.index < 0 || entry.index >= leafHashes.length) {
+      return false;
+    }
     const expected = leafHashes[entry.index]!;
     if (!bytesEqual(expected, entry.hash)) return false;
   }
 
-  // Now run the compact multi-proof validation algorithm.
-  // This is a port of sigma-rust's nested `validate` function.
+  // Now run the compact multi-proof validation algorithm (iterative, O(N)).
   const result = validateMultiproof(
-    sorted.map(e => e.index),
-    sorted.map(e => e.hash),
-    [...proof.proofs], // mutable copy
+    proof.indices.map(e => e.index),
+    proof.indices.map(e => e.hash),
+    proof.proofs,
   );
 
   if (result === null || result.length !== 1) return false;
@@ -298,69 +295,77 @@ export function verifyBatchMerkleProof(
 }
 
 /**
- * Recursive compact multi-proof validation.
- * Port of sigma-rust's `validate` inner function in batchmerkleproof.rs.
+ * Iterative compact multi-proof validation.
+ * Port of JVM scrypto BatchMerkleProof.valid / sigma-rust validate.
  *
- * a: sorted leaf indices
- * e: leaf hashes (same order as a)
- * m: mutable list of proof LevelNodes (consumed front-to-back)
- *
- * Returns the list of hashes at the next level up, or null on failure.
+ * Uses an explicit loop and read cursor `mIdx` over `m` (O(1) stack, O(N) time,
+ * immune to stack overflow and quadratic Array.shift on adversarial deep proofs).
  */
 function validateMultiproof(
-  a: number[],
-  e: Uint8Array[],
-  m: LevelNode[],
+  aInit: number[],
+  eInit: Uint8Array[],
+  m: readonly LevelNode[],
 ): Uint8Array[] | null {
-  if (e.length !== a.length) return null;
+  let a = aInit;
+  let e = eInit;
+  let mIdx = 0;
 
-  // b: for each index in a, pair it with its sibling index.
-  // If i is even, its sibling is i+1 (it's the left child); pair = (i, i+1)
-  // If i is odd, its sibling is i-1 (it's the right child); pair = (i-1, i)
-  const b: [number, number][] = a.map(i =>
-    i % 2 === 0 ? [i, i + 1] : [i - 1, i]
-  );
+  for (;;) {
+    if (e.length !== a.length) return null;
 
-  const eNew: Uint8Array[] = [];
-  let i = 0;
+    // b: for each index in a, pair it with its sibling index.
+    // If idx is even, its sibling is idx+1 (left child); pair = (idx, idx+1)
+    // If idx is odd, its sibling is idx-1 (right child); pair = (idx-1, idx)
+    const b: [number, number][] = a.map(idx =>
+      idx % 2 === 0 ? [idx, idx + 1] : [idx - 1, idx],
+    );
 
-  while (i < b.length) {
-    // Check if the next pair is the same as the current pair (both nodes
-    // needed to compute the parent are in e).
-    if (b.length > 1 && i + 1 < b.length && pairEquals(b[i]!, b[i + 1]!)) {
-      // Both siblings are in e; hash them together.
-      eNew.push(prefixedHash2(INTERNAL_PREFIX, e[i]!, e[i + 1]!));
-      i += 2;
-    } else {
-      // Need a node from the proof list m.
-      if (m.length === 0) return null;
-      const head = m.shift()!;
+    const eNew: Uint8Array[] = [];
+    let i = 0;
 
-      if (head.side === NodeSide.Left) {
-        // The proof node is on the LEFT: hash(head, e[i])
-        eNew.push(prefixedHash2(INTERNAL_PREFIX, head.hash, e[i]!));
+    while (i < b.length) {
+      // Check if the next pair is the same as the current pair (both nodes
+      // needed to compute the parent are in e).
+      if (b.length > 1 && i + 1 < b.length && pairEquals(b[i]!, b[i + 1]!)) {
+        // Both siblings are in e; hash them together.
+        eNew.push(prefixedHash2(INTERNAL_PREFIX, e[i]!, e[i + 1]!));
+        i += 2;
       } else {
-        // The proof node is on the RIGHT: hash(e[i], head)
-        eNew.push(prefixedHash2(INTERNAL_PREFIX, e[i]!, head.hash));
+        // Need a node from the proof list m.
+        if (mIdx >= m.length) return null;
+        const head = m[mIdx++]!;
+
+        if (head.side === NodeSide.Left) {
+          // The proof node is on the LEFT: hash(head, e[i])
+          eNew.push(prefixedHash2(INTERNAL_PREFIX, head.hash, e[i]!));
+        } else {
+          // The proof node is on the RIGHT: hash(e[i], head)
+          eNew.push(prefixedHash2(INTERNAL_PREFIX, e[i]!, head.hash));
+        }
+        i += 1;
       }
-      i += 1;
     }
+
+    // Compute parent indices: a_new = deduplicated b[i][1] / 2 in encounter order
+    // (matches JVM scrypto `.distinct` without sorting).
+    const aNew: number[] = [];
+    const seen = new Set<number>();
+    for (const [, r] of b) {
+      const parent = Math.floor(r / 2);
+      if (!seen.has(parent)) {
+        seen.add(parent);
+        aNew.push(parent);
+      }
+    }
+
+    if ((mIdx < m.length || eNew.length > 1) && aNew.length > 0) {
+      a = aNew;
+      e = eNew;
+      continue;
+    }
+
+    return eNew;
   }
-
-  // Compute parent indices: a_new = deduplicated sorted b[i][1] / 2
-  const aNewRaw = b.map(([, r]) => Math.floor(r / 2));
-  const aNew = [...new Set(aNewRaw)].sort((x, y) => x - y);
-
-  // Recurse if there's more tree to process.
-  if ((m.length > 0 || eNew.length > 1) && aNew.length > 0) {
-    // `aNew` is the deduplicated sibling-hash list for the next level;
-    // `eNew` is one entry per parent in the next level (no dedup needed).
-    // They have the same length because every parent contributes exactly one
-    // entry to each.
-    return validateMultiproof(aNew, eNew, m);
-  }
-
-  return eNew;
 }
 
 function pairEquals(a: [number, number], b: [number, number]): boolean {
@@ -377,25 +382,19 @@ const INTERLINK_VECTOR_PREFIX = 0x01;
 
 /**
  * Pack a list of interlink BlockIds into the ExtensionKV format used in block
- * extensions. Matches the JVM Ergo (ergoplatform/ergo) packing semantics,
- * EMPIRICALLY VERIFIED against a real mainnet proof (block height 1784124).
+ * extensions. Matches the JVM Ergo (ergoplatform/ergo) packing semantics
+ * (`NipopowAlgos.packInterlinks`, NipopowAlgos.scala:174-188), EMPIRICALLY
+ * VERIFIED against a real mainnet proof (block height 1784124).
  *
- * Consecutive duplicate BlockIds are grouped into a single entry:
- *   key   = [0x01, position_of_first_occurrence_in_interlinks_array]
- *   value = [count, ...blockId_32bytes]   (33 bytes total)
+ * Mirrors JVM `links.count(_ == headLink)` and advances `pos += duplicatesQty`
+ * on each step (coincides with run-length encoding for valid contiguous
+ * interlinks and matches JVM on non-contiguous duplicates). Rejects `pos > 255`
+ * or `duplicatesQty > 255` to prevent silent 8-bit truncation.
  *
  * Returns `[]` for an empty input (so callers can short-circuit on empty
  * interlinks — see `PoPowHeader::check_interlinks_proof`).
  *
- * HISTORICAL NOTE: sigma-rust's `NipopowAlgos::pack_interlinks` (ergo-nipopow/
- * src/nipopow_algos.rs:326-357) previously used sequential `distinct_ix` keys
- * which round-tripped internally (`unpack_interlinks` ignores key[1]) but
- * didn't match JVM-generated mainnet proofs. Fixed upstream as
- * [ergoplatform/sigma-rust#866](https://github.com/ergoplatform/sigma-rust/pull/866)
- * (landed 2026-05-19; cherry-picked to `integration/ergots`). This TS port
- * agrees with patched sigma-rust byte-for-byte.
- *
- * @throws Error if any interlink is not exactly 32 bytes.
+ * @throws Error if any interlink is not 32 bytes or if index/count exceeds 255.
  */
 export function packInterlinks(interlinks: Uint8Array[]): ExtensionKV[] {
   if (interlinks.length === 0) return [];
@@ -405,30 +404,27 @@ export function packInterlinks(interlinks: Uint8Array[]): ExtensionKV[] {
     }
   }
   const res: ExtensionKV[] = [];
-  let currCount = 1;
-  let currId = interlinks[0]!;
-  let currFirstPos = 0;
-  const emit = (count: number, id: Uint8Array, firstPos: number) => {
-    if (firstPos > 0xff) {
-      throw new Error(`packInterlinks: first-position byte index ${firstPos} > 255`);
+  let pos = 0;
+  while (pos < interlinks.length) {
+    const headLink = interlinks[pos]!;
+    let duplicatesQty = 0;
+    for (let j = 0; j < interlinks.length; j++) {
+      if (bytesEqual(interlinks[j]!, headLink)) {
+        duplicatesQty++;
+      }
     }
-    const value = new Uint8Array(1 + id.length);
-    value[0] = count;
-    value.set(id, 1);
-    res.push({ key: new Uint8Array([INTERLINK_VECTOR_PREFIX, firstPos]), value });
-  };
-  for (let i = 1; i < interlinks.length; i++) {
-    const id = interlinks[i]!;
-    if (bytesEqual(id, currId)) {
-      currCount++;
-    } else {
-      emit(currCount, currId, currFirstPos);
-      currId = id;
-      currCount = 1;
-      currFirstPos = i;
+    if (pos > 0xff) {
+      throw new Error(`packInterlinks: first-position byte index ${pos} > 255`);
     }
+    if (duplicatesQty > 0xff) {
+      throw new Error(`packInterlinks: duplicate count ${duplicatesQty} > 255`);
+    }
+    const value = new Uint8Array(1 + headLink.length);
+    value[0] = duplicatesQty;
+    value.set(headLink, 1);
+    res.push({ key: new Uint8Array([INTERLINK_VECTOR_PREFIX, pos]), value });
+    pos += duplicatesQty;
   }
-  emit(currCount, currId, currFirstPos);
   return res;
 }
 

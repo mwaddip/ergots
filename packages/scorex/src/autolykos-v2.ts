@@ -22,7 +22,7 @@ import { blake2b256 } from './crypto/blake2b256';
 import { decodeCompactBits } from './nbits';
 import { serializeHeaderWithoutPow } from './header';
 import type { Header } from './header';
-import { AutolykosV1NotSupportedError, PowHitInvalidParamsError } from './errors';
+import { AutolykosV1NotSupportedError, PowHitInvalidParamsError, PowZeroTargetError } from './errors';
 
 // ---------------------------------------------------------------------------
 // secp256k1 curve order (constant)
@@ -287,6 +287,17 @@ export function verifyAutolykosV2(header: Header): boolean {
     );
   }
 
+  // JVM Autolykos2PowValidation.checkPoWForVersion2 computes getB(header.nBits)
+  // (= q / decodeCompactBits(nBits)) BEFORE hitForVersion2(header), throwing
+  // ArithmeticException on decoded === 0 without running the 33 Blake2b hashes.
+  const decoded = decodeCompactBits(header.nBits);
+  if (decoded === 0n) {
+    throw new PowZeroTargetError(
+      `verifyAutolykosV2: nBits=0x${(header.nBits >>> 0).toString(16)} decodes to 0`,
+    );
+  }
+  const target = ORDER / decoded;
+
   const msg = autolykosMessage(header);
   const nonce = header.autolykosSolution.nonce;
   const height = header.height;
@@ -294,11 +305,6 @@ export function verifyAutolykosV2(header: Header): boolean {
 
   // JVM hitForVersion2(header): hitForVersion2ForMessage(32, msg, nonce, int32BE(height), N).
   const hit = autolykosHitForMessage(32, msg, nonce, int32BE(height), bigN);
-
-  // target = ORDER / decodeCompactBits(nBits)
-  const decoded = decodeCompactBits(header.nBits);
-  if (decoded === 0n) return false; // prevent div by zero
-  const target = ORDER / decoded;
 
   return hit < target;
 }

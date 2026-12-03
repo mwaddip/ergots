@@ -15,9 +15,10 @@
  * @see ergo_avltree_rust src/authenticated_tree_ops.rs (pin 568e7c3)
  */
 
-import { VerifierCore } from './batch-verifier.js'
+import { VerifierCore, encodeAvlDigest } from './batch-verifier.js'
 import type { ProverOperationResult } from './batch-prover.js'
 import { AvlVerifyError, type AvlVerifyFailReason } from './errors.js'
+import type { AvlNode } from './node.js'
 import type { AvlTreeConfig } from './types.js'
 import type { Operation } from './operation.js'
 
@@ -92,38 +93,34 @@ export function verifyAvlBatchPartial(
 
   // 2. Construct verifier — proof decoding inside the constructor.
   const v = new VerifierCore(startingDigest, proof, config)
-  if (!v.isValid) return null
+  if (!v.isValid || v.root === null) return null
 
-  // Initial digest snapshot — the state before any op. Used when op 0 fails
-  // (opsCompleted === 0, newDigest === startingDigest).
-  let lastGoodDigest = v.digest()
-  // Constructor success implies root !== null, so digest() returns non-null.
-  // Guard for the type-checker; promote to a verification failure if ever
-  // hit (would indicate a logic bug in VerifierCore).
-  if (lastGoodDigest === null) return null
+  // Snapshot the immutable root + height before each op and defer digest()
+  // encoding until return time: this avoids unnecessary mid-batch hashing AND
+  // matches JVM/scrypto semantics where digest() is only encoded when requested
+  // (an intermediate out-of-range height that later recovers or fails does not
+  // prematurely throw).
+  let lastGoodRoot: AvlNode = v.root
+  let lastGoodHeight = v.height
 
-  // 3. Apply operations one at a time, snapshotting digest BEFORE each op so
-  // we can return the post-last-successful-op state on failure (the verifier
-  // poisons root = null on per-op failure, which would otherwise lose this).
+  // 3. Apply operations one at a time.
   const results: (Uint8Array | null)[] = []
   let opsCompleted = 0
   for (const op of operations) {
     const r = v.performOneOperation(op)
     if (typeof r === 'object' && r !== null && 'failed' in r) {
-      // Failure: lastGoodDigest already reflects the state from before this op.
-      return { newDigest: lastGoodDigest, results, opsCompleted }
+      // Failure: encode digest from the snapshot taken before this op.
+      return { newDigest: encodeAvlDigest(lastGoodRoot, lastGoodHeight), results, opsCompleted }
     }
     results.push(r as Uint8Array | null)
     opsCompleted++
-    // Refresh the snapshot — current state is now "after this op".
-    const next = v.digest()
-    // Same guard as above: success path implies non-null digest. Defensive.
-    if (next === null) return null
-    lastGoodDigest = next
+    if (v.root === null) return null
+    lastGoodRoot = v.root
+    lastGoodHeight = v.height
   }
 
-  // 4. All operations succeeded — lastGoodDigest is the final post-batch digest.
-  return { newDigest: lastGoodDigest, results, opsCompleted }
+  // 4. All operations succeeded — encode the final post-batch digest once.
+  return { newDigest: encodeAvlDigest(lastGoodRoot, lastGoodHeight), results, opsCompleted }
 }
 
 /**
@@ -188,10 +185,23 @@ export function verifyAvlBatch(
   config: AvlTreeConfig,
   operations: Operation[],
 ): VerifyAvlBatchResult | null {
-  const partial = verifyAvlBatchPartial(startingDigest, proof, config, operations)
-  if (partial === null) return null
-  if (partial.opsCompleted < operations.length) return null
-  return { newDigest: partial.newDigest, results: partial.results }
+  validateConfig(config)
+  validateStartingDigest(startingDigest)
+  for (const op of operations) validateOperationShape(op, config)
+
+  const v = new VerifierCore(startingDigest, proof, config)
+  if (!v.isValid) return null
+
+  const results: (Uint8Array | null)[] = []
+  for (const op of operations) {
+    const r = v.performOneOperation(op)
+    if (typeof r === 'object' && r !== null && 'failed' in r) return null
+    results.push(r as Uint8Array | null)
+  }
+
+  const newDigest = v.digest()
+  if (newDigest === null) return null
+  return { newDigest, results }
 }
 
 /**
@@ -322,25 +332,26 @@ export class BatchAVLVerifier {
  * the config they received before copying.
  */
 export function validateConfig(config: AvlTreeConfig): void {
-  if (config.keyLength <= 0) {
+  if (!Number.isSafeInteger(config.keyLength) || config.keyLength <= 0 || config.keyLength > 0x7fffffff) {
     throw new AvlVerifyError(
-      `keyLength must be > 0; got ${config.keyLength}`,
+      `keyLength must be a positive safe integer <= 0x7fffffff; got ${config.keyLength}`,
       'invalid-config-key-length',
     )
   }
   // Audit AVL-05: `valueLengthOpt` is documented as required (`number | null`).
-  // Pre-fix `undefined` slipped through and was treated as the fixed-length
-  // branch in proof-decode, conflating caller misconfiguration with proof
-  // failure. Reject explicitly here.
+  // Reject undefined, NaN, Infinity, non-integers, negative values, and values > i32::MAX.
   if (config.valueLengthOpt === undefined) {
     throw new AvlVerifyError(
       `valueLengthOpt is required (must be number or null); got undefined`,
       'invalid-config-value-length',
     )
   }
-  if (config.valueLengthOpt !== null && config.valueLengthOpt < 0) {
+  if (
+    config.valueLengthOpt !== null &&
+    (!Number.isSafeInteger(config.valueLengthOpt) || config.valueLengthOpt < 0 || config.valueLengthOpt > 0x7fffffff)
+  ) {
     throw new AvlVerifyError(
-      `valueLengthOpt must be >= 0 or null; got ${config.valueLengthOpt}`,
+      `valueLengthOpt must be a non-negative safe integer <= 0x7fffffff or null; got ${config.valueLengthOpt}`,
       'invalid-config-value-length',
     )
   }

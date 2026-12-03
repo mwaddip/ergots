@@ -41,10 +41,19 @@ function neededPrefixHeights(
   );
 }
 
+const I32_MAX = 0x7fffffff;
+
 export function prove(chain: PoPowHeader[], params: PoPowParams): NipopowProof {
   const { m, k } = params;
-  if (!Number.isInteger(m) || m < 1) throw new ProofBuildError(`m must be >= 1, got ${m}`, 'invalid-m');
-  if (!Number.isInteger(k) || k < 1) throw new ProofBuildError(`k must be >= 1, got ${k}`, 'invalid-k');
+  if (!Number.isInteger(m) || m < 1 || m > I32_MAX) {
+    throw new ProofBuildError(`m must be an integer in [1, ${I32_MAX}], got ${m}`, 'invalid-m');
+  }
+  if (!Number.isInteger(k) || k < 1 || k > I32_MAX) {
+    throw new ProofBuildError(`k must be an integer in [1, ${I32_MAX}], got ${k}`, 'invalid-k');
+  }
+  if (m + k > I32_MAX) {
+    throw new ProofBuildError(`m + k must be <= ${I32_MAX}, got ${m + k}`, 'invalid-mk');
+  }
   const continuous = params.continuous ?? false;
   const { epochLength, useLastEpochs } = resolveDifficultyParams(params);
   if (chain.length < m + k) {
@@ -166,8 +175,15 @@ export async function proveWithReader(
   headerId?: Uint8Array,
 ): Promise<NipopowProof> {
   const { m, k } = params;
-  if (!Number.isInteger(m) || m < 1) throw new ProofBuildError(`m must be >= 1, got ${m}`, 'invalid-m');
-  if (!Number.isInteger(k) || k < 1) throw new ProofBuildError(`k must be >= 1, got ${k}`, 'invalid-k');
+  if (!Number.isInteger(m) || m < 1 || m > I32_MAX) {
+    throw new ProofBuildError(`m must be an integer in [1, ${I32_MAX}], got ${m}`, 'invalid-m');
+  }
+  if (!Number.isInteger(k) || k < 1 || k > I32_MAX) {
+    throw new ProofBuildError(`k must be an integer in [1, ${I32_MAX}], got ${k}`, 'invalid-k');
+  }
+  if (m + k > I32_MAX) {
+    throw new ProofBuildError(`m + k must be <= ${I32_MAX}, got ${m + k}`, 'invalid-mk');
+  }
   const continuous = params.continuous ?? false;
   const { epochLength, useLastEpochs } = resolveDifficultyParams(params);
   const height = await reader.headersHeight();

@@ -77,8 +77,8 @@ export class ByteWriter {
    * implementation of the sign-extension XOR.
    */
   writeVlqS(value: number): void {
-    if (!Number.isInteger(value)) {
-      throw new Error(`writeVlqS: not an integer: ${value}`);
+    if (!Number.isSafeInteger(value)) {
+      throw new RangeError(`writeVlqS: not a safe integer: ${value}`);
     }
     this.writeVlqBigIntSigned(BigInt(value));
   }
@@ -111,6 +111,9 @@ export class ByteWriter {
    * encode to the same bytes the JVM/sigma-rust produces.
    */
   writeVlqBigIntSigned(value: bigint): void {
+    if (value < -(1n << 63n) || value > (1n << 63n) - 1n) {
+      throw new RangeError(`writeVlqBigIntSigned: value out of i64 range: ${value}`);
+    }
     const masked = value & 0xffffffffffffffffn; // emulate i64
     const sign = value < 0n ? 0xffffffffffffffffn : 0n;
     const zz = ((masked << 1n) & 0xffffffffffffffffn) ^ sign;

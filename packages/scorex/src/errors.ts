@@ -68,3 +68,17 @@ export class PowHitInvalidParamsError extends Error {
     this.name = 'PowHitInvalidParamsError';
   }
 }
+
+/**
+ * Thrown when Autolykos v2 target computation encounters a header whose
+ * decoded compact `nBits` difficulty is 0 (division by zero in `ORDER / 0`).
+ * JVM: Autolykos2PowValidation.getB(nBits) -> `q / NBitsUtils.decodeCompactBits(nBits)`
+ * throws `ArithmeticException: BigInteger divide by zero` BEFORE computing hit.
+ */
+export class PowZeroTargetError extends Error {
+  readonly code = 'pow-zero-target' as const;
+  constructor(message?: string) {
+    super(message ?? 'nBits decodes to 0 (division by zero in target computation)');
+    this.name = 'PowZeroTargetError';
+  }
+}
