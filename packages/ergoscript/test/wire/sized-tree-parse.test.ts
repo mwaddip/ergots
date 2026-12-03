@@ -287,7 +287,7 @@ describe('no honest committed tree changes status under the box rules', () => {
       for (const f of readdirSync(d)) {
         const p = join(d, f)
         if (statSync(p).isDirectory()) walk(p)
-        else if (f.endsWith('.json')) visit(JSON.parse(readFileSync(p, 'utf8')), p.slice(root.length + 1))
+        else if (f.endsWith('.json')) visit(JSON.parse(readFileSync(p, 'utf8')), p.slice(root.length + 1).replace(/\\/g, '/'))
       }
     }
     walk(root)

@@ -20,9 +20,11 @@ export {
   classOf,
   CollArrayStore,
   CollClassCast,
+  CollLengthLimit,
   CollTypeRefused,
   dataClass,
   dataItemType,
+  MAX_ARRAY_LENGTH,
   runtimeClassOf,
 } from './class'
 export { byteColl, collOverArray, empty, fromArray, fromData, tupleColl } from './build'

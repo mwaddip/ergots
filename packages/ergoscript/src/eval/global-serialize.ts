@@ -35,7 +35,7 @@
  * from the cost walk passes through.
  */
 
-import { ByteWriter } from '@ergots/scorex'
+import { BoundedByteWriter, MAX_SERIALIZED_LENGTH } from '../wire/_bounded-writer'
 import { serializeSValue } from '../wire/serialize-svalue'
 import { byteColl } from './_coll'
 import { sValueType } from './svalue-type'
@@ -138,7 +138,8 @@ export function evalGlobalSerialize(
   }
 
   // Byte emission — separate from cost to avoid touching the byte-validated serializer.
-  const w = new ByteWriter()
+  // Enforce MaxArrayLength (100,000 bytes) matching JVM methods.scala:2005.
+  const w = new BoundedByteWriter(MAX_SERIALIZED_LENGTH)
   try {
     serializeSValue(T, value, ctx.treeVersion ?? 0, w)
   } catch (e) {

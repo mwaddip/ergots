@@ -496,7 +496,7 @@ describe('exprTpe is total over the Expr union', () => {
     // The union's members are the interfaces named after their tags.
     const here = path.dirname(fileURLToPath(import.meta.url))
     const src = readFileSync(path.join(here, '../../src/mir/types.ts'), 'utf8')
-    const union = /export type Expr =([\s\S]*?)\n\n/.exec(src)?.[1] ?? ''
+    const union = /export type Expr =([\s\S]*?)\r?\n\r?\n/.exec(src)?.[1] ?? ''
     const members = [...union.matchAll(/\|\s*([A-Za-z0-9]+)/g)].map((m) => m[1]).sort()
     expect(members.length).toBeGreaterThan(0)
     expect(Object.keys(WELL_FORMED).sort()).toEqual(members)

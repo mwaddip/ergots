@@ -45,17 +45,10 @@ const FILES: [string, RejectCode, string[]][] = [
   ['Transaction.context_extension_v6_type.json', 'extension-v6-type', [
     'ext-ubi-reject#0', 'ext-bigint-accept#1', 'ext-coll-option-int-empty-reject#2', 'ext-coll-header-empty-reject#3',
     'ext-coll-int-empty-accept#4', 'ext-tuple-int-ubi-reject#5', 'ext-tuple-int-bigint-accept#6']],
-  ['Transaction.context_extension_depth_bound.json', DEPTH, ['ext-depth-coll109-accept#0', 'ext-depth-coll110-reject#1']],
   ['Transaction.context_extension_duplicate_ids.json', null,
     ['ext-dup-ids-05-07-05-collapse#0', 'ext-dup-ids-07-05-07-collapse#1']],
-  ['Transaction.degraded_tree_depth_leak.json', DEPTH, ['degrade-leak-coll99-accept#0', 'degrade-leak-coll100-reject#1']],
-  ['Transaction.nested_degrade_depth_leak.json', DEPTH,
-    ['nested-degrade-leak-coll99-accept#0', 'nested-degrade-leak-coll100-reject#1']],
-  ['Transaction.register_depth_bound.json', DEPTH, ['register-coll109-accept#0', 'register-coll110-reject#1']],
   ['Transaction.tree_body_depth_bound.json', DEPTH, ['tree-body-108-not-accept#0', 'tree-body-109-not-reject#1']],
-  ['Transaction.segregated_constant_depth_bound.json', DEPTH, ['segregated-coll110-accept#0', 'segregated-coll111-reject#1']],
   ['Transaction.sigma_boolean_depth_bound.json', DEPTH, ['sigma-boolean-cand107-accept#0', 'sigma-boolean-cand108-reject#1']],
-  ['Transaction.nested_box_depth_bound.json', DEPTH, ['nested-box-coll108-accept#0', 'nested-box-coll109-reject#1']],
   ['Transaction.sized_tree_declared_size.json', null,
     ['transaction-sized-tree-control#0', 'transaction-sized-tree-declared-over#1', 'transaction-sized-tree-declared-under#2']],
   ['Transaction.tree_read_window.json', {
@@ -70,6 +63,20 @@ const FILES: [string, RejectCode, string[]][] = [
      'transaction-sized-int-root-degrade-accept#2']],
   ['Transaction.valdef_scope.json', { 'tx-valuse-out0-valdef-out1-reject#1': 'val-use-unknown-id' },
     ['tx-valdef-out0-valuse-out1-accept#0', 'tx-valuse-out0-valdef-out1-reject#1']],
+];
+
+// Vendored sigma-state 6.0.6 depth-bound vectors that construct Coll^99..Coll^111 type descriptors.
+// In sigma-state v6.0.7 (commit d22ca16d), TypeSerializer.MaxTypeDepth = 8 (SigmaConstants.MaxTypeDepth)
+// became a hard DeserializeCallDepthExceeded reject before value parsing reaches reader level 110,
+// superseding the 6.0.6 accept/max-tree-depth-exceeded split for both entries in each file.
+// The vendored JSON fixtures remain unmodified; we pin the v6.0.7+ hard rejection explicitly.
+const V606_COLL_DEPTH_FILES: [string, string[]][] = [
+  ['Transaction.context_extension_depth_bound.json', ['ext-depth-coll109-accept#0', 'ext-depth-coll110-reject#1']],
+  ['Transaction.degraded_tree_depth_leak.json', ['degrade-leak-coll99-accept#0', 'degrade-leak-coll100-reject#1']],
+  ['Transaction.nested_degrade_depth_leak.json', ['nested-degrade-leak-coll99-accept#0', 'nested-degrade-leak-coll100-reject#1']],
+  ['Transaction.register_depth_bound.json', ['register-coll109-accept#0', 'register-coll110-reject#1']],
+  ['Transaction.segregated_constant_depth_bound.json', ['segregated-coll110-accept#0', 'segregated-coll111-reject#1']],
+  ['Transaction.nested_box_depth_bound.json', ['nested-box-coll108-accept#0', 'nested-box-coll109-reject#1']],
 ];
 
 describe.each(FILES)('SANTA %s (jvm-blessed)', (file, rejectCode, names) => {
@@ -90,6 +97,20 @@ describe.each(FILES)('SANTA %s (jvm-blessed)', (file, rejectCode, names) => {
         expect(out).toBe(e.expected_bytes_hex ?? e.bytes_hex);
       });
     }
+  }
+});
+
+describe.each(V606_COLL_DEPTH_FILES)('SANTA %s (v6.0.6 Coll^99+ superseded by v6.0.7 MaxTypeDepth=8)', (file, names) => {
+  it('holds exactly the expected entries', () => {
+    expect(loadEntries(file).map((e) => e.name)).toEqual(names);
+  });
+  for (const e of loadEntries(file)) {
+    it(`${e.name}: parseTransaction hard-rejects with STypeParseError('type-depth-exceeded')`, () => {
+      let err: unknown;
+      try { parseTransaction(hexToBytes(e.bytes_hex), versionOf(e)); } catch (x) { err = x; }
+      expect(err).toBeInstanceOf(STypeParseError);
+      expect((err as { code?: unknown } | undefined)?.code).toBe('type-depth-exceeded');
+    });
   }
 });
 

@@ -260,6 +260,24 @@ export class SValueParseError extends Error {
 }
 
 /**
+ * Zero-width types occupy no bytes in data serialization: `SUnit` itself,
+ * collections of zero-width elements, and tuples whose items are all zero-width.
+ * Mirrors JVM `CoreDataSerializer.isZeroWidth` (`CoreDataSerializer.scala:159-164`).
+ */
+export function isZeroWidth(tpe: SType): boolean {
+  switch (tpe.tag) {
+    case 'SUnit':
+      return true
+    case 'SColl':
+      return isZeroWidth(tpe.elem)
+    case 'STuple':
+      return tpe.items.every(isZeroWidth)
+    default:
+      return false
+  }
+}
+
+/**
  * Rule-1019 `CheckV6Type` predicate: true iff `tpe`, recursing through `STuple`
  * items and `SColl`/`SCollection` elemType, contains a leaf that is an
  * `SOption` (any element type), `SHeader`, or `SUnsignedBigInt`.
@@ -488,6 +506,15 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
         throw new SValueParseError(
           `SColl length ${len} exceeds u16 bound`,
           'coll-length-out-of-range'
+        )
+      }
+      // Rule 1020 CheckZeroWidthCollection (CoreDataSerializer.scala:169):
+      // zero-width elements consume no input bytes, so the declared length is not
+      // bounded by positionLimit checks and must be rejected (soft-forkable).
+      if (isZeroWidth(t.elem)) {
+        throw new SValueParseError(
+          `Collection with zero-width element type ${t.elem.tag} cannot be deserialized (rule 1020)`,
+          'zero-width-collection'
         )
       }
       // SColl[SByte] is the NativeColl optimization: bytes are NOT

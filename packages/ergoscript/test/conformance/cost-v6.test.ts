@@ -56,7 +56,7 @@ const vectorFiles = (['spec', 'authored'] as const).flatMap((tier) => {
   if (files.length === 0) {
     throw new Error(`conformance ${tier}/ tier is empty — wiped or partial sync?`)
   }
-  return files.map((f) => path.join(tier, f))
+  return files.map((f) => path.join(tier, f).replace(/\\/g, '/'))
 })
 if (vectorFiles.length < 60) {
   throw new Error(`conformance v6 corpus shrank to ${vectorFiles.length} files (floor 60; 78 @ 2026-06-10) — partial sync?`)

@@ -33,6 +33,7 @@ import { serializeExpr } from '../../src/wire/serialize'
 import { serializeSigmaBoolean } from '../../src/wire/sigma-boolean'
 import { parseSValue } from '../../src/wire/parse-svalue'
 import { parseTreeFromReader } from '../../src/wire/ergo-tree'
+import { STypeParseError } from '../../src/wire/parse-stype'
 import { serializeSType } from '../../src/wire/serialize-stype'
 import { evalMethodCall } from '../../src/eval/method-call'
 import { Env } from '../../src/eval/env'
@@ -251,7 +252,7 @@ describe('MaxTreeDepth — box internals (register / nested ergoTree)', () => {
   // parser (parseSValue(SBox) = L1) plus the register Coll-chain must not push
   // past 110.
 
-  function boxBytesWithDeepRegister(collDepth: number, dataMarkers: number[]): Uint8Array {
+  function boxBytesWithRegisterPayload(registerBytes: Uint8Array): Uint8Array {
     const w = new ByteWriter()
     // value
     w.writeVlqU(1)
@@ -267,16 +268,26 @@ describe('MaxTreeDepth — box internals (register / nested ergoTree)', () => {
     w.writeU8(0)
     // registers: 1
     w.writeU8(1)
-    // register SType: Coll^collDepth of SByte, encoded via the SType serializer
-    // (SType bytes are depth-EXEMPT — they don't bump the reader level, matching
-    // the JVM TypeSerializer — so only the per-element VALUE recursion counts).
-    serializeSType(collOfByte(collDepth), w)
-    for (const b of dataMarkers) w.writeU8(b)
+    w.writeBytes(registerBytes)
     // txId (32)
     w.writeBytes(new Uint8Array(32))
     // index
     w.writeVlqU(0)
     return w.toBytes()
+  }
+
+  function boxBytesWithDeepTupleRegister(tupleDepth: number): Uint8Array {
+    // Nested 1-item Tuple Exprs (0x86 0x01) around a Byte Const (0x02 0x00):
+    // type depth stays 0 (only SByte is parsed), while r.level increments once
+    // per parseRegisterExpr + once for parseSValue(SByte).
+    const w = new ByteWriter()
+    for (let i = 0; i < tupleDepth; i++) {
+      w.writeU8(0x86) // OP_TUPLE
+      w.writeU8(0x01) // 1 item
+    }
+    w.writeU8(0x02) // SByte
+    w.writeU8(0x00) // value 0
+    return boxBytesWithRegisterPayload(w.toBytes())
   }
 
   function collOfByte(depth: number): SType {
@@ -286,24 +297,17 @@ describe('MaxTreeDepth — box internals (register / nested ergoTree)', () => {
   }
 
   it('box register data recursing to exactly depth 110 is ACCEPTED', () => {
-    // Depth chain (shared reader level): parseSValue(SBox)=L1, then the register
-    // is read as an Expr via parseRegisterExpr (≡ JVM r.getValue() /
-    // ValueSerializer.deserialize) = L2, then the register's Coll-chain:
-    // reg Coll#1=L3 ... reg Coll#108=L110. So a 108-deep register Coll-chain lands
-    // the innermost value at level 110 (accepted). Markers: 107 present (len 1)
-    // drive Coll#1..#107 to recurse; the innermost Coll[SByte] reads len 0 (empty).
-    const bytes = boxBytesWithDeepRegister(108, new Array(107).fill(1).concat([0]))
+    // Depth chain (shared reader level): parseSValue(SBox)=L1, then 107 nested
+    // Tuple Exprs in parseRegisterExpr (L2..L108), then leaf Byte Const Expr
+    // (parseRegisterExpr=L109 + parseSValue(SByte)=L110) — accepted.
+    const bytes = boxBytesWithDeepTupleRegister(107)
     const sbox = parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes), new Map())
     expect(sbox.kind).toBe('Box')
   })
 
   it('box register data recursing past depth 110 is REJECTED (boundary)', () => {
-    // One deeper: a 109-deep register Coll-chain puts the innermost at level 111
-    // (SBox L1 + register-Expr L2 + 109 Colls). This is exactly the JVM divergence
-    // the register-Expr level closes: the JVM reads the register via r.getValue()
-    // (an extra ValueSerializer level) and rejects this box at depth 111, so ergots
-    // must too. 108 present markers drive the recursion to the 111th enterDepth.
-    const bytes = boxBytesWithDeepRegister(109, new Array(108).fill(1).concat([0]))
+    // One deeper: 108 nested Tuple Exprs push leaf parseSValue(SByte) to L111 -> reject.
+    const bytes = boxBytesWithDeepTupleRegister(108)
     let err: unknown
     try {
       parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes), new Map())
@@ -312,6 +316,21 @@ describe('MaxTreeDepth — box internals (register / nested ergoTree)', () => {
     }
     expect(err).toBeInstanceOf(ReaderError)
     expect((err as ReaderError).code).toBe('max-tree-depth-exceeded')
+  })
+
+  it('box register with deeply-nested Coll type (> MaxTypeDepth 8) is REJECTED by TypeSerializer', () => {
+    const w = new ByteWriter()
+    serializeSType(collOfByte(20), w)
+    w.writeU8(0)
+    const bytes = boxBytesWithRegisterPayload(w.toBytes())
+    let err: unknown
+    try {
+      parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes), new Map())
+    } catch (e) {
+      err = e
+    }
+    expect(err).toBeInstanceOf(STypeParseError)
+    expect((err as STypeParseError).code).toBe('type-depth-exceeded')
   })
 })
 

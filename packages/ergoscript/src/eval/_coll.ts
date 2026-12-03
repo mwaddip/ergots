@@ -52,6 +52,7 @@ import {
   zip as _zip,
   CollArrayStore,
   CollClassCast,
+  CollLengthLimit,
   CollTypeRefused,
   type ArrayClass as _ArrayClass,
   type CollClass as _CollClass,
@@ -81,6 +82,9 @@ function guard<T>(fn: () => T): T {
     }
     if (err instanceof CollArrayStore) {
       throw new EvalError(err.message, 'coll-array-store')
+    }
+    if (err instanceof CollLengthLimit) {
+      throw new EvalError(err.message, 'coll-length-limit-exceeded')
     }
     throw err
   }

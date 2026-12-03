@@ -32,7 +32,7 @@ import { EvalError } from './eval-context'
 import type { EvalContext } from './eval-context'
 import type { ErgoBox, SigmaBoolean, SType, SValue } from '../mir/types'
 import { encodeBigIntBE, encodeUnsignedBigIntBE, tupleItems } from '../wire/serialize-svalue'
-import { parseSValue } from '../wire/parse-svalue'
+import { isZeroWidth, parseSValue } from '../wire/parse-svalue'
 import { reencodeTreeBytes } from '../wire/box-tree'
 import { parseSTypeWithFirstByte } from '../wire/parse-stype'
 import { ByteReader } from '@ergots/scorex'
@@ -138,6 +138,14 @@ export function serializeCost(t: SType, v: SValue, ctx: EvalContext): void {
     //   SColl[T]: general → putUShort(n)(3) + Σ walk(elem, item)
 
     case 'SColl': {
+      // CoreDataSerializer.serialize (CoreDataSerializer.scala:53-55) rejects zero-width
+      // element collections BEFORE calling w.putUShort(coll.length).
+      if (isZeroWidth(t.elem)) {
+        throw new EvalError(
+          `serialize: collection with zero-width element type ${t.elem.tag} cannot be serialized`,
+          'global-serialize-failed',
+        )
+      }
       const coll = v as Extract<SValue, { kind: 'Coll' }>
       const n = coll.items.length
       // length field: putUShort = 3

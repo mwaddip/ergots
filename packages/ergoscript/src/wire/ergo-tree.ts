@@ -41,6 +41,7 @@ import { ExprParseError } from './errors'
 import { SAFE_NEW_ARRAY_MAX } from './mir/_jvm-counts'
 import { sTypeEquals } from '../mir/stype-helpers'
 import { seedBoxTree } from './box-tree-cache'
+import { BoundedByteWriter, MAX_SERIALIZED_LENGTH, WriterLimitError } from './_bounded-writer'
 
 /**
  * Defensive cap on input length. Sigma-rust reads `tree_size_bytes` as a
@@ -154,6 +155,9 @@ const SOFT_FORKABLE_PARSE_CODES: ReadonlySet<string> = new Set([
   // rule 1009 CheckSerializableTypeCode (core/.../sigma/validation/ValidationRules.scala:120-147) for
   // SFunc data, which has no data form (CoreDataSerializer.scala:144-146)
   'data-type-not-serializable',
+  // rule 1020 CheckZeroWidthCollection (core/.../sigma/validation/ValidationRules.scala:199-210):
+  // collection of zero-width elements (SUnit, SColl of zero-width, STuple of all zero-width)
+  'zero-width-collection',
 ])
 /** Tree-level JVM ValidationExceptions: rule 1001 (root type), rule 1012 (reachable only from a nested tree). */
 const SOFT_FORKABLE_TREE_CODES: ReadonlySet<string> = new Set(['root-not-sigma-prop', 'header-version-requires-size'])
@@ -435,11 +439,14 @@ function declaredSpanEnd(bytes: Uint8Array, activatedVersion: number | undefined
  * are then appended after the size prefix. Matches sigma-rust's two-pass
  * approach (`ergo_tree.rs:379-405`).
  */
-export function serializeTree(tree: ErgoTree): Uint8Array {
+export function serializeTree(tree: ErgoTree, maxLength?: number): Uint8Array {
   // An UnparsedErgoTree (a size-flagged tree whose body failed to parse) re-emits
   // its verbatim bytes — mirrors sigma-rust `Unparsed { tree_bytes } => write_all`
   // and JVM `Left(UnparsedErgoTree(bytes, _)) => bytes`. Byte-identical round-trip.
   if (isUnparsedTree(tree)) {
+    if (maxLength !== undefined && tree.unparsedBytes.length > maxLength) {
+      throw new WriterLimitError(maxLength, tree.unparsedBytes.length)
+    }
     return tree.unparsedBytes
   }
 
@@ -490,7 +497,12 @@ export function serializeTree(tree: ErgoTree): Uint8Array {
   // size to emit when hasSize is set. Even when hasSize is false the
   // two-pass approach is cleaner — it avoids interleaving size-tracking
   // logic with the emission path.
-  const inner = new ByteWriter()
+  // When maxLength is set, reserve 1 byte for the header so inner aborts
+  // mid-serialization before allocating beyond maxLength.
+  const inner =
+    maxLength !== undefined
+      ? new BoundedByteWriter(Math.max(0, maxLength - 1))
+      : new ByteWriter()
   if (tree.header.constantSegregation) {
     inner.writeVlqU(tree.constants.length)
     for (let i = 0; i < tree.constants.length; i++) {
@@ -501,7 +513,7 @@ export function serializeTree(tree: ErgoTree): Uint8Array {
   serializeExpr(tree.body, inner, tree.header.version)
   const innerBytes = inner.toBytes()
 
-  const outer = new ByteWriter()
+  const outer = maxLength !== undefined ? new BoundedByteWriter(maxLength) : new ByteWriter()
   outer.writeU8(tree.header.rawHeader)
   if (tree.header.hasSize) {
     outer.writeVlqU(innerBytes.length)
@@ -677,7 +689,7 @@ export function substituteConstantsBytes(
   // `constantSerializer`; mirror that with serializeSType/serializeSValue so the
   // bytes match (ErgoTreeSerializer.scala:345-361). The count is emitted only
   // when segregation is on (`if (isConstantSegregation(header))`, scala:340).
-  const constW = new ByteWriter()
+  const constW = new BoundedByteWriter(MAX_SERIALIZED_LENGTH)
   if (seg) {
     constW.writeVlqU(numConstants)
   }
@@ -706,7 +718,7 @@ export function substituteConstantsBytes(
   const constBytes = constW.toBytes()
 
   // Reassemble: header + [size if treeVersion>=3 && hasSize] + constants + body.
-  const out = new ByteWriter()
+  const out = new BoundedByteWriter(MAX_SERIALIZED_LENGTH)
   out.writeU8(rawHeader)
   if (treeVersion >= 3 && hasSize) {
     // ErgoTreeSerializer.scala:372-374: v3+ re-emits size = constants + body.

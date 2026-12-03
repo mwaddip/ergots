@@ -35,9 +35,10 @@ import { serializeTree } from '../wire/ergo-tree'
  * Serialize `sb` to its prop_bytes — matching sigma-rust's `SigmaProp::prop_bytes()`.
  *
  * Produces a byte array starting with `0x00 0x08` (v0 header + SSigmaProp type
- * code) followed by the sigma-boolean wire bytes.
+ * code) followed by the sigma-boolean wire bytes. When `maxLength` is provided,
+ * serialization aborts via `WriterLimitError` if the output would exceed it.
  */
-export function sigmaPropBytesOf(sb: SigmaBoolean): Uint8Array {
+export function sigmaPropBytesOf(sb: SigmaBoolean, maxLength?: number): Uint8Array {
   const tree: ErgoTree = {
     header: {
       version: 0,
@@ -53,5 +54,5 @@ export function sigmaPropBytesOf(sb: SigmaBoolean): Uint8Array {
       value: { kind: 'SigmaProp', value: sb },
     },
   }
-  return serializeTree(tree)
+  return serializeTree(tree, maxLength)
 }

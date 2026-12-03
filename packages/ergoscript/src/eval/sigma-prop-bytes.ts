@@ -15,6 +15,7 @@
  * Error codes:
  *   'sigma-prop-bytes-input-not-sigma-prop' — input evaluates to non-SigmaProp
  *   'cost-limit-exceeded'                   — cost exceeds jitCostLimit
+ *   'coll-length-limit-exceeded'            — serialized propBytes exceeds MaxArrayLength (100,000)
  */
 
 import type { SigmaBoolean, SigmaPropBytes, SValue } from '../mir/types'
@@ -23,6 +24,7 @@ import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { evalExpr } from './eval'
 import { sigmaPropBytesOf } from '../sigma/prop-bytes'
+import { MAX_SERIALIZED_LENGTH, WriterLimitError } from '../wire/_bounded-writer'
 import { byteColl } from './_coll'
 
 export function evalSigmaPropBytes(e: SigmaPropBytes, env: Env, ctx: EvalContext): SValue {
@@ -44,9 +46,24 @@ export function evalSigmaPropBytes(e: SigmaPropBytes, env: Env, ctx: EvalContext
   // returns `inputV.propBytes` → `CSigmaProp.propBytes`
   // (`core/shared/src/main/scala/sigma/data/CSigmaProp.scala:21-30`), which
   // ends `Colls.fromArray(w.toBytes)` on an `Array[Byte]` under the
-  // concrete `Byte` type — specialised.
-  return byteColl(sigmaPropBytesOf(inputV.value), true)
+  // concrete `Byte` type — specialised, and bounded by `MaxArrayLength` (100,000).
+  let bytes: Uint8Array
+  try {
+    bytes = sigmaPropBytesOf(inputV.value, MAX_SERIALIZED_LENGTH)
+  } catch (err) {
+    if (err instanceof WriterLimitError) {
+      throw new EvalError(
+        `SigmaPropBytes: serialized propBytes length exceeds MaxArrayLength (${MAX_SERIALIZED_LENGTH})`,
+        'coll-length-limit-exceeded',
+        { cause: err }
+      )
+    }
+    throw err
+  }
+  return byteColl(bytes, true)
 }
+
+const nodeCountMemo = new WeakMap<SigmaBoolean, number>()
 
 /**
  * SigmaBoolean node count — JVM `numNodes` (transformers.scala:339). A leaf's
@@ -54,17 +71,31 @@ export function evalSigmaPropBytes(e: SigmaPropBytes, env: Env, ctx: EvalContext
  * TrivialProp = 1; conjectures (Cand/Cor/Cthreshold) = 1 + Σ(children). Confirmed
  * against the JVM-blessed `SigmaProp.propBytes` conformance vector
  * (dlog 111 / DHTuple 129 / CAND 141 / CTHRESHOLD 213 / COR 321).
+ *
+ * Memoized by node identity so shared DAGs produced via ValDef compute the exact
+ * same expanded tree node count in linear time instead of exponential traversal.
  */
 function sigmaBooleanNodeCount(sb: SigmaBoolean): number {
+  const cached = nodeCountMemo.get(sb)
+  if (cached !== undefined) return cached
+  let count: number
   switch (sb.tag) {
     case 'TrivialProp':
     case 'ProveDlog':
-      return 1
+      count = 1
+      break
     case 'ProveDhTuple':
-      return 4
+      count = 4
+      break
     case 'Cand':
     case 'Cor':
-    case 'Cthreshold':
-      return 1 + sb.items.reduce((acc, c) => acc + sigmaBooleanNodeCount(c), 0)
+    case 'Cthreshold': {
+      let sum = 1
+      for (const c of sb.items) sum += sigmaBooleanNodeCount(c)
+      count = sum
+      break
+    }
   }
+  nodeCountMemo.set(sb, count)
+  return count
 }

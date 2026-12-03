@@ -60,6 +60,22 @@ export class CollClassCast extends Error {
   }
 }
 
+/** Maximum length of a collection built at evaluation (JVM `sigma.util.MaxArrayLength`). */
+export const MAX_ARRAY_LENGTH = 100_000
+
+/**
+ * Thrown when a collection operation (`append`, `patch`) would build a collection
+ * exceeding `MAX_ARRAY_LENGTH` (100,000 items), mirroring JVM `safeConcatArrays_v5`
+ * (`sigma/util/package.scala:10-28`) and `CollOverArray` constructor
+ * (`CollsOverArrays.scala:13-15`).
+ */
+export class CollLengthLimit extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'CollLengthLimit'
+  }
+}
+
 /**
  * A store an array refuses: a primitive array handed an item of another class,
  * or a reference array of one class handed an item the class does not accept.

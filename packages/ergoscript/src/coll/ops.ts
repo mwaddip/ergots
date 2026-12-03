@@ -29,7 +29,18 @@
  */
 
 import type { SType, SValue } from '../mir/types'
-import { arrayClassOf, classOf, CollArrayStore, CollClassCast, runtimeClassOf, type ArrayClass, type CollClass, type CollValue } from './class'
+import {
+  arrayClassOf,
+  classOf,
+  CollArrayStore,
+  CollClassCast,
+  CollLengthLimit,
+  MAX_ARRAY_LENGTH,
+  runtimeClassOf,
+  type ArrayClass,
+  type CollClass,
+  type CollValue,
+} from './class'
 import { collOverArray, empty, fromArray, storeIntoArray, storeIntoClass, withClass, type StoreMode } from './build'
 
 /**
@@ -463,6 +474,11 @@ export function patch(
     // empty, receiver[from+replaced,) is empty, so the result is just the
     // patch. The JVM would allocate at the receiver's class tag; ergots
     // adopts the patch's class in its place.
+    if (p.items.length > MAX_ARRAY_LENGTH) {
+      throw new CollLengthLimit(
+        `Cannot create collection with size ${p.items.length} greater than ${MAX_ARRAY_LENGTH}`,
+      )
+    }
     return withClass(p.elem, p.items.slice(), classOf(p))
   }
   if (cls.shape === 'pairs') {
@@ -503,6 +519,14 @@ export function patch(
   }
   const fromC = Math.max(0, from)
   const replacedC = Math.max(0, replaced)
+  const prefixLen = Math.min(c.items.length, fromC)
+  const suffixStart = Math.min(c.items.length, fromC + replacedC)
+  const resultLen = prefixLen + stored.length + (c.items.length - suffixStart)
+  if (resultLen > MAX_ARRAY_LENGTH) {
+    throw new CollLengthLimit(
+      `Cannot create collection with size ${resultLen} greater than ${MAX_ARRAY_LENGTH}`,
+    )
+  }
   const items = [
     ...c.items.slice(0, fromC),
     ...stored,
@@ -740,22 +764,46 @@ export function append(c: CollValue, other: CollValue): CollValue {
   // is the receiver's. The JVM has the real range at the call and answers;
   // ergots takes the receiver's class, which gives the same items.
   if (isUnknown(other)) {
+    if (c.items.length > MAX_ARRAY_LENGTH) {
+      throw new CollLengthLimit(
+        `Cannot allocate array with ${c.items.length} items: max limit is ${MAX_ARRAY_LENGTH}`,
+      )
+    }
     return fromArray(c.elem, c.items.slice(), cls.specialised)
   }
   const otherArray = argArrayClass(other)
+  const resultLen = c.items.length + other.items.length
   if (cls.specialised) {
+    // Specialised receiver casts other.toArray BEFORE safeConcatArrays_v5 checks the sum.
     if (otherArray !== cls.array) {
       throw new CollClassCast(
         `Coll[${cls.array}].append: operand's array ${otherArray} is not of the receiver's class`,
       )
     }
+    if (resultLen > MAX_ARRAY_LENGTH) {
+      throw new CollLengthLimit(
+        `Cannot allocate array of ${cls.array} with ${resultLen} items: max limit is ${MAX_ARRAY_LENGTH}`,
+      )
+    }
   } else if (isPrimitiveArrayClass(cls.array)) {
+    // Generic receiver's safeConcatArrays_v5 checks the sum BEFORE System.arraycopy.
+    if (resultLen > MAX_ARRAY_LENGTH) {
+      throw new CollLengthLimit(
+        `Cannot allocate array of ${cls.array} with ${resultLen} items: max limit is ${MAX_ARRAY_LENGTH}`,
+      )
+    }
     if (otherArray !== cls.array) {
       throw new CollArrayStore(
         `Array[${cls.array}].append: operand's array ${otherArray} fails the component-type check`,
       )
     }
   } else {
+    // Generic receiver's safeConcatArrays_v5 checks the sum BEFORE System.arraycopy.
+    if (resultLen > MAX_ARRAY_LENGTH) {
+      throw new CollLengthLimit(
+        `Cannot allocate array of ${cls.array} with ${resultLen} items: max limit is ${MAX_ARRAY_LENGTH}`,
+      )
+    }
     if (isPrimitiveArrayClass(otherArray)) {
       throw new CollArrayStore(
         `Array[${cls.array}].append: operand's primitive array ${otherArray} fails the component-type check`,

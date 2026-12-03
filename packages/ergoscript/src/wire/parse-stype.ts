@@ -89,6 +89,15 @@ function embeddablePrimitive(primId: number, treeVersion: number): SType {
   )
 }
 
+/**
+ * Maximum nesting depth of a deserialized type descriptor. Mirrors JVM
+ * `TypeSerializer.MaxTypeDepth = SigmaConstants.MaxTypeDepth.value = 8`
+ * (`TypeSerializer.scala:134, 260`). Checked BEFORE reading the type byte;
+ * exceeding it throws `DeserializeCallDepthExceeded` (a hard reject, NOT
+ * soft-forkable).
+ */
+export const MAX_TYPE_DEPTH = 8
+
 export class STypeParseError extends Error {
   constructor(
     message: string,
@@ -105,8 +114,19 @@ export class STypeParseError extends Error {
  * soft-fails.
  */
 export function parseSType(r: ByteReader, treeVersion: number): SType {
+  return parseSTypeAtDepth(r, treeVersion, 0)
+}
+
+function parseSTypeAtDepth(r: ByteReader, treeVersion: number, depth: number): SType {
+  // TypeSerializer.deserialize (TypeSerializer.scala:134-137): check depth BEFORE reading the byte.
+  if (depth > MAX_TYPE_DEPTH) {
+    throw new STypeParseError(
+      `nested type deserialization call depth(${depth}) exceeds allowed maximum ${MAX_TYPE_DEPTH}`,
+      'type-depth-exceeded'
+    )
+  }
   const c = r.readU8()
-  return parseSTypeWithFirstByte(c, r, treeVersion)
+  return parseSTypeWithFirstByteAtDepth(c, r, treeVersion, depth)
 }
 
 /**
@@ -117,6 +137,15 @@ export function parseSType(r: ByteReader, treeVersion: number): SType {
  * given the same logical input bytes and version.
  */
 export function parseSTypeWithFirstByte(c: number, r: ByteReader, treeVersion: number): SType {
+  return parseSTypeWithFirstByteAtDepth(c, r, treeVersion, 0)
+}
+
+function parseSTypeWithFirstByteAtDepth(
+  c: number,
+  r: ByteReader,
+  treeVersion: number,
+  depth: number
+): SType {
   if (c === 0) {
     // TypeSerializer.deserialize (:133-135): InvalidTypePrefix, hard. Its message evaluates
     // r.getBytes(r.remaining), a checked read, so past the window the window error (rule 1014) wins.
@@ -124,12 +153,17 @@ export function parseSTypeWithFirstByte(c: number, r: ByteReader, treeVersion: n
     throw new STypeParseError(`type prefix 0 (InvalidTypePrefix)`, 'type-prefix-invalid')
   }
   if (c < TUPLE_TYPECODE) {
-    return parseContainerOrPrimitive(r, c, treeVersion)
+    return parseContainerOrPrimitive(r, c, treeVersion, depth)
   }
-  return parseHighTypeCode(r, c, treeVersion)
+  return parseHighTypeCode(r, c, treeVersion, depth)
 }
 
-function parseContainerOrPrimitive(r: ByteReader, c: number, treeVersion: number): SType {
+function parseContainerOrPrimitive(
+  r: ByteReader,
+  c: number,
+  treeVersion: number,
+  depth: number
+): SType {
   const containerId = Math.floor(c / PRIM_RANGE)
   const primId = c % PRIM_RANGE
   switch (containerId) {
@@ -137,47 +171,47 @@ function parseContainerOrPrimitive(r: ByteReader, c: number, treeVersion: number
       // A primitive code, 1..11 (TypeSerializer.scala:140-141).
       return embeddablePrimitive(c, treeVersion)
     case COLL_CONSTR_ID:
-      return { tag: 'SColl', elem: readArgType(r, primId, treeVersion) }
+      return { tag: 'SColl', elem: readArgType(r, primId, treeVersion, depth) }
     case NESTED_COLL_CONSTR_ID:
       return {
         tag: 'SColl',
-        elem: { tag: 'SColl', elem: readArgType(r, primId, treeVersion) }
+        elem: { tag: 'SColl', elem: readArgType(r, primId, treeVersion, depth) }
       }
     case OPTION_CONSTR_ID:
-      return { tag: 'SOption', elem: readArgType(r, primId, treeVersion) }
+      return { tag: 'SOption', elem: readArgType(r, primId, treeVersion, depth) }
     case OPTION_COLL_CONSTR_ID:
       return {
         tag: 'SOption',
-        elem: { tag: 'SColl', elem: readArgType(r, primId, treeVersion) }
+        elem: { tag: 'SColl', elem: readArgType(r, primId, treeVersion, depth) }
       }
     case TUPLE_PAIR1_CONSTR_ID: {
-      // Pair1 (:154-162): (t1, t2), t1 the embedded primitive, checked before t2 is read, or, for
+      // Pair1 (:158-166): (t1, t2), t1 the embedded primitive, checked before t2 is read, or, for
       // primId 0, read first.
-      const t1 = readArgType(r, primId, treeVersion)
-      const t2 = parseSType(r, treeVersion)
+      const t1 = readArgType(r, primId, treeVersion, depth)
+      const t2 = parseSTypeAtDepth(r, treeVersion, depth + 1)
       return { tag: 'STuple', items: [t1, t2] }
     }
     case TUPLE_PAIR2_CONSTR_ID: {
-      // Pair2 (:163-173): if primId==0, this is a TRIPLE (t1,t2,t3); else (t1,t2) where t2 is the
+      // Pair2 (:167-177): if primId==0, this is a TRIPLE (t1,t2,t3); else (t1,t2) where t2 is the
       // embedded primitive, checked before t1 is read next in the stream.
       if (primId === 0) {
-        const t1 = parseSType(r, treeVersion)
-        const t2 = parseSType(r, treeVersion)
-        const t3 = parseSType(r, treeVersion)
+        const t1 = parseSTypeAtDepth(r, treeVersion, depth + 1)
+        const t2 = parseSTypeAtDepth(r, treeVersion, depth + 1)
+        const t3 = parseSTypeAtDepth(r, treeVersion, depth + 1)
         return { tag: 'STuple', items: [t1, t2, t3] }
       }
       const t2 = embeddablePrimitive(primId, treeVersion)
-      const t1 = parseSType(r, treeVersion)
+      const t1 = parseSTypeAtDepth(r, treeVersion, depth + 1)
       return { tag: 'STuple', items: [t1, t2] }
     }
     default: {
-      // PairSymmetric, containerId 7 (c < 96; :174-183): if primId==0, this is a QUADRUPLE (t1..t4);
+      // PairSymmetric, containerId 7 (c < 96; :178-187): if primId==0, this is a QUADRUPLE (t1..t4);
       // else (t,t) where t is the embedded primitive.
       if (primId === 0) {
-        const t1 = parseSType(r, treeVersion)
-        const t2 = parseSType(r, treeVersion)
-        const t3 = parseSType(r, treeVersion)
-        const t4 = parseSType(r, treeVersion)
+        const t1 = parseSTypeAtDepth(r, treeVersion, depth + 1)
+        const t2 = parseSTypeAtDepth(r, treeVersion, depth + 1)
+        const t3 = parseSTypeAtDepth(r, treeVersion, depth + 1)
+        const t4 = parseSTypeAtDepth(r, treeVersion, depth + 1)
         return { tag: 'STuple', items: [t1, t2, t3, t4] }
       }
       const t = embeddablePrimitive(primId, treeVersion)
@@ -187,22 +221,27 @@ function parseContainerOrPrimitive(r: ByteReader, c: number, treeVersion: number
 }
 
 /**
- * For container-with-primId encoding (`getArgType`, TypeSerializer.scala:239-243): `primId == 0` means the
- * next SType is encoded recursively in the stream; `primId > 0` means the type is the embedded primitive at
- * that id.
+ * For container-with-primId encoding (`getArgType`, TypeSerializer.scala:243-247): `primId == 0` means the
+ * next SType is encoded recursively in the stream at `depth + 1`; `primId > 0` means the type is the
+ * embedded primitive at that id.
  */
-function readArgType(r: ByteReader, primId: number, treeVersion: number): SType {
+function readArgType(r: ByteReader, primId: number, treeVersion: number, depth: number): SType {
   if (primId === 0) {
-    return parseSType(r, treeVersion)
+    return parseSTypeAtDepth(r, treeVersion, depth + 1)
   }
   return embeddablePrimitive(primId, treeVersion)
 }
 
-function parseHighTypeCode(r: ByteReader, c: number, treeVersion: number): SType {
+function parseHighTypeCode(
+  r: ByteReader,
+  c: number,
+  treeVersion: number,
+  depth: number
+): SType {
   switch (c) {
     case TUPLE_TYPECODE: {
       // Tuple with explicit length (the 5+-item wire form; 2..4 normally use
-      // the pair/triple/quadruple codes). JVM TypeSerializer.scala:188-194:
+      // the pair/triple/quadruple codes). JVM TypeSerializer.scala:192-199:
       // getUByte + bare STuple(items) — NO arity require, so arity-0/1
       // generic-tuple TYPES parse (the TYPE serializer rejects < 2,
       // TypeSerializer.scala:93-94 sys.error; our serialize-stype
@@ -212,12 +251,12 @@ function parseHighTypeCode(r: ByteReader, c: number, treeVersion: number): SType
       const len = r.readU8()
       const items: SType[] = []
       for (let i = 0; i < len; i++) {
-        items.push(parseSType(r, treeVersion))
+        items.push(parseSTypeAtDepth(r, treeVersion, depth + 1))
       }
       return { tag: 'STuple', items }
     }
     case TYPE_CODE_SANY:
-      // The JVM's SAny object (TypeSerializer.scala:196): rule 1001 tells it by identity from
+      // The JVM's SAny object (TypeSerializer.scala:200): rule 1001 tells it by identity from
       // ergots' own SAny, a fresh object its method typing makes (mir/types.ts).
       return SANY_JVM
     case TYPE_CODE_SUNIT:
@@ -231,7 +270,7 @@ function parseHighTypeCode(r: ByteReader, c: number, treeVersion: number): SType
     case TYPE_CODE_SSTRING:
       return { tag: 'SString' }
     case TYPE_CODE_STYPE_VAR: {
-      // STypeVar: u8 name length + UTF-8 bytes. JVM TypeSerializer.deserialize:203
+      // STypeVar: u8 name length + UTF-8 bytes. JVM TypeSerializer.deserialize:207
       // reads `nameLength = r.getUByte()` (unsigned 0..255) with NO bound, then
       // `STypeVar(new String(getBytes(nameLength)))` — so nameLen 0 yields STypeVar("")
       // and 255 is accepted. The old [1,254] reject mirrored sigma-rust's BoundedVec
@@ -240,7 +279,7 @@ function parseHighTypeCode(r: ByteReader, c: number, treeVersion: number): SType
       const nameLen = r.readU8()
       const bytes = r.readBytes(nameLen)
       // JVM-faithful lossy decode: TypeSerializer.deserialize reads the name as
-      // `new String(bytes, UTF_8)` (TypeSerializer.scala:204), which NEVER throws —
+      // `new String(bytes, UTF_8)` (TypeSerializer.scala:208), which NEVER throws —
       // ill-formed bytes lossy-decode to U+FFFD with Java's malformed-length counts
       // (NOT WHATWG/Rust `from_utf8_lossy`, which over-counts the surrogate case;
       // see `decodeUtf8Lossy` + the SANTA STypeVar.name_utf8_roundtrip vector).
@@ -254,20 +293,20 @@ function parseHighTypeCode(r: ByteReader, c: number, treeVersion: number): SType
     case TYPE_CODE_SGLOBAL:
       return { tag: 'SGlobal' }
     case TYPE_CODE_SFUNC: {
-      // SFunc, from tree v3 only (TypeSerializer.scala:211-224); below v3 code 112 is no type and falls
+      // SFunc, from tree v3 only (TypeSerializer.scala:215-228); below v3 code 112 is no type and falls
       // to rule 1018 below. u8 t_dom_len + t_dom items + t_range + u8 tpe_params_len + tpe_params, each
-      // of which must be an STypeVar (the `require`, :221: an IllegalArgumentException, hard).
+      // of which must be an STypeVar (the `require`, :225: an IllegalArgumentException, hard).
       if (treeVersion < 3) break
       const tDomLen = r.readU8()
       const args: SType[] = []
       for (let i = 0; i < tDomLen; i++) {
-        args.push(parseSType(r, treeVersion))
+        args.push(parseSTypeAtDepth(r, treeVersion, depth + 1))
       }
-      const result = parseSType(r, treeVersion)
+      const result = parseSTypeAtDepth(r, treeVersion, depth + 1)
       const tpeParamsLen = r.readU8()
       const tpeParams: STypeVar[] = []
       for (let i = 0; i < tpeParamsLen; i++) {
-        const tpe = parseSType(r, treeVersion)
+        const tpe = parseSTypeAtDepth(r, treeVersion, depth + 1)
         if (tpe.tag !== 'STypeVar') {
           throw new STypeParseError(
             `SFunc tpe_params must be STypeVar, got ${tpe.tag}`,
