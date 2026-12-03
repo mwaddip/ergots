@@ -6,8 +6,11 @@ import { MAX_BOX_SIZE, MAX_SCRIPT_SIZE, INTERPRETER_INIT_COST, resolveParameters
 import { hex, bytesEqual, I64_MAX } from './_bytes';
 import { transactionId, signingMessage } from '../wire/signing-message';
 import { buildHeadersArray, promoteCandidate, buildInputContext, JIT_COST_PER_BLOCK_COST } from '../context';
-import { storageRentVerdict, STORAGE_CONTRACT_COST } from './storage-rent';
+import { storageRentVerdict, rentOutputIndicesDistinct, STORAGE_CONTRACT_COST } from './storage-rent';
 import { serializeBox } from './_box';
+
+/** Activation height of consensus rule 110 `txDataInputsUnique` (ergo v6.0.11 ErgoTransaction.scala:519). */
+const DATA_INPUTS_UNIQUENESS_HEIGHT = 1_885_000;
 
 /** The JVM reads the voted block version as its `Byte` (settings/Parameters.scala:80).
  *  Wrap an integer as `.toByte` does; refuse anything that is not an integer before anything
@@ -35,6 +38,15 @@ export function computeBoxId(box: ErgoBox): Uint8Array { return boxIdOf(box); }
  *  that signed byte when the caller is `validateStateful`; a direct caller passes it so. */
 export function checkStructural(tx: ErgoLikeTransaction, deps: StatefulDeps, params: ChainParameters): void {
   // 1 — input-box provisioning (ordered): count + computed box id, inputs then data-inputs.
+  // Rule 108 (txPositiveAssets, ErgoTransaction.scala:403-405): check every output token amount
+  // is strictly positive BEFORE output box serialization (a negative token amount cannot be VLQ-encoded).
+  for (let i = 0; i < tx.outputCandidates.length; i++) {
+    for (const t of tx.outputCandidates[i]!.tokens) {
+      if (t.amount <= 0n) {
+        throw new TxValidationError(`output ${i} token ${hex(t.id)} amount ${t.amount} must be positive`, 'token-amount-invalid', { outputIndex: i });
+      }
+    }
+  }
   if (deps.inputBoxes.length !== tx.inputs.length) {
     throw new TxValidationError(`inputBoxes ${deps.inputBoxes.length} != inputs ${tx.inputs.length}`, 'input-box-count-mismatch');
   }
@@ -51,6 +63,19 @@ export function checkStructural(tx: ErgoLikeTransaction, deps: StatefulDeps, par
       throw new TxValidationError(`data-input box id mismatch at ${i}`, 'data-input-box-mismatch', { inputIndex: i, boxId: tx.dataInputs[i]!.boxId });
     }
   }
+  const blockHeight = deps.stateContext.preHeader.height;
+  // Rule 110 (txDataInputsUnique, ErgoTransaction.scala:430-435, :519): from height 1,885,000,
+  // at most one duplicate pair of data inputs is allowed (`distinct + 1 >= dataInputs.length`).
+  if ((blockHeight | 0) >= DATA_INPUTS_UNIQUENESS_HEIGHT && tx.dataInputs.length > 2) {
+    const distinctDataInputs = new Set<string>();
+    for (const d of tx.dataInputs) distinctDataInputs.add(hex(d.boxId));
+    if (distinctDataInputs.size + 1 < tx.dataInputs.length) {
+      throw new TxValidationError(
+        `more than one pair of duplicate data inputs: ${distinctDataInputs.size} distinct out of ${tx.dataInputs.length}`,
+        'duplicate-data-inputs',
+      );
+    }
+  }
 
   // 2 — input value sum must not overflow i64 (sigma-rust BoxValue::new(Σ)).
   let inSum = 0n; for (const b of deps.inputBoxes) inSum += b.value;
@@ -60,11 +85,16 @@ export function checkStructural(tx: ErgoLikeTransaction, deps: StatefulDeps, par
   let outSum = 0n; for (const o of tx.outputCandidates) outSum += o.value;
   if (inSum !== outSum) throw new TxValidationError(`value not conserved: in ${inSum} != out ${outSum}`, 'value-not-conserved');
 
+  // Rule 125 (txRentDistinctOutputs, ErgoTransaction.scala:447-476): from height 1,885,000,
+  // context-extension var 127 values across all inputs must be pairwise distinct.
+  if (!rentOutputIndicesDistinct(tx, blockHeight)) {
+    throw new TxValidationError('repeated storage-rent var-127 value across inputs', 'duplicate-rent-output-index');
+  }
+
   // 4 — output well-formedness (verify_output). Monotonic basis: max input height post-v3, else 0.
   // The block version is the voted parameter (ergo-core ErgoStateContext.scala:114) read as the
   // JVM's signed byte (ErgoTransaction.scala:173, :383-392): versions 128 to 255 are below 2 as
   // signed, so the monotonic rule does not apply at them.
-  const blockHeight = deps.stateContext.preHeader.height;
   const blockVersion = params.blockVersion;
   let maxInputHeight = 0;
   if (blockVersion >= 3) for (const b of deps.inputBoxes) if (b.creationHeight > maxInputHeight) maxInputHeight = b.creationHeight;
@@ -92,24 +122,30 @@ export function checkStructural(tx: ErgoLikeTransaction, deps: StatefulDeps, par
     if (scriptSize > MAX_SCRIPT_SIZE) throw new TxValidationError(`output ${i} script size ${scriptSize} > ${MAX_SCRIPT_SIZE}`, 'script-size-exceeded', { outputIndex: i });
   }
 
-  // 5 — token conservation (extract_assets + verify_assets, tx_context.rs:341-372).
+  // 5 — token conservation (txPositiveAssets rule 108 + extractAssets + verifyAssets, ErgoTransaction.scala:201-210, :403-405).
   const inTok = new Map<string, bigint>();
-  for (const b of deps.inputBoxes) for (const t of b.tokens) {
+  for (let i = 0; i < deps.inputBoxes.length; i++) for (const t of deps.inputBoxes[i]!.tokens) {
+    if (t.amount < 0n) {
+      throw new TxValidationError(`input ${i} token ${hex(t.id)} amount ${t.amount} is negative`, 'token-amount-invalid', { inputIndex: i });
+    }
     const next = (inTok.get(hex(t.id)) ?? 0n) + t.amount;
-    if (next > I64_MAX) throw new TxValidationError(`input token ${hex(t.id)} amount overflows i64`, 'token-amount-invalid');
+    if (next > I64_MAX) throw new TxValidationError(`input token ${hex(t.id)} amount overflows i64`, 'token-amount-invalid', { inputIndex: i });
     inTok.set(hex(t.id), next);
   }
   const outTok = new Map<string, bigint>();
-  for (const o of tx.outputCandidates) for (const t of o.tokens) {
+  for (let i = 0; i < tx.outputCandidates.length; i++) for (const t of tx.outputCandidates[i]!.tokens) {
+    if (t.amount <= 0n) {
+      throw new TxValidationError(`output ${i} token ${hex(t.id)} amount ${t.amount} must be positive`, 'token-amount-invalid', { outputIndex: i });
+    }
     const next = (outTok.get(hex(t.id)) ?? 0n) + t.amount;
-    if (next > I64_MAX) throw new TxValidationError(`output token ${hex(t.id)} amount overflows i64`, 'token-amount-invalid');
+    if (next > I64_MAX) throw new TxValidationError(`output token ${hex(t.id)} amount overflows i64`, 'token-amount-invalid', { outputIndex: i });
     outTok.set(hex(t.id), next);
   }
   const newTokenId = hex(tx.inputs[0]!.boxId);   // a minted token's id must equal the first input box id
   for (const [id, outAmt] of outTok) {
     const inAmt = inTok.get(id);
     if (inAmt === undefined) {
-      if (id !== newTokenId) throw new TxValidationError(`minted token ${id} id != first input box id`, 'invalid-minted-token');
+      if (id !== newTokenId || outAmt <= 0n) throw new TxValidationError(`minted token ${id} id != first input box id`, 'invalid-minted-token');
     } else if (outAmt > inAmt) {
       throw new TxValidationError(`token ${id} out ${outAmt} > in ${inAmt}`, 'token-not-conserved');
     }
