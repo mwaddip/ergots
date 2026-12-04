@@ -808,7 +808,7 @@ function runTxEntry(e: TxEntry): TxResult {
     }
   } catch (err) {
     const reason = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
-    return { valid: false, cost: null, error: null, reason }
+    return { valid: null, cost: null, error: 'errored', reason }
   }
   try {
     const cost = validateStateful(tx, deps)
