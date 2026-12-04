@@ -91,9 +91,10 @@ describe('runTransactionVector — the transaction arm reads the voted block ver
 
   it('parameters.blockVersion 4 gives parse context (3, 3): the v4 output tree is refused at parseTransaction', () => {
     // The same transaction at block version 4: the context is (3, 3), and a v4 output tree is
-    // above the activated version — the parse throws, the arm reports `errored`.
+    // above the activated version — the parse throws, the arm reports {valid: false, error: null, reason}.
     const r = run(baseEntry({ txBytesHex: V4_OUTPUT_TX, blockVersion: 4, preHeaderVersion: 4 }))
-    expect(r.error).toBe('errored')
+    expect(r.valid).toBe(false)
+    expect(r.error).toBeNull()
     expect(r.reason).toMatch(/tree-version-above-activated|tree version 4/)
   })
 
@@ -105,7 +106,8 @@ describe('runTransactionVector — the transaction arm reads the voted block ver
     expect(parsed.reason).toBe('input-box-id-mismatch')
     // Pre-header version 4: the fallback gives (3, 3), and the v4 tree is refused at parse.
     const refused = run(baseEntry({ txBytesHex: V4_OUTPUT_TX, preHeaderVersion: 4 }))
-    expect(refused.error).toBe('errored')
+    expect(refused.valid).toBe(false)
+    expect(refused.error).toBeNull()
     expect(refused.reason).toMatch(/tree-version-above-activated|tree version 4/)
     // Pre-header version 3: the fallback gives (1, 1), the v4 tree parses.
     const belowFour = run(baseEntry({ txBytesHex: V4_OUTPUT_TX, preHeaderVersion: 3 }))
