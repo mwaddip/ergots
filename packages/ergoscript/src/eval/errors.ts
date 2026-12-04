@@ -788,6 +788,16 @@ export type EvalErrorCode =
    */
   | 'global-serialize-failed'
   /**
+   * Box serialization (`SBox.bytesWithoutRef` / `ExtractBytesWithNoRef`) failed:
+   * the register type inside the box could not be written (e.g. an `STypeVar`
+   * name > 255 UTF-8 bytes). The original `STypeSerializeError` is carried
+   * as `cause`. Mirrors the JVM's `SerializerException` caught at the
+   * interpreter level (`Interpreter.scala:171`) and surfaced as `EvalError`.
+   *
+   * Source: JVM `CBox.scala:26`, `ErgoBoxCandidate.scala:54`
+   */
+  | 'serialize-failed'
+  /**
    * `SGlobal.deserializeTo[T]` (106:4): the supplied `Coll[Byte]` argument
    * bytes failed to parse as an SValue of type `T` via the data codec
    * (`DataSerializer.deserialize`). Raised on malformed / truncated bytes,
