@@ -26,6 +26,7 @@ import { Env } from './env'
 import { evalExpr } from './eval'
 import { makeContext, EvalError } from './eval-context'
 import type { EvalContext, EvalOpts } from './eval-context'
+import { assertRuntimeType } from './_coll'
 import {
   SUBSTITUTION_JIT_COST_PER_BYTE,
   substituteConstants,
@@ -227,29 +228,6 @@ function dispatchTreeBody(tree: ParsedErgoTree, ctx: EvalContext, mode: Dispatch
   // ergoTree.version), Interpreter.scala:203-238), so the substitution, exprTpe and every arm read that one version,
   // and an arm's `ctx.treeVersion ?? 0` never meets an unset one. A version the caller set is kept.
   if (ctx.treeVersion === undefined) ctx.treeVersion = tree.header.version
-  // JVM-align (v6 batch-6, Ask 20): the SELF context extension is consumed by
-  // `ErgoLikeContext.toSigmaContext` → `contextVars` (ErgoLikeContext.scala:140-147),
-  // which builds `new Array(maxKey+1)` and assigns `res(key)` per `Map[Byte]` key. A
-  // key whose wire byte is >= 0x80 parses to a NEGATIVE Scala Byte, so `res(negative)`
-  // (or `new Array(negative)`) crashes (ArrayIndexOutOfBounds / NegativeArraySize) —
-  // the JVM rejects the context BEFORE reduction, independent of whether the script
-  // reads that var. ergots keys `ctx.extension` by unsigned number, so reject keys
-  // outside [0,127] here (the toSigmaContext-equivalent point: before any reduction or
-  // cost). `ctx.inputExtensions` are NOT guarded — getVarFromInput reads `Map[Byte].get`
-  // directly (no array), so they stay byte-identity 0..255 (see eval/method-call.ts
-  // 101:12 + context-get-var-from-input.test.ts). Adversarial-only.
-  if (ctx.extension !== undefined) {
-    // `ctx.extension.values` is a Map — iterate `.keys()` (numbers). NB:
-    // `Object.keys(aMap)` is [], which would silently disable this guard.
-    for (const k of ctx.extension.values.keys()) {
-      if (!Number.isInteger(k) || k < 0 || k > 127) {
-        throw new EvalError(
-          `context extension key ${k} out of range [0, 127] — the JVM keys the self extension by signed Byte; a wire byte >= 0x80 is negative and crashes toSigmaContext`,
-          'context-extension-key-out-of-range'
-        )
-      }
-    }
-  }
   // The relations' check2 (SameType, OnlyNumeric) is made at parse, as the JVM's builder makes it
   // when each node is built (wire/check-build.ts); a relation rebuilt around a substituted script is
   // not checked by check2 again, as Kiama's dup bypasses the builder (the rebuild re-checks only the
@@ -273,6 +251,7 @@ function dispatchTreeBody(tree: ParsedErgoTree, ctx: EvalContext, mode: Dispatch
         : null
       const substituted = substituteDeserialize(constSubstituted, tree, ctx, true)
       const prop = toValidScriptType(substituted, ctx.treeVersion, beforeOwnSAnyResolved)
+      validateSelfExtension(ctx)
       const result = evalExpr(prop, Env.empty(), ctx)
       if (result.kind !== 'SigmaProp') {
         // Throws EvalError('deserialize-tpe-mismatch') inside @ergots/ergoscript (matching the
@@ -286,9 +265,43 @@ function dispatchTreeBody(tree: ParsedErgoTree, ctx: EvalContext, mode: Dispatch
       return result
     }
     const rewrittenBody = substituteDeserialize(constSubstituted, tree, ctx, false)
-    return tryTrivialReduceExpr(rewrittenBody, ctx) ?? evalExpr(rewrittenBody, Env.empty(), ctx)
+    validateSelfExtension(ctx)
+    const trivial = tryTrivialReduceExpr(rewrittenBody, ctx)
+    if (trivial !== null) return trivial
+    return evalExpr(rewrittenBody, Env.empty(), ctx)
   }
-  return tryTrivialReduce(tree, ctx) ?? evalExpr(tree.body, Env.empty(), ctx)
+  const trivial = tryTrivialReduce(tree, ctx)
+  if (trivial !== null) return trivial
+  validateSelfExtension(ctx)
+  return evalExpr(tree.body, Env.empty(), ctx)
+}
+
+/**
+ * Mirrors `ErgoLikeContext.toSigmaContext` (ErgoLikeContext.scala:140-162), invoked only when
+ * `CErgoTreeEvaluator.eval` constructs the sigma context (`CErgoTreeEvaluator.scala:563`), never
+ * on the `SigmaPropConstant` short-circuit (`Interpreter.scala:210-217`), and after tree-byte
+ * charging and substitution on `hasDeserialize` trees (`Interpreter.scala:240-268`).
+ *
+ * Converts every self-extension entry's `SType` via `stypeToRType` (:158-161) and checks that
+ * every key fits the signed-Byte array index `[0, 127]` (:140-147, :162). Wire parsing already
+ * rejects keys >= 0x80 (`ContextExtension.scala:58-60`, `parseContextExtension` in
+ * `packages/transaction/src/wire/input.ts`), so the key-range check covers contexts built through
+ * the API. Per-input extensions (`ctx.inputExtensions`) are read via `Map[Byte].get` in
+ * `getVarFromInput`.
+ */
+function validateSelfExtension(ctx: EvalContext): void {
+  if (ctx.extension === undefined) return
+  for (const entry of ctx.extension.values.values()) assertRuntimeType(entry.tpe)
+  // `ctx.extension.values` is a Map — iterate `.keys()` (numbers). NB:
+  // `Object.keys(aMap)` is [], which would silently disable this guard.
+  for (const k of ctx.extension.values.keys()) {
+    if (!Number.isInteger(k) || k < 0 || k > 127) {
+      throw new EvalError(
+        `context extension key ${k} out of range [0, 127] — the JVM keys the self extension by signed Byte; a wire byte >= 0x80 is negative and crashes toSigmaContext`,
+        'context-extension-key-out-of-range'
+      )
+    }
+  }
 }
 
 /** Detect whether rule 1001 (`ErgoTreeSerializer.scala:173-175`) saw ergots' own `SAny` on the root. */

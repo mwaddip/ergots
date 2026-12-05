@@ -61,7 +61,7 @@ describe('SOption.map — fixture-driven', () => {
 // Decomposition for Some-path (obj = Some(Int 5), body = Const Int 7):
 //   20  MapMethod fixed cost (Pattern A)
 //    5  ADD_TO_ENV_COST on lambda arg-binding (F3.5 fix; same class as
-//       apply.ts:74 and scoll-flat-map.ts:139 per-element charge)
+//       `evalApply` in `apply.ts` and `evalSCollFlatMap` in `scoll-flat-map.ts`)
 //    5  Const body eval
 //  ---
 //   30  total

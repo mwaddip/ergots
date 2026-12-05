@@ -4,6 +4,7 @@
  */
 
 import type { SType, STypeVar } from './types'
+import { NOTYPE_JVM, SANY_JVM } from './types'
 
 const PRIMITIVE_TAGS: ReadonlySet<SType['tag']> = new Set<SType['tag']>([
   'SBoolean',
@@ -47,6 +48,7 @@ export function isPrimitive(t: SType): boolean {
  * `STypeVar`'s identity in sigma-rust's `STypeVar::PartialEq`).
  */
 export function sTypeEquals(a: SType, b: SType): boolean {
+  if (a === b) return true
   if (a.tag !== b.tag) return false
   switch (a.tag) {
     case 'SColl':
@@ -123,46 +125,36 @@ export function sTypeEquals(a: SType, b: SType): boolean {
 }
 
 /**
- * SAny-tolerant structural type comparison: identical to {@link sTypeEquals}
- * EXCEPT that `SAny` on either side matches any type — at any nesting depth.
- *
- * Why this exists: our phase-2a `exprTpe` emits `SAny` as a placeholder for
- * types it can't statically resolve (notably MethodCall/PropertyCall return
- * types — there's no SMethod return-type resolver yet). That `SAny` propagates
- * through `ValDef`/`ValUse`/HOF result types and can land *nested* inside a
- * composite — e.g. a mapper whose static return type is `STuple[Coll[SByte],
- * SAny]` while the runtime value is the concrete `STuple[Coll[SByte], SLong]`.
- *
- * sigma-rust never has `SAny` here (it tracks concrete types), so its
- * equivalent checks pass; treating `SAny` as a wildcard makes our eval-time
- * type checks accept exactly what sigma-rust accepts, while still catching a
- * genuine mismatch (which has concrete types on both sides and no `SAny`).
- *
- * This generalizes the top-level-only `SAny` skips added for Map (iter-16/19)
- * and Append (iter-21): iter-22 (mainnet h=1,012,685) surfaced an `SAny` nested
- * inside a tuple element, which a top-level `.tag === 'SAny'` guard misses.
- *
- * Mirrors `sTypeEquals`'s structure exactly; the only difference is the
- * leading wildcard short-circuit applied at every recursion level.
- */
-/**
- * `true` when `t` contains an `SAny` anywhere — at the top level or nested
- * inside a composite (`SColl`/`SOption`/`STuple`/`SFunc`). Used to decide
- * whether a statically-derived type is fully concrete (and thus usable as a
- * result/output type) or carries an unresolved-placeholder `SAny` that should
- * be recovered from the concrete runtime value instead.
+ * Detect ergots' unresolved `SAny` placeholder inside a result type.
+ * The JVM's SAny has its own runtime type. Its NoType marker is distinct too.
  */
 export function hasSAny(t: SType): boolean {
+  return hasSAnyWalk(t, undefined)
+}
+
+function hasSAnyWalk(t: SType, seen: Set<SType> | undefined): boolean {
   switch (t.tag) {
     case 'SAny':
-      return true
+      return t !== SANY_JVM && t !== NOTYPE_JVM
     case 'SColl':
-    case 'SOption':
-      return hasSAny(t.elem)
-    case 'STuple':
-      return t.items.some(hasSAny)
-    case 'SFunc':
-      return t.args.some(hasSAny) || hasSAny(t.result)
+    case 'SOption': {
+      const s = seen ?? new Set<SType>()
+      if (s.has(t)) return false
+      s.add(t)
+      return hasSAnyWalk(t.elem, s)
+    }
+    case 'STuple': {
+      const s = seen ?? new Set<SType>()
+      if (s.has(t)) return false
+      s.add(t)
+      return t.items.some((item) => hasSAnyWalk(item, s))
+    }
+    case 'SFunc': {
+      const s = seen ?? new Set<SType>()
+      if (s.has(t)) return false
+      s.add(t)
+      return t.args.some((arg) => hasSAnyWalk(arg, s)) || hasSAnyWalk(t.result, s)
+    }
     default:
       return false
   }
@@ -178,17 +170,34 @@ export function hasSAny(t: SType): boolean {
  * via unification (`resolveMethodCallType` / `resolvePropertyCallType`).
  */
 export function hasTypeVar(t: SType): boolean {
+  return hasTypeVarWalk(t, undefined)
+}
+
+function hasTypeVarWalk(t: SType, seen: Set<SType> | undefined): boolean {
   switch (t.tag) {
     case 'STypeVar':
       return true
     case 'SColl':
-    case 'SOption':
-      return hasTypeVar(t.elem)
-    case 'STuple':
-      return t.items.some(hasTypeVar)
-    case 'SFunc':
-      return t.args.some(hasTypeVar) || hasTypeVar(t.result)
+    case 'SOption': {
+      const s = seen ?? new Set<SType>()
+      if (s.has(t)) return false
+      s.add(t)
+      return hasTypeVarWalk(t.elem, s)
+    }
+    case 'STuple': {
+      const s = seen ?? new Set<SType>()
+      if (s.has(t)) return false
+      s.add(t)
+      return t.items.some((item) => hasTypeVarWalk(item, s))
+    }
+    case 'SFunc': {
+      const s = seen ?? new Set<SType>()
+      if (s.has(t)) return false
+      s.add(t)
+      return t.args.some((arg) => hasTypeVarWalk(arg, s)) || hasTypeVarWalk(t.result, s)
+    }
     default:
       return false
   }
 }
+

@@ -31,6 +31,9 @@ export function evalGlobalFromBigEndianBytes(
   ctx: EvalContext,
   explicitTypeArgs: Record<string, SType>,
 ): SValue {
+  // FixedCost(10): charged before receiver/argument extraction and decode (values.scala:1377).
+  ctx.addCost(10)
+
   if (obj.kind !== 'Global') {
     throw new EvalError(`SGlobal.fromBigEndianBytes expects a Global obj; got '${obj.kind}'`, FAIL)
   }
@@ -41,9 +44,6 @@ export function evalGlobalFromBigEndianBytes(
   // Arg-shape extraction mirrors deserializeTo (default 'predef-input-not-byte-array'
   // code; type system guarantees Coll[Byte] for well-typed trees).
   const bytes = collByteToUint8Array(args[0]!, 'Global.fromBigEndianBytes')
-
-  // FixedCost(10) — before validation/decode, even on subsequent failure.
-  ctx.addCost(10)
 
   const T = explicitTypeArgs['T']!
   switch (T.tag) {

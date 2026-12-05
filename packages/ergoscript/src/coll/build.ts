@@ -84,6 +84,9 @@ export function fromArray(elem: SType, items: SValue[], specialised: boolean): C
  * specialised).
  */
 function boxedPairsClass(a: SType, b: SType, pairs: SValue[]): CollClass {
+  if (pairs.length === 0) {
+    return emptyPairClass(a, b, new Map())
+  }
   const lsArray = arrayClassOf(a)
   const rsArray = arrayClassOf(b)
   const lsItems: SValue[] = new Array(pairs.length)
@@ -103,6 +106,26 @@ function boxedPairsClass(a: SType, b: SType, pairs: SValue[]): CollClass {
   const ls = sideClass(a, lsArray, lsItems)
   const rs = sideClass(b, rsArray, rsItems)
   return { shape: 'pairs', ls, rs }
+}
+
+/**
+ * Memoized empty `PairOfCols` class builder (`CollsOverArrays.scala:205-215`,
+ * `fromBoxedPairs` at length 0) so shared `STuple` DAGs stay linear.
+ */
+function emptyPairClass(a: SType, b: SType, memo: Map<SType, CollClass>): CollClass {
+  const lsArray = arrayClassOf(a)
+  const rsArray = arrayClassOf(b)
+  const side = (t: SType, arr: ArrayClass): CollClass => {
+    const hit = memo.get(t)
+    if (hit !== undefined) return hit
+    const cls: CollClass =
+      t.tag === 'STuple' && t.items.length === 2
+        ? emptyPairClass(t.items[0]!, t.items[1]!, memo)
+        : { shape: 'array', specialised: false, array: arr }
+    memo.set(t, cls)
+    return cls
+  }
+  return { shape: 'pairs', ls: side(a, lsArray), rs: side(b, rsArray) }
 }
 
 /** `fromArray` of one side's array at the side's type, as `pairCollFromArrays` calls it. */

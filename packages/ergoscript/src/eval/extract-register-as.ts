@@ -4,22 +4,22 @@
  * from box fields; R4..R9 are non-mandatory registers from the
  * additional_registers map.
  *
- * Sigma-rust ref: ergotree-interpreter/src/eval/extract_reg_as.rs:15-48
+ * JVM ref: `CBox.scala:32-44, 56-58, 76-94`, `transformers.scala:490-495`
  *
- * Cost-charging order: envelope BEFORE eval-child (Pattern A —
- * [[reference-cost-charging-order-patterns]] memory).
+ * The JVM evaluates the box, charges 50, then resolves the requested RType
+ * (`transformers.scala:490-495`).
  *
- * R0..R3 synthesis (sigma-rust `chain/ergo_box.rs:155-168`):
- *   R0: SLong(box.value) (signed-i64 view, F3.5)
+ * R0..R3 synthesis (`CBox.scala:76-94`, `ErgoBoxCandidate.scala:69-83`):
+ *   R0: SLong(box.value) (signed-i64 view)
  *   R1: SColl[SByte] of box.ergoTreeBytes
- *   R2: SColl[STuple[SColl[SByte], SLong]] of tokens (id × amount; amounts signed-i64 view, F3.5)
+ *   R2: SColl[STuple[SColl[SByte], SLong]] of tokens (id × amount; amounts signed-i64 view)
  *   R3: STuple[SInt, SColl[SByte]] of (creationHeight, txId ++ BE_u16(index))
  *
  * R4..R9: read box.registers[id]; if undefined, return Option None.
  *
- * Type-assertion: when entry exists and tpe ≠ elemTpe, sigma-rust THROWS
- * EvalError::UnexpectedValue (NOT returns None). Surfaced as typed code
- * 'register-type-mismatch' for programmatic dispatch (extract_reg_as.rs:41-44).
+ * Type-assertion: when entry exists and tpe ≠ elemTpe, JVM `CBox.getReg`
+ * (`CBox.scala:32-44`) throws (NOT returns None), surfaced as
+ * `'register-type-mismatch'`.
  *
  * New error codes introduced here:
  *   'register-id-out-of-range'  — registerId outside 0..=9
@@ -32,15 +32,13 @@ import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { evalExpr } from './eval'
 import { sTypeEquals } from '../mir/stype-helpers'
-import { byteColl, collOverArray } from './_coll'
+import { assertRuntimeType, byteColl, collOverArray } from './_coll'
 import { creationInfoTupleSValue, SINT, SCOLL_BYTE } from './_box-synthesis'
 
-// Cost source: sigma-rust eval/extract_reg_as.rs:21 — ctx.add_jit_cost(50)
-// Pattern A (envelope BEFORE eval-child).
+// Cost source: JVM ExtractRegisterAs.costKind = FixedCost(50) (`transformers.scala:490-495`).
 const EXTRACT_REGISTER_AS_COST = 50
 
-// Cached SType singletons for the mandatory register synthesis.
-// Matches sigma-rust's `get_register` match arms.
+// Cached SType singletons for mandatory register synthesis (`ErgoBoxCandidate.scala:69-83`).
 // SINT and SCOLL_BYTE are imported from _box-synthesis (shared with ExtractCreationInfo).
 const SLONG: SType = { tag: 'SLong' }
 // R2: SColl[STuple[SColl[SByte], SLong]]
@@ -56,12 +54,9 @@ const STUPLE_INT_COLLBYTE: SType = {
 }
 
 /**
- * Build an SValue for R2: SColl[STuple[SColl[SByte], SLong]] from box.tokens.
- *
- * Mirrors sigma-rust `ergo_box.rs:171-176` `tokens_raw()` which returns
- * `Vec<(Vec<i8>, i64)>` — each element is (32-byte tokenId as signed bytes,
- * amount as i64). The token id is stored as a Uint8Array in TS.
- * Amounts surface as the signed-i64 view (F3.5).
+ * Build an SValue for R2: SColl[STuple[SColl[SByte], SLong]] from box.tokens
+ * (`ErgoBoxCandidate.scala:73-76`, `CBox.scala:56-58`). Each element is
+ * (32-byte tokenId, signed-i64 amount).
  */
 function tokensToCollTupleSValue(
   tokens: { id: Uint8Array; amount: bigint }[]
@@ -92,9 +87,11 @@ function tokensToCollTupleSValue(
  * R0..R3 are always present (synthesized from box fields).
  * R4..R9 are looked up in box.registers; returns undefined if absent.
  *
- * Mirrors sigma-rust `ErgoBox::get_register` (chain/ergo_box.rs:155-168).
+ * Mirrors JVM `ErgoBoxCandidate.get` / `CBox.regs` (`ErgoBoxCandidate.scala:69-83`,
+ * `ErgoBox.scala:75-82`, `CBox.scala:76-94`).
  *
- * Exported since v6 P7a: shared with the SBox.getReg (99:19) MethodCall handler.
+ * Shared with `DeserializeRegister` substitution (`_substitute-deserialize.ts`).
+ * `SBox.getReg` (99:19) calls `readBoxRegister` instead.
  */
 export function getRegisterEntry(
   box: ErgoBox,
@@ -135,13 +132,23 @@ export function getRegisterEntry(
   }
 }
 
+/**
+ * `CBox.getReg` (`CBox.scala:32-44, 76-94`) converts every stored register's `SType` via
+ * `Evaluation.stypeToRType` on its first nonnegative read.
+ */
+export function readBoxRegister(box: ErgoBox, id: number): ReturnType<typeof getRegisterEntry> {
+  if (id < 0) return undefined
+  for (const register of Object.values(box.registers)) {
+    if (register !== undefined) assertRuntimeType(register.tpe)
+  }
+  return id <= 9 ? getRegisterEntry(box, id) : undefined
+}
+
 export function evalExtractRegisterAs(
   e: ExtractRegisterAs,
   env: Env,
   ctx: EvalContext
 ): SValue {
-  // Pattern A: cost BEFORE eval-child.
-  ctx.addCost(EXTRACT_REGISTER_AS_COST)
   const input = evalExpr(e.input, env, ctx)
   if (input.kind !== 'Box') {
     throw new EvalError(
@@ -149,22 +156,21 @@ export function evalExtractRegisterAs(
       'extract-input-not-box'
     )
   }
-  // Validate register id: sigma-rust's RegisterId::try_from(i8) rejects < 0 or > 9.
-  // Matches extract_reg_as.rs:27-33 (RegisterIdOutOfBounds).
+  ctx.addCost(EXTRACT_REGISTER_AS_COST)
+  // Validate register id (`transformers.scala:483-495`, `ErgoBox.findRegisterByIndex`).
   if (e.registerId < 0 || e.registerId > 9) {
     throw new EvalError(
       `ExtractRegisterAs: registerId ${e.registerId} is out of range (0..=9)`,
       'register-id-out-of-range'
     )
   }
-  const entry = getRegisterEntry(input.value, e.registerId)
+  assertRuntimeType(e.elemTpe)
+  const entry = readBoxRegister(input.value, e.registerId)
   if (entry === undefined) {
-    // Absent non-mandatory register → Option(None).
-    // Matches sigma-rust: None => Ok(Value::Opt(None)).
+    // Absent non-mandatory register → Option(None) (`CBox.scala:32-44`).
     return { kind: 'Option', elem: e.elemTpe, value: null }
   }
-  // Type-assertion: if entry.tpe ≠ elemTpe, sigma-rust THROWS (not returns None).
-  // Matches extract_reg_as.rs:39-44 (EvalError::UnexpectedValue).
+  // Type-assertion: if entry.tpe ≠ elemTpe, JVM `CBox.getReg` throws (`CBox.scala:41`).
   if (!sTypeEquals(entry.tpe, e.elemTpe)) {
     throw new EvalError(
       `ExtractRegisterAs: register R${e.registerId} type mismatch ` +

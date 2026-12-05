@@ -1,23 +1,15 @@
 /**
- * GetVar arm — context-extension lookup by varId. Leaf arm (no
+ * GetVar arm: context-extension lookup by varId. Leaf arm (no
  * children); reads `ctx.extension.values[varId]`.
  *
- * Sigma-rust ref: ergotree-interpreter/src/eval/get_var.rs:10-23
- *   ctx.add_jit_cost(10)?;                          // BEFORE (leaf)
- *   match ctx.extension.values.get(&self.var_id) {
- *     None => Ok(Value::Opt(None)),
- *     Some(v) if v.tpe == self.var_tpe => Ok((Some(v.v.clone())).into()),
- *     Some(v) => Err(TryExtractFromError(...)),     // type-mismatch THROWS
- *   }
+ * The JVM resolves the requested RType (`transformers.scala:579-582`), charges
+ * 10, then looks up the variable (`CContext.scala:61-75`).
  *
- * Cost-charging order: envelope BEFORE (Pattern A; leaf arm).
+ * Type-mismatch throws (`CContext.scala:71`, NOT None), surfaced as typed code
+ * `'get-var-type-mismatch'`. Parallels `'register-type-mismatch'` for ExtractRegisterAs.
  *
- * Type-mismatch throws (matches sigma-rust; NOT None) — surfaced as
- * typed code 'get-var-type-mismatch'. Parallels phase 2f narrow's
- * 'register-type-mismatch' for ExtractRegisterAs.
- *
- * Defensive 'context-field-missing' guards against ctx.extension being
- * undefined (reused from Task 1 / GlobalVars pattern).
+ * Defensive `'context-field-missing'` guards against `ctx.extension` being
+ * undefined.
  */
 
 import type { GetVar, SValue } from '../mir/types'
@@ -25,12 +17,13 @@ import type { Env } from './env'
 import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { sTypeEquals } from '../mir/stype-helpers'
+import { assertRuntimeType } from './_coll'
 
-// Cost source: sigma-rust eval/get_var.rs:12 — ctx.add_jit_cost(10)?
+// Cost source: JVM GetVar.costKind = FixedCost(10) (`transformers.scala:589`).
 const GET_VAR_COST = 10
 
 export function evalGetVar(e: GetVar, _env: Env, ctx: EvalContext): SValue {
-  // Pattern A: cost BEFORE (leaf arm — no child eval).
+  assertRuntimeType(e.varTpe)
   ctx.addCost(GET_VAR_COST)
   if (ctx.extension === undefined) {
     throw new EvalError(

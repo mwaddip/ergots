@@ -34,7 +34,7 @@
 import type { STypeVar, SType, SValue, ValDef } from '../../mir/types'
 import { ByteReader, ByteWriter, readVlqU32 } from '@ergots/scorex'
 import { ExprParseError, ExprSerializeError } from '../errors'
-import { exprTpe } from '../../mir/expr-tpe'
+import { exprTpe, recordValStoreBinding } from '../../mir/expr-tpe'
 import { parseSType } from '../parse-stype'
 import { serializeSType } from '../serialize-stype'
 // Forward import: parse.ts and serialize.ts re-export their dispatcher
@@ -119,6 +119,7 @@ export function parseValDef(
   // read. A read that throws (a cast of an input's type) propagates as its own ExprTpeError, the
   // JVM's exception class; an Apply of a non-function types as NOTYPE_JVM and parses on.
   valDefTypes.set(id, exprTpe(rhs, treeVersion))
+  recordValStoreBinding(valDefTypes, id, { kind: 'expr', expr: rhs })
   // tpeArgs present + non-empty ⇒ FunDef; absent/[] ⇒ plain ValDef. We omit the
   // field entirely (rather than storing []) for an empty list so a FunDef with
   // zero declared type args round-trips identically to a plain ValDef — which

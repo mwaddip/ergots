@@ -50,6 +50,7 @@
 import type { FuncArg, FuncValue, SType, SValue } from '../../mir/types'
 import { ByteReader, ByteWriter, readVlqU32 } from '@ergots/scorex'
 import { ExprSerializeError } from '../errors'
+import { recordValStoreBinding } from '../../mir/expr-tpe'
 import { parseSType } from '../parse-stype'
 import { serializeSType } from '../serialize-stype'
 // Forward import for recursive descent — see comment in val-def.ts.
@@ -87,6 +88,7 @@ export function parseFuncValue(
   // — sigma-rust uses HashMap::insert and never removes.
   for (const a of args) {
     valDefTypes.set(a.id, a.tpe)
+    recordValStoreBinding(valDefTypes, a.id, { kind: 'type', tpe: a.tpe })
   }
   const body = parseExpr(r, constantTypes, constantValues, valDefTypes, treeVersion)
   return { tag: 'FuncValue', args, body }

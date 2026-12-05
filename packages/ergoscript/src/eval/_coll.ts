@@ -98,6 +98,11 @@ function guard<T>(fn: () => T): T {
   }
 }
 
+/** Resolve a descriptor at a JVM `Evaluation.stypeToRType` call site (`Evaluation.scala:18-56`). */
+export function assertRuntimeType(tpe: SType): void {
+  guard(() => _arrayClassOf(tpe))
+}
+
 /** The data reader's class for a value handed in without `cls`. */
 export function classOf(v: CollValue): CollClass {
   return guard(() => _classOf(v))

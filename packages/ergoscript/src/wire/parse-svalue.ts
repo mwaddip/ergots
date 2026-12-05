@@ -80,6 +80,7 @@ import { decodeUtf8Lossy } from './_utf8'
 // `./build`, as the module boundary says ("A collection's class" in
 // `facts/ergoscript-eval.md`).
 import { fromData, tupleColl } from '../coll/build'
+import { arrayClassOf, CollTypeRefused } from '../coll/class'
 
 // JVM `ErgoBox.MaxBoxSize` = `SigmaConstants.MaxBoxSize` = 4 * 1024
 // (SigmaConstants.scala:24, surfaced at ErgoBox.scala:127). The SBox data
@@ -319,42 +320,6 @@ export function violatesCheckV6Type(tpe: SType): boolean {
 }
 
 /**
- * The JVM's `Evaluation.stypeToRType(t)` (core/shared/src/main/scala/sigma/Evaluation.scala:18-56) as a
- * check, for a `Coll`'s element type (see the SColl arm). It accepts every primitive and predefined type
- * (`:19-36`) and recurses through a tuple of any arity (a pair, `:37-40`; any other, `:41-48`), `Coll`
- * (`:49`), `Option` (`:50`) and an SFunc of one argument and no type parameters, its argument and result
- * (`:51-53`). Anything else, an STypeVar or any other SFunc, is its `sys.error` (`:54-55`): a
- * RuntimeException, which no sized tree degrades on.
- */
-function checkStypeToRType(t: SType): void {
-  switch (t.tag) {
-    case 'STuple':
-      for (const item of t.items) checkStypeToRType(item)
-      return
-    case 'SColl':
-    case 'SOption':
-      checkStypeToRType(t.elem)
-      return
-    case 'SFunc':
-      if (t.args.length === 1 && t.tpeParams.length === 0) {
-        checkStypeToRType(t.args[0]!)
-        checkStypeToRType(t.result)
-        return
-      }
-      break
-    case 'STypeVar':
-      break
-    default:
-      return
-  }
-  const what = t.tag === 'SFunc' ? 'an SFunc of other than one argument, or with type parameters' : 'a type variable'
-  throw new SValueParseError(
-    `a collection's element type holds ${what}: no RType (Evaluation.stypeToRType)`,
-    'coll-elem-type-no-rtype'
-  )
-}
-
-/**
  * Parse an SValue from the reader `r`, driven by the type `t`. Throws
  * {@link SValueParseError} on malformed bytes or on deferred kinds, and
  * `ReaderError('max-tree-depth-exceeded')` (from the shared reader-level
@@ -537,10 +502,17 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
         return fromData(t.elem, items)
       }
       // General case: the item RType first, then each item by `t.elem`. The JVM's deserializeColl
-      // (CoreDataSerializer.scala:158-173) builds the item RType before it reads any item, an empty
+      // (CoreDataSerializer.scala:166-193) builds the item RType before it reads any item, an empty
       // collection included: a tuple element of other than two items takes collRType(AnyType) unchecked
-      // (:162-163); any other element goes through Evaluation.stypeToRType (:160-161, :164-165).
-      if (t.elem.tag !== 'STuple' || t.elem.items.length === 2) checkStypeToRType(t.elem)
+      // (:179-180); any other element goes through Evaluation.stypeToRType (:177-178, :181-182).
+      if (t.elem.tag !== 'STuple' || t.elem.items.length === 2) {
+        try {
+          arrayClassOf(t.elem)
+        } catch (error) {
+          if (!(error instanceof CollTypeRefused)) throw error
+          throw new SValueParseError(error.message, 'coll-elem-type-no-rtype')
+        }
+      }
       const items: SValue[] = new Array(len)
       for (let i = 0; i < len; i++) {
         items[i] = parseSValue(t.elem, treeVersion, r, valDefTypes)

@@ -266,6 +266,30 @@ export function methodSignature(typeId: number, methodId: number): MethodSignatu
 }
 
 /**
+ * Mirror JVM `getSpecializedMethodFor` / `SMethod.specializeFor`
+ * (`MethodCallSerializer.scala:84-96`, `SMethod.scala:177-199`):
+ *   (1) apply explicit type args to `tDom` + `tRange` (`withConcreteTypes`),
+ *   (2) unify the substituted `tDom` against `[receiver, ...argTpes]`.
+ *
+ * When unification fails, `SMethod.specializeFor` returns the unspecialised
+ * table method unchanged, leaving its `tRange` type variables intact (for
+ * example `Coll[OV]` on `Coll.map` / `Coll.flatMap`, which `stypeToRType`
+ * then rejects at evaluation).
+ */
+export function specializeMethodRange(
+  sig: MethodSignature,
+  receiver: SType,
+  argTpes: readonly SType[],
+  explicitTypeArgs: Record<string, SType>
+): SType {
+  const explicitSubst: STypeSubst = new Map(Object.entries(explicitTypeArgs))
+  const tDom = sig.tDom.map((t) => applySubst(t, explicitSubst))
+  const tRange = applySubst(sig.tRange, explicitSubst)
+  const unified = unifyTypeLists(tDom, [receiver, ...argTpes])
+  return unified === null ? tRange : applySubst(tRange, unified)
+}
+
+/**
  * Ordered explicit type-variable names written after a call body.
  *
  * Source: sigma-state v6.0.7 `methods.scala:1338-1347,1755-1765,1905-1999`

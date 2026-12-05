@@ -2,7 +2,7 @@
  * STypeSerializeError escape from box serialization → EvalError('serialize-failed').
  *
  * Verifies the try/catch wrappers at two call sites (Task 02):
- *   - method-call.ts:268-275 — SBox.bytesWithoutRef handler (99:4)
+ *   - `method-call.ts` — SBox.bytesWithoutRef handler (99:4)
  *   - extract-bytes-with-no-ref.ts:63-70 — ExtractBytesWithNoRef op-form arm
  *
  * Both paths call `serializeBoxBytesWithoutRef` which serializes each register's
