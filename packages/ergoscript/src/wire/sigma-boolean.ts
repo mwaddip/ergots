@@ -54,12 +54,11 @@ export class SigmaBooleanParseError extends Error {
  * Thrown by `serializeSigmaBoolean` for malformed structural inputs.
  *
  * Error codes:
- *  - 'ec-point-length'            — ProveDlog.h or ProveDhTuple.{g,h,u,v} length ≠ 33 bytes
- *  - 'arity-out-of-range'         — Cand/Cor/Cthreshold items.length out of [1, 0xffff], or a
- *                                   Cthreshold's above 255 (the JVM's CTHRESHOLD require,
- *                                   SigmaBoolean.scala:223, which a JVM node always passes)
- *  - 'cthreshold-k-out-of-range'  — Cthreshold k out of [1, items.length] or > 0xff
- *  - 'unreachable'                — exhaustiveness guard fired (should never happen in practice)
+ *  - 'ec-point-length'            -- ProveDlog.h or ProveDhTuple.{g,h,u,v} length != 33 bytes
+ *  - 'arity-out-of-range'         -- Cand/Cor items.length > 0xffff, or Cthreshold items.length > 255
+ *                                    (the JVM's CTHRESHOLD require, SigmaBoolean.scala:223)
+ *  - 'cthreshold-k-out-of-range'  -- Cthreshold k not an integer in [0, items.length] or > 0xff
+ *  - 'unreachable'                -- exhaustiveness guard fired (should never happen in practice)
  */
 export class SigmaBooleanSerializeError extends Error {
   constructor(
@@ -76,16 +75,15 @@ export class SigmaBooleanSerializeError extends Error {
  * Recursive on conjectures.
  *
  * Error codes:
- *  - 'unknown-opcode'                — opcode byte not in the sigma table
- *  - 'arity-out-of-range'            — items_count > u16 max, checked as it is read; or a
- *                                      Cthreshold with more than 255 children, checked after
- *                                      them (the JVM's CTHRESHOLD require, SigmaBoolean.scala:223)
- *  - 'cthreshold-k-out-of-range'     — k outside [1, items.length]
- *  - 'sigma-conjecture-empty-items'  — items.length < 1 (BoundedVec lower bound)
- *  - 'ec-point-invalid'              — ProveDlog.h or ProveDhTuple.{g,h,u,v} is not a
- *                                      valid curve point (F5 batch 4: leaves get the
- *                                      same validate+normalize as the SValue GE arm;
- *                                      sibling of the serialize-side 'ec-point-length')
+ *  - 'unknown-opcode'                -- opcode byte not in the sigma table
+ *  - 'arity-out-of-range'            -- items_count > u16 max, checked as it is read; or a
+ *                                       Cthreshold with more than 255 children, checked after
+ *                                       them (the JVM's CTHRESHOLD require, SigmaBoolean.scala:223)
+ *  - 'cthreshold-k-out-of-range'     -- k > u16 max (as read) or k > items.length (after children)
+ *  - 'ec-point-invalid'              -- ProveDlog.h or ProveDhTuple.{g,h,u,v} is not a
+ *                                       valid curve point (F5 batch 4: leaves get the
+ *                                       same validate+normalize as the SValue GE arm;
+ *                                       sibling of the serialize-side 'ec-point-length')
  *
  * Source: ergotree-ir/src/serialization/sigmaboolean.rs
  */
@@ -147,28 +145,35 @@ function parseSigmaBooleanBody(r: ByteReader): SigmaBoolean {
     }
     case OP_AND:
     case OP_OR: {
-      // sigma-rust cand.rs:67-69 / cor.rs:67-69: put_u16(items_count as u16), VLQ on wire.
-      const count = r.readUShortVLQ('SigmaConjecture items_count', 'arity-out-of-range')
+      // JVM SigmaBoolean.serializer.parse (SigmaBoolean.scala:80-93): getUShort count, no non-empty check.
+      const count = r.readUShortVLQ(
+        'SigmaConjecture items_count',
+        (n) => new SigmaBooleanParseError(`SigmaConjecture items_count ${n} exceeds u16 bound`, 'arity-out-of-range'),
+      )
       const items: SigmaBoolean[] = []
       for (let i = 0; i < count; i++) items.push(parseSigmaBoolean(r))
       return { tag: op === OP_AND ? 'Cand' : 'Cor', items }
     }
     case OP_ATLEAST: {
       // JVM SigmaBoolean.serializer.parse (core/.../sigma/data/SigmaBoolean.scala:94-100): k, then
-      // n, each a getUShort (hard above 0xFFFF, as it is read) — sigma-rust cthreshold.rs:108-111
+      // n, each a getUShort (hard above 0xFFFF, as it is read) -- sigma-rust cthreshold.rs:108-111
       // writes the same pair as put_u16, VLQ on wire. Only then does the JVM read the n children;
       // only after that does CTHRESHOLD(k, children)'s constructor run its require (:223),
       // `k >= 0 && k <= children.length && children.length <= 255`.
-      const k = r.readUShortVLQ('Cthreshold k', 'cthreshold-k-out-of-range')
-      const count = r.readUShortVLQ('Cthreshold items_count', 'arity-out-of-range')
+      const k = r.readUShortVLQ(
+        'Cthreshold k',
+        (n) => new SigmaBooleanParseError(`Cthreshold k=${n} exceeds u16 bound`, 'cthreshold-k-out-of-range'),
+      )
+      const count = r.readUShortVLQ(
+        'Cthreshold items_count',
+        (n) => new SigmaBooleanParseError(`Cthreshold items_count ${n} exceeds u16 bound`, 'arity-out-of-range'),
+      )
       const items: SigmaBoolean[] = []
       for (let i = 0; i < count; i++) items.push(parseSigmaBoolean(r))
       // JVM CTHRESHOLD require: k >= 0 && k <= children.length && children.length <= 255.
       // Checked AFTER the children (the CTHRESHOLD constructor is called with the
       // already-read children array), so this ordering meets the same reader state the JVM does.
-      if (k < 0) {
-        throw new SigmaBooleanParseError(`Cthreshold k=${k} below 0`, 'cthreshold-k-out-of-range')
-      }
+      // Note: readUShortVLQ already guarantees k >= 0.
       if (k > count) {
         throw new SigmaBooleanParseError(`Cthreshold k=${k} exceeds n=${count}`, 'cthreshold-k-out-of-range')
       }
@@ -234,17 +239,18 @@ export function serializeSigmaBoolean(sb: SigmaBoolean, w: ByteWriter): void {
       for (const item of sb.items) serializeSigmaBoolean(item, w)
       return
     case 'Cthreshold':
-      // CTHRESHOLD's require(children.length <= 255) (SigmaBoolean.scala:223): no JVM node has
-      // more, and the parse rejects more.
+      // JVM CTHRESHOLD require(k >= 0 && k <= children.length && children.length <= 255)
+      // (SigmaBoolean.scala:223): validate both before writing OP_ATLEAST so a failing call
+      // leaves the caller's writer untouched and never emits unparseable bytes.
       if (sb.items.length > 255) {
         throw new SigmaBooleanSerializeError(
           `Cthreshold items.length=${sb.items.length} out of range`,
           'arity-out-of-range'
         )
       }
-      if (sb.k > 0xff) {
+      if (!Number.isInteger(sb.k) || sb.k < 0 || sb.k > sb.items.length || sb.k > 0xff) {
         throw new SigmaBooleanSerializeError(
-          `Cthreshold k=${sb.k} out of range`,
+          `Cthreshold k=${sb.k} out of range [0, ${sb.items.length}]`,
           'cthreshold-k-out-of-range'
         )
       }

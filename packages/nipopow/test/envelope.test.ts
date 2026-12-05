@@ -218,4 +218,37 @@ describe('NipopowProof envelope (code 91)', () => {
     const body = w.toBytes();
     expect(() => parseNipopowProofEnvelope(body)).toThrow(EnvelopeParseError);
   });
+
+  test('future_pad_length uses JVM getUShort 32-bit wrap (2^32 -> 0) and rejects 0x10000 as oversized', () => {
+    // GetNipopowProof: m=6 (ZigZag 0x0c), k=10 (ZigZag 0x14), headerId=None (0x00), padLen=2^32 (80 80 80 80 10 -> 0)
+    const reqWrapped = hexToBytes('0c14008080808010');
+    const req = parseGetNipopowProof(reqWrapped);
+    expect(req.m).toBe(6);
+    expect(req.k).toBe(10);
+    expect(req.futurePad?.length).toBe(0);
+
+    // GetNipopowProof: padLen=0x10000 (80 80 04) -> EnvelopeParseError('oversized')
+    let errReq: unknown;
+    try {
+      parseGetNipopowProof(hexToBytes('0c1400808004'));
+    } catch (e) {
+      errReq = e;
+    }
+    expect(errReq).toBeInstanceOf(EnvelopeParseError);
+    expect((errReq as EnvelopeParseError).code).toBe('oversized');
+
+    // NipopowProof: proofLen=2, proof=abcd, padLen=2^32 (80 80 80 80 10 -> 0)
+    const proofWrapped = hexToBytes('02abcd8080808010');
+    expect(bytesToHex(parseNipopowProofEnvelope(proofWrapped))).toBe('abcd');
+
+    // NipopowProof: padLen=0x10000 (80 80 04) -> EnvelopeParseError('oversized')
+    let errProof: unknown;
+    try {
+      parseNipopowProofEnvelope(hexToBytes('02abcd808004'));
+    } catch (e) {
+      errProof = e;
+    }
+    expect(errProof).toBeInstanceOf(EnvelopeParseError);
+    expect((errProof as EnvelopeParseError).code).toBe('oversized');
+  });
 });

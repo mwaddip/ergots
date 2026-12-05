@@ -70,9 +70,8 @@ export type VerifyErrorCode =
   | 'cor-derived-challenge-mismatch'
   | 'cthreshold-derived-challenge-mismatch'
   // 'invalid-sigma-tree' fires when verifySignature is invoked on a
-  // hand-constructed SigmaBoolean whose structure violates wire-format
-  // invariants — Cand / Cor / Cthreshold with zero children, or Cthreshold
-  // with k < 1. The wire parser enforces these invariants (see facts/
-  // ergoscript-wire.md `SigmaBooleanParseError` codes); the verifier check
-  // covers hand-built values that bypass parse. Audit ERG-01.
+  // hand-constructed Cthreshold with negative or non-integer k (violating JVM
+  // CTHRESHOLD require(k >= 0 && k <= children.length && children.length <= 255),
+  // SigmaBoolean.scala:223). Empty Cand and k=0 Cthreshold are valid on the JVM
+  // and verified normally; empty Cor returns false to match JVM Interpreter.verifySignature.
   | 'invalid-sigma-tree'

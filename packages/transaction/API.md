@@ -106,7 +106,7 @@ Each output's ergoTree is parsed under the box rules (`parseErgoTreeBytes` from 
 - `RangeError` — `versions` is missing, or holds non-signed-byte halves, or is a pair the JVM cannot build (`ergoTree > activated >= 2`).
 - `ErgoTreeParseError('tree-version-above-activated')` — an output tree, or a tree nested in a register, an extension value or a Box constant, carries a version above `versions.activated` from 2 onwards. Not in the degrade set, so no enclosing tree degrades on it (`@ergots/ergoscript`'s API.md, `parseTree` and `ErgoTreeParseError`).
 - `TxParseError('token-table-index-out-of-range')` — an output candidate references a token-table index beyond the transaction's distinct-token table.
-- `TxParseError('count-out-of-range')` — an io count violates the `TxIoVec` / `get_u32` bounds (inputs `[1,32767]`, outputs `[1,32767]`, dataInputs `{0}∪[1,32767]`), an input's proof is longer than `0xFFFF` bytes (the JVM's `getUShort`), or an input's context-extension entry-count byte is ≥ `0x80`.
+- `TxParseError('count-out-of-range')` — an io count violates the io-count bounds (inputs `[1, 65535]`, dataInputs `{0}∪[1, 65535]`, outputs `[1, 32767]` enforced after reading all output candidates to match JVM `ErgoLikeTransaction`'s constructor), an input's proof is longer than `0xFFFF` bytes (the JVM's `getUShort`), or an input's context-extension entry-count byte is ≥ `0x80`.
 - `TxParseError('extension-id-out-of-range')` — an input's context-extension variable-id byte is ≥ `0x80` (see `SpendingProof`).
 - `TxParseError('extension-v6-type')` — an input's context-extension value has a type containing `Option`, `Header` or `UnsignedBigInt` (see `SpendingProof`).
 - `TxParseError('output-tree-not-reencodable')` — an output tree parses but cannot be written back, for example one holding a 1-item tuple type or a FuncValue argument id of 2^31 or more; the write error is the `cause`. The JVM rejects such a transaction at parse. This check runs once every output is parsed.
@@ -514,7 +514,7 @@ type TxParseErrorCode =
 | Code | When |
 |---|---|
 | `'token-table-index-out-of-range'` | An output candidate references a token-table index beyond the transaction's distinct-token table. Parse only. |
-| `'count-out-of-range'` | inputs/outputCandidates outside `[1, 32767]`; dataInputs outside `{0}∪[1, 32767]`; distinct-token count > 65535×255; an input's proof longer than `0xFFFF` bytes; a context-extension entry count ≥ 128 (count byte ≥ `0x80` on parse, more than 127 entries on serialize); a section's `verOrCount` or transaction count does not fit an `Int`, or the count is 0. Parse and serialize. |
+| `'count-out-of-range'` | inputs outside `[1, 65535]`; dataInputs outside `{0}∪[1, 65535]`; outputCandidates outside `[1, 32767]`; distinct-token count > 65535×255; an input's proof longer than `0xFFFF` bytes; a context-extension entry count ≥ 128 (count byte ≥ `0x80` on parse, more than 127 entries on serialize); a section's `verOrCount` or transaction count does not fit an `Int`, or the count is 0. Parse and serialize. |
 | `'extension-id-out-of-range'` | A context-extension variable-id byte is ≥ `0x80`. Parse only. |
 | `'extension-v6-type'` | A context-extension value's type contains `Option`, `Header` or `UnsignedBigInt` (rule-1019 `CheckV6Type`). Parse only. |
 | `'output-tree-not-reencodable'` | An output tree parsed but cannot be written back; `cause` is the write error. The JVM rejects such a transaction at parse, since its transaction id writes every output tree. Parse only. |

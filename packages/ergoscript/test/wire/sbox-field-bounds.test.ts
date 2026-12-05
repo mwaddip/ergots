@@ -29,7 +29,7 @@
  */
 
 import { describe, it, expect } from 'vitest'
-import { parseSValue } from '../../src/wire/parse-svalue'
+import { parseSValue, SValueParseError } from '../../src/wire/parse-svalue'
 import { serializeSValue } from '../../src/wire/serialize-svalue'
 import { ByteReader, ByteWriter } from '@ergots/scorex'
 
@@ -74,11 +74,17 @@ describe('SBox integer field bounds (audit follow-up)', () => {
     expect(sbox.value.creationHeight).toBe(0x7fffffff)
   })
 
-  it('parser rejects index above u16', () => {
+  it('parser rejects index above u16 with SValueParseError', () => {
     const bytes = sboxBytes([0x01], VLQ_65536)
-    expect(() => parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes), new Map())).toThrow(
-      /SBox index.*exceeds 0xFFFF/,
-    )
+    let err: unknown
+    try {
+      parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes), new Map())
+    } catch (e) {
+      err = e
+    }
+    expect(err).toBeInstanceOf(SValueParseError)
+    expect((err as SValueParseError).code).toBe('sbox-index-out-of-range')
+    expect((err as Error).message).toMatch(/SBox index.*exceeds 0xFFFF/)
   })
 
   it('serializer rejects creation_height above i32 (2^31, > Int.MaxValue)', () => {

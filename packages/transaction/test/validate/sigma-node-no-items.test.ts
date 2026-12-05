@@ -8,8 +8,11 @@
  * 0f2fc79, `sigmaand-node-empty-reject#10`, copied field by field.
  */
 import { describe, it, expect } from 'vitest'
+import { blake2b256 } from '@ergots/scorex'
 import { EvalError } from '@ergots/ergoscript'
+import { signingMessage, TxValidationError } from '../../src/index.ts'
 import { validateStateful } from '../../src/validate/stateful'
+import { hexToBytes } from '../_helpers'
 import { santaTxInputs, type SantaTxEntry } from './_santa-tx'
 
 const SIGMA_AND_WITH_NO_ITEMS: SantaTxEntry = {
@@ -66,5 +69,66 @@ describe('a spend of a box whose tree is a SigmaAnd node with no items', () => {
     }
     expect(thrown).toBeInstanceOf(EvalError)
     expect((thrown as EvalError).code).toBe('sigma-node-no-items')
+  })
+})
+
+describe('a spend of a box whose tree is a SigmaPropConstant with empty Cand/Cor or k=0 Cthreshold', () => {
+  const buildSpend = (treeHex: string, fsPrefix: number[]) => {
+    const boxHex = SIGMA_AND_WITH_NO_ITEMS.input_boxes_hex[0]!.replace('00ea00', treeHex)
+    const { tx, deps } = santaTxInputs({
+      ...SIGMA_AND_WITH_NO_ITEMS,
+      input_boxes_hex: [boxHex],
+    })
+    const boxId = blake2b256(hexToBytes(boxHex))
+    const baseTx = {
+      ...tx,
+      inputs: [
+        {
+          ...tx.inputs[0]!,
+          boxId,
+        },
+      ],
+    }
+    const msg = signingMessage(baseTx)
+    const proof = blake2b256(Uint8Array.from([...fsPrefix, ...msg])).slice(0, 24)
+    return {
+      tx: {
+        ...baseTx,
+        inputs: [
+          {
+            ...baseTx.inputs[0]!,
+            spendingProof: {
+              ...baseTx.inputs[0]!.spendingProof,
+              proofBytes: proof,
+            },
+          },
+        ],
+      },
+      deps,
+    }
+  }
+
+  it('accepts SigmaPropConstant(CAND([])) (00089600) with its valid Fiat-Shamir proof', () => {
+    const { tx, deps } = buildSpend('00089600', [0x00, 0x00, 0x00, 0x00])
+    const cost = validateStateful(tx, deps)
+    expect(cost).toBeGreaterThan(0)
+  })
+
+  it('accepts SigmaPropConstant(CTHRESHOLD(0, [])) (0008980000) with its valid Fiat-Shamir proof', () => {
+    const { tx, deps } = buildSpend('0008980000', [0x00, 0x02, 0x00, 0x00, 0x00])
+    const cost = validateStateful(tx, deps)
+    expect(cost).toBeGreaterThan(0)
+  })
+
+  it('rejects SigmaPropConstant(COR([])) (00089700) with TxValidationError(script-reduced-false)', () => {
+    const { tx, deps } = buildSpend('00089700', [0x00, 0x01, 0x00, 0x00])
+    let thrown: unknown
+    try {
+      validateStateful(tx, deps)
+    } catch (err) {
+      thrown = err
+    }
+    expect(thrown).toBeInstanceOf(TxValidationError)
+    expect((thrown as TxValidationError).code).toBe('script-reduced-false')
   })
 })

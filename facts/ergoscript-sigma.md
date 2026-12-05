@@ -90,11 +90,10 @@ It is consumed by `verifySignature` (this slice) and by the eval-side `SigmaProp
 - `ProveDlog.h.length === 33`
 - `ProveDhTuple.{g,h,u,v}.length === 33`
 - **GE canonical-bytes:** `ProveDlog.h` and `ProveDhTuple.{g,h,u,v}` are canonical SEC1 — exactly 33 zero bytes (identity) or a curve-validated `0x02`/`0x03`-lead compressed point. 0x00-lead wire payloads NORMALIZE to the canonical identity; invalid non-0x00-lead payloads throw `SigmaBooleanParseError('ec-point-invalid')`. Mirrors the JVM, which parses these leaves through `GroupElementSerializer.parse` (`SigmaBoolean.scala:36-44,71-80`). Eval-side producers already conform (`CreateProveDlog`/`CreateProveDhTuple` consume canonical `SValue.GroupElement` values — see the GE canonical-bytes invariant in [`facts/ergoscript-eval.md`](./ergoscript-eval.md)). The verifier and `SigmaPropBytes` may rely on canonicality; the identity-aware `ecPointEqual` stays as defense-in-depth.
-- `Cand.items.length >= 1`
-- `Cor.items.length >= 1`
-- `Cthreshold.items.length >= 1` (mirrors sigma-rust's `BoundedVec<T, 1, 255>`)
-- `Cthreshold.items.length <= 255` (the JVM's `CTHRESHOLD` `require`, `core/.../sigma/data/SigmaBoolean.scala:223`, checked after the children are read; since 2026-09-28)
-- `Cthreshold.k in [1, items.length]`
+- `Cand.items.length in [0, 0xFFFF]` (JVM `CAND` constructor has no `nonEmpty` require, `SigmaBoolean.scala:149`)
+- `Cor.items.length in [0, 0xFFFF]` (JVM `COR` constructor has no `nonEmpty` require, `SigmaBoolean.scala:185`)
+- `Cthreshold.items.length in [0, 255]` (JVM `CTHRESHOLD` `require`, `core/.../sigma/data/SigmaBoolean.scala:223`, checked after the children are read)
+- `Cthreshold.k in [0, items.length]`
 
 ## `VerifyError` taxonomy (9 codes)
 
@@ -122,7 +121,7 @@ It is consumed by `verifySignature` (this slice) and by the eval-side `SigmaProp
 
 ### Structural-validation code
 
-- **`'invalid-sigma-tree'`** — thrown when `verifySignature` is invoked on a hand-constructed `SigmaBoolean` whose structure violates wire-format invariants the parser enforces. Specifically: `Cand` / `Cor` / `Cthreshold` with empty `items`, or `Cthreshold` with `k < 1`. The wire parser no longer rejects empty Cand/COR or k=0 Cthreshold at parse (those are accepted and rejected at construction-time or by `verifySignature`); the wire parser still rejects `k > items.length` and `items.length > 255` at parse. This code is the parallel surface for callers who construct `SigmaBoolean` programmatically and skip parse. The three structural checks are unified under this one code; the `Cor` zero-children branch previously threw `'truncated-signature'`, a misnomer.
+- **`'invalid-sigma-tree'`** — thrown when `verifySignature` is invoked on a hand-constructed `Cthreshold` whose `k` is negative or not an integer (wire-parsed `Cthreshold` nodes always have integer `k >= 0`). Empty `Cand([])` and `Cthreshold(0, ...)` (including `Cthreshold(0, [])`) verify normally to match the JVM (`SigSerializer.scala:210-263`, `GF2_192_Poly.scala:50-57`), and empty `Cor([])` (top-level or nested) returns `false` without throwing, matching JVM `Interpreter.verifySignature` (`Interpreter.scala:462-484`). The wire parser still rejects `k > items.length` and `items.length > 255` at parse (`SigmaBoolean.scala:223`), and `verifySignature` throws `'cthreshold-polynomial-bytes-mismatch'` if a hand-built `Cthreshold` violates `k > items.length` or `items.length > 255`.
 
 ## Internal helpers (not part of the public contract)
 

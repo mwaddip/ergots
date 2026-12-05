@@ -311,17 +311,27 @@ export class ByteReader {
     return Number(this.readVlqBigInt());
   }
 
-  /** getUShort (CoreByteReader.scala:58-61): reads VLQ as 64-bit unsigned,
-   *  truncates to 32-bit via asUintN, converts to number, range-checks ≤ 0xFFFF.
-   *  Values ≥ 2^32 that wrap into [0, 0xFFFF] are accepted (matching JVM).
-   *  Throws ReaderError with `code` if the truncated value exceeds 0xFFFF. */
-   readUShortVLQ(field: string, code: string): number {
-    const n = BigInt.asUintN(32, this.readVlqBigInt())
-    const num = Number(n)
+  /**
+   * Read a JVM `VLQReader.getUShort()` value (scorex-util 0.2.1 `VLQReader.scala:30-34`,
+   * wrapped by `CoreByteReader.scala:58-61` for the single entry `positionLimit` check):
+   * reads VLQ as unsigned 64-bit (`getULong`), truncates to 32-bit (`l2i` / `asUintN(32)`),
+   * and requires the low 32 bits to lie in `[0, 0xFFFF]`. Values >= 2^32 whose low 32 bits
+   * fall in `[0, 0xFFFF]` are accepted, matching the JVM.
+   *
+   * When the truncated 32-bit value exceeds `0xFFFF`, throws `onOutOfRange(num)` if
+   * supplied (letting callers surface their own domain parse error) or
+   * `ReaderError(..., 'value-out-of-range')`.
+   */
+  readUShortVLQ(field = 'ushort', onOutOfRange?: (num: number) => Error): number {
+    const n = BigInt.asUintN(32, this.readVlqBigInt());
+    const num = Number(n);
     if (num > 0xffff) {
-      throw new ReaderError(`${field} ${num} exceeds 0xFFFF (JVM getUShort)`, code as ReaderError['code'])
+      if (onOutOfRange) {
+        throw onOutOfRange(num);
+      }
+      throw new ReaderError(`${field} ${num} exceeds 0xFFFF (JVM getUShort)`, 'value-out-of-range');
     }
-    return num
+    return num;
   }
 
   /**

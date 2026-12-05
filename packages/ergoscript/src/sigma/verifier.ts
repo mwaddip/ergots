@@ -208,7 +208,7 @@ function parseCheckedTree(
   sb: SigmaBoolean,
   challenge: Uint8Array,
   reader: ProofBytesReader,
-): CheckedTree {
+): CheckedTree | null {
   switch (sb.tag) {
     case 'TrivialProp': {
       // Sigma-rust returns SigParsingError::TrivialPropFound when a TrivialProp
@@ -241,22 +241,14 @@ function parseCheckedTree(
     }
     case 'Cand': {
       // Cand: every child inherits the parent challenge; no per-child
-      // challenges are written to or read from the proof. The proof stream
-      // goes straight into each child's z (or that child's own conjecture-
-      // bytes, recursively).
-      // sigma-rust: sig_serializer.rs:178-186.
-      // Audit ERG-01: reject empty Cand (the wire parser already enforces
-      // items.length >= 1 per SigmaBooleanParseError 'sigma-conjecture-empty-items';
-      // this check covers hand-constructed SigmaBoolean values bypassing parse).
-      if (sb.items.length < 1) {
-        throw new VerifyError(
-          `verifySignature: Cand with zero children — invalid SigmaBoolean tree`,
-          'invalid-sigma-tree',
-        )
-      }
+      // challenges are written to or read from the proof. Empty Cand is valid
+      // in JVM SigmaBoolean.scala:149 and SigSerializer.scala:210-217 (zero
+      // child reads, verified purely by Fiat-Shamir root challenge match).
       const children: CheckedTree[] = []
       for (const child of sb.items) {
-        children.push(parseCheckedTree(child, challenge, reader))
+        const checked = parseCheckedTree(child, challenge, reader)
+        if (checked === null) return null
+        children.push(checked)
       }
       return { tag: 'CandChecked', challenge, children }
     }
@@ -264,25 +256,27 @@ function parseCheckedTree(
       // Cor: read each non-last child's challenge from the proof; recurse
       // with that explicit challenge. The last child's challenge is derived
       // as XOR(parent, all-read-children-challenges).
-      // sigma-rust: sig_serializer.rs:188-214.
-      // Audit ERG-01: reject empty Cor (parser enforces; check covers
-      // hand-constructed values bypassing parse).
+      // Empty Cor is parseable on the JVM (SigmaBoolean.scala:185), but
+      // SigSerializer.scala:228-234 indexes or.children(-1), throwing
+      // IndexOutOfBoundsException which Interpreter.verifySignature catches
+      // and turns into `false` (Interpreter.scala:462-482).
       const n = sb.items.length
       if (n < 1) {
-        throw new VerifyError(
-          `verifySignature: Cor with zero children — invalid SigmaBoolean tree`,
-          'invalid-sigma-tree',
-        )
+        return null
       }
       const children: CheckedTree[] = []
       const readChallenges: Uint8Array[] = []
       for (let i = 0; i < n - 1; i++) {
         const c = reader.readChallenge()
         readChallenges.push(c)
-        children.push(parseCheckedTree(sb.items[i]!, c, reader))
+        const checked = parseCheckedTree(sb.items[i]!, c, reader)
+        if (checked === null) return null
+        children.push(checked)
       }
       const lastChallenge = xorFoldChallenges(challenge, readChallenges)
-      children.push(parseCheckedTree(sb.items[n - 1]!, lastChallenge, reader))
+      const lastChecked = parseCheckedTree(sb.items[n - 1]!, lastChallenge, reader)
+      if (lastChecked === null) return null
+      children.push(lastChecked)
       return { tag: 'CorChecked', challenge, children }
     }
     case 'Cthreshold': {
@@ -290,27 +284,26 @@ function parseCheckedTree(
       // coefficients), reconstruct Q with constant = parent challenge as
       // Gf2_192Element, then each child i (1-based) gets challenge =
       // Q.evaluate(i) serialized to 24 bytes.
-      // sigma-rust: sig_serializer.rs:217-237.
+      // JVM CTHRESHOLD allows 0 <= k <= n <= 255 (SigmaBoolean.scala:223),
+      // including k = 0 (n = 0 or n >= 1): SigSerializer.scala:242-263 reads
+      // (n - k) * 24 coefficient bytes and verifies via Fiat-Shamir.
       const n = sb.items.length
       const k = sb.k
-      // Audit ERG-01: reject Cthreshold with k < 1 or empty items. parser
-      // enforces 1 <= k <= n with n >= 1; this check covers hand-constructed
-      // values bypassing parse.
-      if (n < 1) {
+      if (!Number.isInteger(k) || k < 0) {
         throw new VerifyError(
-          `verifySignature: Cthreshold with zero children — invalid SigmaBoolean tree`,
-          'invalid-sigma-tree',
-        )
-      }
-      if (k < 1) {
-        throw new VerifyError(
-          `verifySignature: Cthreshold k=${k} < 1 — invalid SigmaBoolean tree`,
+          `verifySignature: Cthreshold k=${k} < 0 or non-integer -- invalid SigmaBoolean tree`,
           'invalid-sigma-tree',
         )
       }
       if (k > n) {
         throw new VerifyError(
-          `verifySignature: Cthreshold k=${k} > n=${n} — invalid tree shape`,
+          `verifySignature: Cthreshold k=${k} > n=${n} -- invalid tree shape`,
+          'cthreshold-polynomial-bytes-mismatch',
+        )
+      }
+      if (n > 0xff) {
+        throw new VerifyError(
+          `verifySignature: Cthreshold children count ${n} exceeds u8 -- invalid tree shape`,
           'cthreshold-polynomial-bytes-mismatch',
         )
       }
@@ -323,16 +316,10 @@ function parseCheckedTree(
       const children: CheckedTree[] = []
       for (let i = 0; i < n; i++) {
         const oneBasedIndex = i + 1
-        // n is bounded by BoundedVec<2, 255>, so 1-based index fits in u8;
-        // defensive against (theoretically impossible) larger n.
-        if (oneBasedIndex > 0xff) {
-          throw new VerifyError(
-            `verifySignature: Cthreshold child index ${oneBasedIndex} exceeds u8 — invalid tree shape`,
-            'cthreshold-polynomial-bytes-mismatch',
-          )
-        }
         const childChallenge = polynomial.evaluate(oneBasedIndex).toBytes()
-        children.push(parseCheckedTree(sb.items[i]!, childChallenge, reader))
+        const checked = parseCheckedTree(sb.items[i]!, childChallenge, reader)
+        if (checked === null) return null
+        children.push(checked)
       }
       return { tag: 'CthresholdChecked', challenge, k, children }
     }
@@ -437,9 +424,11 @@ export function verifySignature(
     )
   }
 
-  // Step 4: recursive parse — builds the CheckedTree with derived per-node
-  // challenges and per-leaf commitments.
+  // Step 4: recursive parse -- builds the CheckedTree with derived per-node
+  // challenges and per-leaf commitments. Returns null for empty Cor (JVM
+  // SigSerializer hits IndexOutOfBoundsException, caught as `false`).
   const tree = parseCheckedTree(sb, rootChallenge, reader)
+  if (tree === null) return false
 
   // Step 5: FS phase — walk the CheckedTree to build the canonical byte
   // string, then append the message and hash.
