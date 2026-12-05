@@ -4,8 +4,9 @@
  * Sigma-rust ref: ergotree-interpreter/src/eval/bin_op.rs (Arith arm at lines
  * 184-218 in the Evaluable impl for BinOp).
  *
- * All ops compute in bigint internally for uniform overflow checking.
- * Max/Min cannot overflow (no range check needed).
+ * All ops compute in bigint internally. Plus, Minus, Multiply, BigInt Divide,
+ * and Modulo check the signed result range. Fixed-width Divide narrows the
+ * quotient to its operand width. Max and Min select an operand.
  * Divide/Modulo throw 'arith-divide-by-zero' when the right operand is zero,
  * checked BEFORE performing the operation.
  *
@@ -29,14 +30,7 @@
  *   Long:   [-2^63,  2^63 - 1]
  *   BigInt: [-2^255, 2^255 - 1]
  *
- * Arithmetic is computed in bigint and then range-checked; throws
- * 'arith-overflow' on violation. Narrow back to number for Byte/Short/Int
- * before constructing the return SValue (via bigIntToValue from _numeric.ts).
- *
- * Mirrors sigma-rust's checked_add/sub/mul/div/rem on the per-type native
- * integers; bigint-everywhere is the clean TS equivalent of that per-type
- * dispatch. JS BigInt `/` truncates toward zero, matching Rust's signed integer
- * checked_div behavior.
+ * The result is converted to the operand's SValue kind by bigIntToValue.
  */
 import type { BinOp, SValue, ArithOp } from '../../mir/types'
 import { SANY_JVM, NOTYPE_JVM } from '../../mir/types'
@@ -50,6 +44,7 @@ import {
   valueToBigInt,
   bigIntToValue,
   checkRange,
+  maskToKind,
   widerKind,
   upcastCost,
 } from './_numeric'
@@ -119,6 +114,7 @@ function assertArithImplForLeftType(e: BinOp, treeVersion: number): void {
 // Main evaluator.
 // ---------------------------------------------------------------------------
 
+/** sigma-state v6.0.7 trees.scala:722-736,791-802 and ExactIntegral.scala:18-31,36-144. */
 export function evalArithOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
   // Guard: dispatch in bin-op.ts ensures this, but be explicit for debuggability.
   if (e.op.kind !== 'Arith') throw new Error('evalArithOp: wrong kind')
@@ -224,18 +220,20 @@ export function evalArithOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
       break
 
     case 'Divide':
-      // Checked before compute — sigma-rust checked_div returns None for b==0.
       if (b === 0n) {
         throw new EvalError(
           `BinOp.Arith.Divide: divide by zero`,
           'arith-divide-by-zero',
         )
       }
-      // JS BigInt `/` truncates toward zero — same as Rust i8/i16/i32/i64
-      // signed checked_div. BigInt256 MIN / -1 overflows (result would be
-      // 2^255, outside the [-2^255, 2^255-1] range); checkRange catches it.
+      // ExactIntegral.quot delegates to Scala Integral, whose fixed-width
+      // quotient wraps MIN / -1 to MIN.
       result = a / b
-      checkRange(result, kind, 'arith-overflow')
+      if (kind === 'BigInt') {
+        checkRange(result, kind, 'arith-overflow')
+      } else {
+        result = maskToKind(result, kind)
+      }
       break
 
     case 'Modulo':
