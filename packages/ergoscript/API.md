@@ -459,7 +459,7 @@ The full list is in `facts/ergoscript-wire.md` § "Error taxonomy"; these are th
 | `'method-type-no-methods'` | Soft, rule 1010: a `MethodCall` or `PropertyCall` whose type id has no methods at the tree's version (UnsignedBigInt's, 9, below v3) |
 | `'method-unknown'` | Soft, rule 1016: a method id its type does not have at the tree's version (a v6-only method below v3, for one) |
 
-Retired on 2026-09-30: `'val-def-rhs-tpe'` (a ValDef right-hand side's type read now throws its own error, often an `ExprTpeError`) and `'select-field-index-out-of-range'` (the constructor's cast, then its index, decide: see `ExprTpeError`). Three `ExprParseError` codes are class casts (`'numeric-cast-target-not-numeric'`, `'block-value-item-not-val-def'` and `'fun-def-tpe-arg-not-type-var'`): inside a script decoded at spend, each leaves the Deserialize node in place, as the JVM's substitution swallows a `ClassCastException`, and so does every `ExprTpeError` code below but `'select-field-out-of-range'` and the two defensive ones.
+Retired on 2026-09-30: `'val-def-rhs-tpe'` (a ValDef right-hand side's type read now throws its own error, often an `ExprTpeError`) and `'select-field-index-out-of-range'` (the constructor's cast, then its index, decide: see `ExprTpeError`). Three `ExprParseError` codes are class casts (`'numeric-cast-target-not-numeric'`, `'block-value-item-not-val-def'` and `'fun-def-tpe-arg-not-type-var'`): inside a script decoded at spend, each leaves the Deserialize node in place, as the JVM's substitution swallows a `ClassCastException`, and so does every `ExprTpeError` code below except `'select-field-out-of-range'`, `'type-subst-invalid-tpe-param'`, and the two defensive ones.
 
 ### `ExprTpeError` codes
 
@@ -471,6 +471,7 @@ Retired on 2026-09-30: `'val-def-rhs-tpe'` (a ValDef right-hand side's type read
 | `'by-index-input-not-scoll'`, `'option-get-input-not-soption'`, `'option-get-or-else-input-not-soption'`, `'select-field-input-not-stuple'`, `'map-mapper-not-sfunc'` | The input has another type that is not the class the node casts to |
 | `'filter-input-not-scoll'`, `'slice-input-not-scoll'`, `'append-input-not-scoll'` | New on 2026-09-30: a `Filter`, `Slice` or `Append` input that is no collection or tuple (these passed any concrete type through before) |
 | `'select-field-out-of-range'` | A `SelectField` index of 0, of 128 or more, or past the tuple's arity (`IndexOutOfBoundsException`) |
+| `'type-subst-invalid-tpe-param'` | `applySubst`'s non-`SFunc` Kiama rewrite attempted to replace a nested `SFunc`'s `STypeParam` identifier with a non-`STypeVar` type (`Rewriter.scala:258-264` `RuntimeException`, not a `ClassCastException`) |
 | `'bin-op-kind-unhandled'`, `'tpe-not-implemented'` | Defensive; unreachable for a parsed node |
 
 Retired on 2026-09-30: `'apply-func-no-type'` (an `Apply` of a function that is neither an `SFunc` nor a collection types as the JVM's `NoType`, as in the JVM) and `'negation-input-jvm-sany'`, `'bit-inversion-input-jvm-sany'`, `'bit-op-operand-jvm-sany'` (the constructor's `require`s are construction checks now, the `ExprParseError` codes above).

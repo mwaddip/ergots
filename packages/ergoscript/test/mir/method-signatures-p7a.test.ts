@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { methodSignature, resolveReturnTpe } from '../../src/mir/method-signatures'
+import { methodSignature, resolveMethodCallType } from '../../src/mir/method-signatures'
 import type { SType } from '../../src/mir/types'
 
 const SLONG: SType = { tag: 'SLong' }
@@ -19,14 +19,14 @@ describe('v6 P7a method signatures', () => {
   it('Box.getReg (99:19): explicit T=Long resolves to SOption(SLong)', () => {
     const sig = methodSignature(99, 19)
     expect(sig).toBeDefined()
-    const tpe = resolveReturnTpe(sig!, { tag: 'SBox' }, [{ tag: 'SInt' }], { T: SLONG })
+    const tpe = resolveMethodCallType(sig!, { tag: 'SBox' }, [{ tag: 'SInt' }], { T: SLONG })
     expect(tpe).toEqual({ tag: 'SOption', elem: SLONG })
   })
 
   it('Context.getVarFromInput (101:12): explicit T=Boolean resolves to SOption(SBoolean)', () => {
     const sig = methodSignature(101, 12)
     expect(sig).toBeDefined()
-    const tpe = resolveReturnTpe(
+    const tpe = resolveMethodCallType(
       sig!,
       { tag: 'SContext' },
       [{ tag: 'SShort' }, { tag: 'SByte' }],
@@ -38,7 +38,7 @@ describe('v6 P7a method signatures', () => {
   it('GroupElement.expUnsigned (7:6): closed tRange SGroupElement', () => {
     const sig = methodSignature(7, 6)
     expect(sig).toBeDefined()
-    const tpe = resolveReturnTpe(
+    const tpe = resolveMethodCallType(
       sig!,
       { tag: 'SGroupElement' },
       [{ tag: 'SUnsignedBigInt' }],

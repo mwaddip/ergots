@@ -240,20 +240,17 @@ describe("a PropertyCall with explicit type arguments does not type its object, 
   })
 })
 
-describe("ergots' own SAny still passes rule 1001 (residual 1)", () => {
-  it('a root typed by an unregistered method signature parses under checkType', () => {
-    // 00 db 65 01 fe: PropertyCall typeId 101 (SContext) methodId 1 on CONTEXT, which ergots'
-    // catalog does not register. Pins residual 1 (facts/ergoscript-wire.md): ergots cannot type
-    // the root, and failing its SAny would over-reject honest trees whose root method the catalog
-    // lacks. The JVM knows this method (dataInputs, a Coll[Box]) and fails the root; the method
-    // catalog follow-up closes that.
-    const t = parseTree(hex('00db6501fe'), { checkType: true })
-    expect(isUnparsedTree(t)).toBe(false)
-    if (!isUnparsedTree(t)) {
-      const tpe = exprTpe(t.body, t.header.version)
-      expect(tpe).toEqual({ tag: 'SAny' })
-      expect(tpe).not.toBe(SANY_JVM)
+describe('CONTEXT.dataInputs root fails rule 1001 under checkType', () => {
+  it('unsized CONTEXT.dataInputs (Coll[Box]) rejects with soft-fork-without-size-bit (cause root-not-sigma-prop)', () => {
+    // 00 db 65 01 fe: PropertyCall typeId 101 (SContext) methodId 1 (dataInputs) on CONTEXT.
+    let err: unknown
+    try {
+      parseTree(hex('00db6501fe'), { checkType: true })
+    } catch (e) {
+      err = e
     }
+    expect(err).toMatchObject({ code: 'soft-fork-without-size-bit' })
+    expect((err as Error).cause).toMatchObject({ code: 'root-not-sigma-prop' })
   })
 })
 

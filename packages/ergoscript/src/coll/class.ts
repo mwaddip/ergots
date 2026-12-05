@@ -11,10 +11,10 @@
  * per side of the pair. Each side is again one of these objects.
  *
  * A third shape `'unknown'` marks one empty collection whose array ergots
- * cannot name: a `map` or `flatMap` whose mapper's static range ergots
- * types as `SAny` (no signature entry for the body's method call) and whose
- * input is empty. The JVM has the real range at that call and gives the
- * collection its array; ergots carries the marker, and every reader by
+ * cannot name: a `map` or `flatMap` whose mapper's static range is ergots'
+ * own unresolved `SAny` (a caller-built call outside the 199-pair JVM catalog)
+ * and whose input is empty. The JVM has the real range at that call and gives
+ * the collection its array; ergots carries the marker, and every reader by
  * class takes it by the rule an empty collection of the receiver's own
  * class gives.
  */

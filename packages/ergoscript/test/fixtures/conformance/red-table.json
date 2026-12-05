@@ -219,10 +219,6 @@
       "flatmap-unit-result-eq-accept#48",
       "unit-patch-identity-map-eq-accept#56"
     ],
-    "method-call-type": [
-      "parse-unit-patch-eq-refused-at-parse#73",
-      "unit-patch-eq-refused-at-parse#47"
-    ],
     "method-not-implemented": [
       "unit-coll-append-method-errored#67"
     ]
@@ -270,12 +266,6 @@
       "getvar-pair-expression-serialize-accept#27",
       "getvar-pair-expression-size-accept#15",
       "getvar-tuple-expression-accept#1"
-    ]
-  },
-  "v6/authored/Tuple.non_pair_value_gates.json": {
-    "method-not-implemented": [
-      "min_method_left_any-errored#6",
-      "plus_method_left_any-errored#5"
     ]
   }
 }

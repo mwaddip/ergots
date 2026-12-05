@@ -30,8 +30,6 @@ export const RED_REASONS: Record<string, string> = {
     "ergots' comparer compares two collections item by item and does not first compare their item types, so where the JVM's `equalDataValues` (data/shared/src/main/scala/sigma/data/DataValueComparer.scala:310, the `Coll` case at `:323` on the test `coll1.tItem != coll2.tItem`) short-circuits to `false` on a `tItem` mismatch ergots either answers the item-by-item result or refuses at an item compare.",
   'method-not-implemented':
     "ergots throws its 'method-not-implemented' code: a method id with no handler, or an argument guard that reuses the code.",
-  'method-call-type':
-    "ergots builds the tree and evaluates it; the JVM refuses it at parse because the call's return type keeps a type variable (the patch method's SFunc tRange is Coll[IV]) and the EQ's Constraints$SameType2 check fails on Coll[IV] against Coll[Unit] (data/shared/src/main/scala/sigma/ast/SigmaBuilder.scala Constraints$SameType2).",
   'zero-width-collection':
     'ergots parses a collection of a zero-width item type (SUnit, SColl of SUnit, STuple of SUnit) the JVM refuses at parse under rule 1020 CheckZeroWidthCollection (core/shared/src/main/scala/sigma/serialization/CoreDataSerializer.scala:166-170).',
   'expression-register':

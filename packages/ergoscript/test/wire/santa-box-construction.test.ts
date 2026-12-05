@@ -17,7 +17,7 @@ import { boxTreeOf } from '../../src/wire/box-tree'
 import { ExprParseError } from '../../src/wire/errors'
 import { STypeParseError } from '../../src/wire/parse-stype'
 import { STypeSerializeError } from '../../src/wire/serialize-stype'
-import { ExprTpeError } from '../../src/mir/expr-tpe'
+import { ExprTpeError } from '../../src/mir/expr-tpe-error'
 import { isUnparsedTree } from '../../src/mir/types'
 
 const hex = (s: string) => Uint8Array.from(s.match(/../g)!.map((b) => parseInt(b, 16)))

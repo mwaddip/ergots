@@ -15,7 +15,7 @@ import {
   scriptTypeEquals,
 } from '../../src/mir/jvm-types'
 import { isJvmClassCast, JVM_CLASS_CAST_CODES } from '../../src/wire/jvm-exceptions'
-import { ExprTpeError } from '../../src/mir/expr-tpe'
+import { ExprTpeError } from '../../src/mir/expr-tpe-error'
 import { ExprParseError } from '../../src/wire/errors'
 import { NOTYPE_JVM, SANY_JVM } from '../../src/mir/types'
 import type { SType } from '../../src/mir/types'
