@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseTransaction, serializeTransaction } from '../../src/wire/transaction';
 import { listFixtures, loadFixture, bytesToHex } from '../_helpers';
+import { ByteReader } from '@ergots/scorex';
 
 describe('Transaction parse — single-byte mutation', () => {
   // The testnet corpus is of v4 blocks, parsed under (3, 3) as a node parses them (ergo
@@ -28,4 +29,19 @@ describe('Transaction parse — single-byte mutation', () => {
       }
     });
   }
+});
+
+describe('io-counts: VLQ wrap widens upper bound', () => {
+  it('inputs count 32768 (above TX_IO_MAX=32767, ≤ 0xFFFF) is accepted', () => {
+    // VLQ for 32768 = [0x80, 0x80, 0x02] (3 bytes)
+    const r = new ByteReader(Uint8Array.from([0x80, 0x80, 0x02]))
+    expect(r.readUShortVLQ('inputs count', 'count-out-of-range')).toBe(32768)
+  })
+
+  it('inputs count 65536 (above 0xFFFF) is rejected', () => {
+    // VLQ for 65536 = [0x80, 0x80, 0x80, 0x01] (4 bytes)
+    const r = new ByteReader(Uint8Array.from([0x80, 0x80, 0x80, 0x01]))
+    expect(() => r.readUShortVLQ('inputs count', 'count-out-of-range'))
+      .toThrow()
+  })
 });
