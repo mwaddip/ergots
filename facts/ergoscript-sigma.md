@@ -122,7 +122,7 @@ It is consumed by `verifySignature` (this slice) and by the eval-side `SigmaProp
 
 ### Structural-validation code
 
-- **`'invalid-sigma-tree'`** — thrown when `verifySignature` is invoked on a hand-constructed `SigmaBoolean` whose structure violates wire-format invariants the parser enforces. Specifically: `Cand` / `Cor` / `Cthreshold` with empty `items`, or `Cthreshold` with `k < 1`. The wire parser produces `SigmaBooleanParseError` ('sigma-conjecture-empty-items' or 'cthreshold-k-out-of-range') for these shapes; this code is the parallel surface for callers who construct `SigmaBoolean` programmatically and skip parse. The three structural checks are unified under this one code; the `Cor` zero-children branch previously threw `'truncated-signature'`, a misnomer.
+- **`'invalid-sigma-tree'`** — thrown when `verifySignature` is invoked on a hand-constructed `SigmaBoolean` whose structure violates wire-format invariants the parser enforces. Specifically: `Cand` / `Cor` / `Cthreshold` with empty `items`, or `Cthreshold` with `k < 1`. The wire parser no longer rejects empty Cand/COR or k=0 Cthreshold at parse (those are accepted and rejected at construction-time or by `verifySignature`); the wire parser still rejects `k > items.length` and `items.length > 255` at parse. This code is the parallel surface for callers who construct `SigmaBoolean` programmatically and skip parse. The three structural checks are unified under this one code; the `Cor` zero-children branch previously threw `'truncated-signature'`, a misnomer.
 
 ## Internal helpers (not part of the public contract)
 

@@ -46,7 +46,7 @@ import type { SType } from '@ergots/ergoscript';
 import { parseInput } from './input';
 import { parseDataInput } from './data-input';
 import { parseBoxCandidate } from './box-candidate';
-import { writeEnvelope, TX_IO_MAX, MAX_DISTINCT_TOKENS } from './_envelope';
+import { writeEnvelope, MAX_DISTINCT_TOKENS } from './_envelope';
 import { TxParseError } from '../errors';
 import { assertVersionContext, type VersionContext } from './version-context';
 
@@ -99,14 +99,12 @@ export function parseTransactionFromReader(
   const store = new Map<number, SType>();
 
   // inputs — VLQ count, then each Input.
-  // TxIoVec requires [1, i16::MAX=32767] (ergotree-ir/src/chain/context.rs:23);
-  // `get_u16` gates at u16::MAX then `new_from_vec` rejects 0 and >32767.
-  // Push incrementally so a truncated buffer with a large declared count fails
-  // fast on the first short read without upfront array allocation.
-  const nIn = r.readVlqU();
-  if (nIn < 1 || nIn > TX_IO_MAX) {
+  // JVM ErgoLikeTransaction parses with getUShort (0xFFFF max); the JVM rejects 0 and >32767
+  // at stateless validation (ergo-core ErgoTransaction.scala:93-97). Parse accepts [1, 0xFFFF].
+  const nIn = r.readUShortVLQ('inputs count', 'count-out-of-range');
+  if (nIn < 1) {
     throw new TxParseError(
-      `inputs count ${nIn} out of TxIoVec range [1, ${TX_IO_MAX}]`,
+      `inputs count ${nIn} below 1`,
       'count-out-of-range',
     );
   }
@@ -116,14 +114,9 @@ export function parseTransactionFromReader(
   }
 
   // data-inputs — VLQ count, then each DataInput.
-  // sigma-rust uses `BoundedVec::opt_empty_vec`: 0 → None (allowed), otherwise [1, 32767].
-  const nData = r.readVlqU();
-  if (nData > TX_IO_MAX) {
-    throw new TxParseError(
-      `data-inputs count ${nData} out of range [0, ${TX_IO_MAX}]`,
-      'count-out-of-range',
-    );
-  }
+  // JVM parses with getUShort (0xFFFF max); 0 is allowed, >32767 rejected at stateless validation.
+  // Parse accepts {0} ∪ [1, 0xFFFF].
+  const nData = r.readUShortVLQ('data-inputs count', 'count-out-of-range')
   const dataInputs: ReturnType<typeof parseDataInput>[] = [];
   for (let i = 0; i < nData; i++) {
     dataInputs.push(parseDataInput(r));
@@ -150,11 +143,12 @@ export function parseTransactionFromReader(
   }
 
   // outputs — VLQ count, then each candidate body resolving token indices
-  // against `tokenTable`. TxIoVec requires [1, i16::MAX=32767].
-  const nOut = r.readVlqU();
-  if (nOut < 1 || nOut > TX_IO_MAX) {
+  // against `tokenTable`. JVM parses with getUShort (0xFFFF max); the JVM rejects 0 and >32767
+  // at stateless validation (ergo-core ErgoTransaction.scala:93-97). Parse accepts [1, 0xFFFF].
+  const nOut = r.readUShortVLQ('outputs count', 'count-out-of-range');
+  if (nOut < 1) {
     throw new TxParseError(
-      `outputs count ${nOut} out of TxIoVec range [1, ${TX_IO_MAX}]`,
+      `outputs count ${nOut} below 1`,
       'count-out-of-range',
     );
   }

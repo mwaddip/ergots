@@ -252,11 +252,8 @@ describe('CTHRESHOLD in the JVM order (SigmaBoolean.scala:94-100, :223)', () => 
     expect(codeOfWindowed([0x98, 0x00, 0x01, 0xd3], 2)).toBe('position-limit-exceeded')
   })
 
-  // Companion: the same bytes with no window reach ergots' own stricter verdict.
-  // The JVM itself accepts k=0 outright (`require(k >= 0 …)`); this reject is a
-  // tracked follow-up (verifier semantics for empty/trivial conjectures), not a
-  // JVM-mirrored one.
-  it('the same k=0 bytes with no window give the stricter-than-JVM cthreshold-k-out-of-range', () => {
-    expect(codeOf([0x98, 0x00, 0x01, 0xd3])).toBe('cthreshold-k-out-of-range')
+  // The ergots-only k < 1 check was removed: the JVM accepts k=0 (`require(k >= 0 …)`).
+  it('the same k=0 bytes with no window are accepted (ergots-only k < 1 check removed)', () => {
+    expect(codeOf([0x98, 0x00, 0x01, 0xd3])).toBe('no-throw')
   })
 })

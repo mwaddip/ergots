@@ -111,14 +111,17 @@ describe('Transaction parse — TxIoVec bound enforcement', () => {
     }
   });
 
-  it('rejects inputs_count = 32768 (just over TxIoVec max 32767)', () => {
-    // VLQ for 32768 = 0x808002
+  it('inputs_count = 32768 (above TxIoVec max 32767, ≤ 0xFFFF) is accepted at parse', () => {
+    // 32768 is now accepted at parse (JVM getUShort bound = 0xFFFF).
+    // The count is accepted; failure comes from truncated input data, not the count.
+    // VLQ for 32768 = 0x808001
     const bytes = new Uint8Array([...vlqU(32768)]);
-    expect(() => parseTransaction(bytes, V)).toThrow(TxParseError);
     try {
       parseTransaction(bytes, V);
+      expect.fail('should have thrown')
     } catch (e) {
-      expect((e as TxParseError).code).toBe('count-out-of-range');
+      // The error is from reading input bytes (truncated), NOT from the count
+      expect((e as { code?: string }).code).not.toBe('count-out-of-range')
     }
   });
 

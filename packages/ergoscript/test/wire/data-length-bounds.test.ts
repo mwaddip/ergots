@@ -33,6 +33,15 @@ describe('SBigInt length (toShort)', () => {
     expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader([0x00], 0), new Map()))).toBe('position-limit-exceeded')
     expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader([0x00]), new Map()))).toBe('bigint-empty')
   })
+  it('2^32 (wraps to 0) is accepted as size 0', () => {
+    // positionLimit is set to 0 (past the VLQ bytes) so the window check
+    // in getBytes fires before the actual byte read. Without this limit, the
+    // default positionLimit (input length) would let readBytes(0) succeed at
+    // the end of input, producing a different error path.
+    expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader(vlq(2 ** 32), 0), new Map()))).toBe('position-limit-exceeded')
+    // inside window → bigint-empty (size 0)
+    expect(codeOf(() => parseSValue({ tag: 'SBigInt' }, 0, reader(vlq(2 ** 32)), new Map()))).toBe('bigint-empty')
+  })
 })
 
 describe('SUnsignedBigInt length (toShort)', () => {
@@ -41,6 +50,12 @@ describe('SUnsignedBigInt length (toShort)', () => {
   })
   it('0 is the value 0 (the JVM accepts)', () => {
     expect(codeOf(() => parseSValue({ tag: 'SUnsignedBigInt' }, 3, reader([0x00]), new Map()))).toBe('no-throw')
+  })
+  // Version 3 is required because SUnsignedBigInt's type code (112) is only valid
+  // from tree v3 (below v3, parse-stype.ts rule 1017 rejects it before reaching
+  // this arm). This is why the version parameter is 3 here vs 0 in other tests.
+  it('2^32 (wraps to 0) is accepted as size 0', () => {
+    expect(codeOf(() => parseSValue({ tag: 'SUnsignedBigInt' }, 3, reader(vlq(2 ** 32)), new Map()))).toBe('no-throw')
   })
 })
 

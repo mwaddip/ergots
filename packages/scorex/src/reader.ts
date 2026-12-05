@@ -311,6 +311,19 @@ export class ByteReader {
     return Number(this.readVlqBigInt());
   }
 
+  /** getUShort (CoreByteReader.scala:58-61): reads VLQ as 64-bit unsigned,
+   *  truncates to 32-bit via asUintN, converts to number, range-checks ≤ 0xFFFF.
+   *  Values ≥ 2^32 that wrap into [0, 0xFFFF] are accepted (matching JVM).
+   *  Throws ReaderError with `code` if the truncated value exceeds 0xFFFF. */
+   readUShortVLQ(field: string, code: string): number {
+    const n = BigInt.asUintN(32, this.readVlqBigInt())
+    const num = Number(n)
+    if (num > 0xffff) {
+      throw new ReaderError(`${field} ${num} exceeds 0xFFFF (JVM getUShort)`, code as ReaderError['code'])
+    }
+    return num
+  }
+
   /**
    * Read a ZigZag-VLQ-encoded signed integer as a JS number.
    *

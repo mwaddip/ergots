@@ -458,10 +458,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
       // empty/negative message. sigma-rust's BigInt256::from_be_slice returning
       // None on empty input (bigint256.rs:38) matches the Scala `new BigInteger`
       // throw on empty bytes — both reachable only once the window passes.
-      const len = r.readVlqU()
-      if (len > 0xffff) {
-        throw new SValueParseError(`SBigInt length ${len} exceeds u16`, 'bigint-too-large')
-      }
+      const len = r.readUShortVLQ('SBigInt length', 'bigint-too-large')
       const size = (len << 16) >> 16
       if (size > 32) {
         throw new SValueParseError(`SBigInt length ${len} exceeds 32 bytes`, 'bigint-too-large')
@@ -501,13 +498,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
 
     case 'SColl': {
       // Length is VLQ-u16 (sigma-rust: `r.get_u16()? as usize`).
-      const len = r.readVlqU()
-      if (len > 0xffff) {
-        throw new SValueParseError(
-          `SColl length ${len} exceeds u16 bound`,
-          'coll-length-out-of-range'
-        )
-      }
+      const len = r.readUShortVLQ('SColl length', 'coll-length-out-of-range')
       // Rule 1020 CheckZeroWidthCollection (CoreDataSerializer.scala:169):
       // zero-width elements consume no input bytes, so the declared length is not
       // bounded by positionLimit checks and must be rejected (soft-forkable).
@@ -718,13 +709,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
       //     bound is 0xFFFF. The JVM holds the index as a Short (:224) and writes it with putUShort
       //     (:211), which rejects the negative Short that 0x8000-0xFFFF parse to, so the SBox write
       //     bound is 0x7FFF: Round-trip Carve-out 9 in facts/ergoscript-wire.md) ---
-      const index = r.readVlqU()
-      if (index > 0xffff) {
-        throw new SValueParseError(
-          `SBox index ${index} out of u16 range`,
-          'sbox-index-out-of-range'
-        )
-      }
+      const index = r.readUShortVLQ('SBox index', 'sbox-index-out-of-range')
 
       return {
         kind: 'Box',
@@ -872,10 +857,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
       // input (must accept — rejecting would be stricter than the JVM = fork.
       // See P2a spec §3). The type is read only from tree v3 (below v3 its read
       // fails rule 1017 first, parse-stype.ts), so no version check is made here.
-      const len = r.readVlqU()
-      if (len > 0xffff) {
-        throw new SValueParseError(`SUnsignedBigInt length ${len} exceeds u16`, 'unsigned-bigint-too-large')
-      }
+      const len = r.readUShortVLQ('SUnsignedBigInt length', 'unsigned-bigint-too-large')
       const size = (len << 16) >> 16
       if (size > 32) {
         throw new SValueParseError(`SUnsignedBigInt length ${len} exceeds 32 bytes`, 'unsigned-bigint-too-large')

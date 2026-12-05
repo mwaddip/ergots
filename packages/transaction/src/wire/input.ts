@@ -95,11 +95,7 @@ export function serializeContextExtension(ext: ContextExtension, w: ByteWriter):
 
 export function parseInput(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): Input {
   const boxId = r.readBytes(32);
-  const proofLen = r.readVlqU();
-  // ProverResult.serializer (sigma/interpreter/ProverResult.scala:40): the proof length is a getUShort.
-  if (proofLen > 0xffff) {
-    throw new TxParseError(`proof length ${proofLen} exceeds 0xFFFF (JVM getUShort)`, 'count-out-of-range');
-  }
+  const proofLen = r.readUShortVLQ('proof length', 'count-out-of-range')
   const proofBytes = r.readBytes(proofLen);
   const contextExtension = parseContextExtension(r, treeVersion, valDefTypes);
   return { boxId, spendingProof: { proofBytes, contextExtension } };

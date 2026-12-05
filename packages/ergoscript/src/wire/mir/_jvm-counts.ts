@@ -16,12 +16,9 @@ export function readArrayCount(r: ByteReader, field: string, code: string): numb
   return n
 }
 
-/** getUShort (scorex-util 0.2.1 VLQReader.scala:30-34): above 0xFFFF → `code`. The
- *  getULong().toInt-before-the-check quirk is a tracked follow-up. */
+/** getUShort (scorex-util 0.2.1 VLQReader.scala:30-34): reads VLQ as 64-bit,
+ *  truncates to 32-bit via readUShortVLQ, range-checks ≤ 0xFFFF.
+ *  Values ≥ 2^32 that wrap into [0, 0xFFFF] are accepted (matching JVM). */
 export function readUShortCount(r: ByteReader, field: string, code: string): number {
-  const n = r.readVlqU()
-  if (n > 0xffff) {
-    throw new ExprParseError(`${field} ${n} exceeds 0xFFFF (JVM getUShort)`, code)
-  }
-  return n
+  return r.readUShortVLQ(field, code)
 }
