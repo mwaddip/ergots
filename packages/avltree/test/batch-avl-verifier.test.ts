@@ -176,7 +176,7 @@ describe('BatchAVLVerifier — operations', () => {
     expect(v.digest()).toEqual(expected)
   })
 
-  it('an engine throw leaves the verifier unusable — never a rejection', () => {
+  it('an engine throw leaves subsequent operations and digest reads fail-stopped', () => {
     const depth = 100_000
     const v = new BatchAVLVerifier(
       buildSpineDigest(depth, 0xff),
@@ -186,8 +186,26 @@ describe('BatchAVLVerifier — operations', () => {
     expect(v.digest()).not.toBeNull()
     const lookup: Operation = { tag: 'Lookup', key: new Uint8Array([0x10]) }
     expect(() => v.performOneOperation(lookup)).toThrow(RangeError)
-    expect(() => v.performOneOperation(lookup)).toThrow(/indeterminate/)
-    expect(() => v.digest()).toThrow(/indeterminate/)
+    expect(() => v.performOneOperation(lookup)).toThrow(expect.objectContaining({
+      constructor: Error,
+      message: expect.stringMatching(/^BatchAVLVerifier\.performOneOperation: an earlier call threw mid-operation,/),
+    }))
+    expect(() => v.digest()).toThrow(expect.objectContaining({
+      constructor: Error,
+      message: expect.stringMatching(/^BatchAVLVerifier\.digest: an earlier call threw mid-operation,/),
+    }))
+  })
+
+  it('getLastFailReason remains callable after an engine throw', () => {
+    const depth = 100_000
+    const v = new BatchAVLVerifier(
+      buildSpineDigest(depth, 0xff),
+      buildSpineProof(depth, Math.ceil(depth / 8)),
+      SPINE_CONFIG,
+    )
+    const lookup: Operation = { tag: 'Lookup', key: new Uint8Array([0x10]) }
+    expect(() => v.performOneOperation(lookup)).toThrow(RangeError)
+    expect(v.getLastFailReason()).toBeNull()
   })
 })
 
@@ -228,11 +246,23 @@ describe('BatchAVLVerifier — Rust byte-equality, step by step', () => {
     let completed = 0
     let lastHealthy = v.digest()
     for (const op of ops) {
-      if (!v.performOneOperation(op).success) break
+      const result = v.performOneOperation(op)
+      if (!result.success) break
+      expect(result.value).toBeNull()
       completed++
       lastHealthy = v.digest()
     }
     expect(completed).toBe(j.expected_ops_completed)
     expect(toHex(lastHealthy!)).toBe(j.expected_digest_after_2_ops_hex)
+  })
+
+  it('poisons digest to null after the failing operation in the partial fixture', () => {
+    const j = JSON.parse(readFileSync(resolve(FIXTURES, 'partial/insert-fail-at-3-of-5.json'), 'utf-8'))
+    const ops: Operation[] = j.operations.map(jsonToOp)
+    const v = new BatchAVLVerifier(fromHex(j.starting_digest_hex), fromHex(j.proof_hex), j.config)
+    for (const op of ops) {
+      if (!v.performOneOperation(op).success) break
+    }
+    expect(v.digest()).toBeNull()
   })
 })
