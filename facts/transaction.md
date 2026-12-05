@@ -116,13 +116,13 @@ ergots enforces these bounds on both parse AND serialize. They are sigma-rust's,
 
 | Field | Range | Reference |
 |---|---|---|
-| `inputs.length` | `[1, 32767]` | `TxIoVec = BoundedVec<1, i16::MAX>` (`ergotree-ir/src/chain/context.rs:23`) |
-| `outputCandidates.length` | `[1, 32767]` | same `TxIoVec` bound |
-| `dataInputs.length` | `{0} ∪ [1, 32767]` | `opt_empty_vec`: 0 = None (allowed); otherwise `TxIoVec` |
+| `inputs.length` | `[1, 65535]` | parse accepts `[1, 0xFFFF]`; JVM rejects 0 and >32767 at stateless validation (ergo-core `ErgoTransaction.scala:93-97`) |
+| `outputCandidates.length` | `[1, 65535]` | parse accepts `[1, 0xFFFF]`; JVM rejects 0 and >32767 at stateless validation (ergo-core `ErgoTransaction.scala:93-97`) |
+| `dataInputs.length` | `{0} ∪ [1, 65535]` | parse accepts `{0} ∪ [1, 0xFFFF]`; JVM rejects >32767 at stateless validation (ergo-core `ErgoTransaction.scala:93-97`) |
 | distinct token table | `≤ 65535 × 255 = 16,711,425` | `MAX_OUTPUTS_COUNT × ErgoBox.MAX_TOKENS_COUNT` (`transaction.rs:~308-312`). Laxer than the JVM, whose parse rejects above 100000 (`getUIntExact`, then `safeNewArray`; see above) |
 | token count wire field | `≤ u32::MAX` | `get_u32` (`vlq_encode.rs:267`) narrows the VLQ-u64 read |
 | context-extension entries (per input) | `[0, 127]` | JVM `ContextExtension.scala:53-55` (parse) / `:46-47` (serialize), sigma-state v6.0.6 |
-| proof length (per input) | `[0, 65535]` | JVM `ProverResult.scala:40` `getUShort` (parse) / `:34` `putUShort` (serialize), sigma-state v6.0.6. The JVM's `getUShort` reads `getULong().toInt` before its range check, so it also takes an over-long VLQ whose low 32 bits are in range, which ergots rejects: the `getUShort` follow-up |
+| proof length (per input) | `[0, 65535]` | JVM `ProverResult.scala:40` `getUShort` (parse) / `:34` `putUShort` (serialize), sigma-state v6.0.6. The JVM's `getUShort` reads `getULong().toInt` before its range check, so it also takes an over-long VLQ whose low 32 bits are in range, which ergots now accepts via `ByteReader.readUShortVLQ` (same JVM behavior). |
 
 All violations throw `TxParseError('count-out-of-range')`.
 
