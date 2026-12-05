@@ -99,12 +99,13 @@ export function evalGlobalSerialize(
 
   const value = args[0]!
 
-  // The writer is handed the argument's static type where that type is the
-  // JVM's SAny or holds a non-pair tuple at any depth (see module comment),
-  // the value-derived type otherwise. `extra` is supplied by `evalMethodCall`
-  // (`eval/method-call.ts:147-152`): `serialize` is registered at (106, 3), a
-  // MethodCall opcode, and the PropertyCall path (zero args, no `extra`) is
-  // rejected by the length check above before any read of `extra`.
+  // The writer is handed the argument's static type (`mc.args(0).tpe`,
+  // `methods.scala:1982`), falling back to the value-derived type only where
+  // that static type holds ergots' own `SAny` (see `serializeType`). `extra`
+  // is supplied by `evalMethodCall` (`eval/method-call.ts:147-152`):
+  // `serialize` is registered at (106, 3), a MethodCall opcode, and the
+  // PropertyCall path (zero args, no `extra`) is rejected by the length check
+  // above before any read of `extra`.
   let T: SType
   try {
     T = serializeType(value, extra!.mc, ctx.treeVersion ?? 0)
