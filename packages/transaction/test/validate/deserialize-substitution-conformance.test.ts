@@ -15,7 +15,7 @@
 // from V6, Interpreter.scala:88, 240-265, and twice the length of a decode that completes, :99-107), are graded for
 // every accept in santa-tx-cost.test.ts.
 import { describe, it, expect } from 'vitest';
-import { EvalError, ExprTpeError, STypeParseError } from '@ergots/ergoscript';
+import { EvalError, ExprParseError, ExprTpeError, STypeParseError } from '@ergots/ergoscript';
 
 import { validateStateful } from '../../src/validate/stateful';
 import { TxValidationError } from '../../src/errors';
@@ -64,11 +64,6 @@ interface Reject {
 /** A reject: the fragment of the JVM's recorded reason that names its reason, and the ergots error for it. */
 interface Pin { jvm: RegExp; ergots: Reject }
 
-const DEFAULT_MISMATCH = (declared: string, got: string): Reject => ({
-  cls: EvalError,
-  code: 'deserialize-tpe-mismatch',
-  message: new RegExp(`DeserializeRegister: default Expr tpe mismatch \\(expected ${declared}, got ${got}\\)`),
-});
 const DECODED_MISMATCH = (node: 'DeserializeRegister' | 'DeserializeContext'): Reject => ({
   cls: EvalError,
   code: 'deserialize-tpe-mismatch',
@@ -127,36 +122,31 @@ const REJECTS: Record<string, Pin> = {
     jvm: /InvalidTypePrefix/,
     ergots: { cls: EvalError, code: 'deserialize-parse-failed', cause: { cls: STypeParseError, code: 'type-prefix-invalid' } },
   },
-};
-
-// The rejects whose verdict ergots shares but whose reason it does not reach, each through residual 7 (facts/
-// ergoscript-eval.md, "The Deserialize substitution": the untyped default, the spend root wrap): ergots
-// type-checks an absent register's default against the declared type before it substitutes it, where the JVM
-// substitutes it untyped. The default's own check rejects first, so the JVM's rebuilt constructor (#9, #10), the
-// false it reduces to (#21) and its root check (#22) are never reached. Each is asserted to still end on the
-// default's check, so the test flips when the residual closes.
-const REASON_RESIDUAL: Record<string, Pin> = {
   // The rebuilt Negation requires a numeric input (trees.scala:882): `requirement failed: invalid type Coll[SInt$]`.
-  's5-default-negation-rebuilt-reject#9': { jvm: /InvocationTargetException/, ergots: DEFAULT_MISMATCH('SInt', 'SColl') },
+  's5-default-negation-rebuilt-reject#9': {
+    jvm: /InvocationTargetException/,
+    ergots: { cls: EvalError, code: 'deserialize-rebuild-failed', cause: { cls: ExprParseError, code: 'negation-input-not-numeric' } },
+  },
   // The rebuilt OptionGet casts its input's type to SOption: `SCollectionType cannot be cast to ... SOption`.
-  's6-default-optionget-rebuilt-reject#10': { jvm: /InvocationTargetException/, ergots: DEFAULT_MISMATCH('SOption', 'SColl') },
+  's6-default-optionget-rebuilt-reject#10': {
+    jvm: /InvocationTargetException/,
+    ergots: { cls: EvalError, code: 'deserialize-rebuild-failed', cause: { cls: ExprTpeError, code: 'option-get-input-not-soption' } },
+  },
   // The Boolean default is wrapped in sigmaProp at the root (toValidScriptTypeJITC, Interpreter.scala:598-602),
   // and sigmaProp(false) reduces to false.
-  'root-boolean-default-false-reject#21': { jvm: /Success\(\(false,\d+\)\)/, ergots: DEFAULT_MISMATCH('SSigmaProp', 'SBoolean') },
+  'root-boolean-default-false-reject#21': {
+    jvm: /Success\(\(false,\d+\)\)/,
+    ergots: { cls: TxValidationError, code: 'script-reduced-false', inputIndex: 0 },
+  },
   // An Int root is neither Boolean nor SigmaProp: "Context-dependent pre-processing should produce tree of type
   // Boolean or SigmaProp but was IntConstant(1)".
   'root-int-default-reject#22': {
     jvm: /Context-dependent pre-processing should produce tree of type Boolean or SigmaProp but was IntConstant\(1\)/,
-    ergots: DEFAULT_MISMATCH('SSigmaProp', 'SInt'),
-  },
-};
-
-// The entries ergots still diverges on in verdict. #20: the default `true` for a declared SigmaProp is valid on the
-// JVM, through the untyped default and the root wrap; ergots type-checks the default and rejects it.
-const KNOWN_RESIDUAL: Record<string, { residual: string; ergots: Reject }> = {
-  'root-boolean-default-true-accept#20': {
-    residual: 'residual 7 (facts/ergoscript-eval.md, "The Deserialize substitution": the untyped default, the spend root wrap)',
-    ergots: DEFAULT_MISMATCH('SSigmaProp', 'SBoolean'),
+    ergots: {
+      cls: EvalError,
+      code: 'deserialize-tpe-mismatch',
+      message: /Context-dependent pre-processing should produce tree of type Boolean or SigmaProp, got SInt/,
+    },
   },
 };
 
@@ -183,22 +173,14 @@ describe(`SANTA ${FILE} (jvm-blessed)`, () => {
     expect(entries.map((e) => e.name)).toEqual(NAMES);
   });
   for (const e of entries) {
-    const known = KNOWN_RESIDUAL[e.name];
-    if (known !== undefined) {
-      it(`${e.name}: still rejects where the JVM accepts (${known.residual})`, () => {
-        expect(e.expected.valid, 'the JVM accepts it').toBe(true);
-        const { tx, deps } = santaTxInputs(e);
-        expectReject(thrown(() => validateStateful(tx, deps)), known.ergots);
-      });
-    } else if (e.expected.valid) {
+    if (e.expected.valid) {
       it(`${e.name}: accepts`, () => {
         const { tx, deps } = santaTxInputs(e);
         expect(() => validateStateful(tx, deps)).not.toThrow();
       });
     } else {
-      const residual = REASON_RESIDUAL[e.name];
-      const pin = residual ?? REJECTS[e.name];
-      it(`${e.name}: rejects${residual !== undefined ? ', by the default\'s check and not the JVM\'s reason (residual 7)' : ''}`, () => {
+      const pin = REJECTS[e.name];
+      it(`${e.name}: rejects`, () => {
         if (pin === undefined) throw new Error(`no reject pinned for ${e.name}`);
         expect(e.expected.reason, 'the JVM\'s reason').toMatch(pin.jvm);
         const { tx, deps } = santaTxInputs(e);
@@ -208,13 +190,8 @@ describe(`SANTA ${FILE} (jvm-blessed)`, () => {
   }
 });
 
-it('every pinned spend names an invalid (or, for #20, valid) entry of the file', () => {
+it('every pinned reject names an invalid entry of the file', () => {
   const all = loadSantaTxEntries(FILE);
   const invalid = new Set(all.filter((e) => !e.expected.valid).map((e) => e.name));
-  const valid = new Set(all.filter((e) => e.expected.valid).map((e) => e.name));
   expect(Object.keys(REJECTS).filter((n) => !invalid.has(n))).toEqual([]);
-  expect(Object.keys(REASON_RESIDUAL).filter((n) => !invalid.has(n))).toEqual([]);
-  expect(Object.keys(KNOWN_RESIDUAL).filter((n) => !valid.has(n))).toEqual([]);
-  // A reject is pinned once.
-  expect(Object.keys(REJECTS).filter((n) => n in REASON_RESIDUAL)).toEqual([]);
 });

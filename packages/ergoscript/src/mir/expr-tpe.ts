@@ -106,8 +106,9 @@ export function recordedIndexUpcast(e: Expr): IndexUpcast | undefined {
  *   - `'unknown'`: an operand types as ergots' own SAny (residual 1), so ergots cannot tell whether the builder wrapped
  *     either operand, and a rebuild reads neither.
  * No record: the builder wrapped neither operand (the types are equal, or not both numeric), the tree is v3 or later, or
- * the node was built through the API. Arithmetic needs no record: its rebuild reads both operands anyway (`ArithOp`'s
- * `val opType`, trees.scala:708).
+ * the node was built through the API. Pre-v3 arithmetic records its `Upcast` separately (`recordArithUpcast`), because
+ * `ArithOp`'s `val opType` (trees.scala:708) reads both operands' types without re-running the `Upcast`'s `require`
+ * (trees.scala:397).
  */
 export type RelationUpcast = 'left' | 'right' | 'unknown'
 
@@ -132,6 +133,50 @@ export function recordRelationUpcast(e: BinOp, d: RelationUpcast): void {
 /** The operand recorded for `e` by `recordRelationUpcast`, if any. */
 export function recordedRelationUpcast(e: Expr): RelationUpcast | undefined {
   return relationUpcasts.get(e)
+}
+
+/**
+ * Which operand of a pre-v3 arithmetic node the JVM's builder wrapped in an `Upcast`, and to what target type
+ * (`DeserializationSigmaBuilder.arithOp` → `applyUpcast`, SigmaBuilder.scala:674-683, 707-712, 750-763).
+ * Unlike relations, a parsed pre-v3 `Arith` records `'none'` explicitly when the builder inserted no `Upcast`
+ * (equal numeric types, or non-numeric operand) so a subsequent substitution of a wider default cannot be mistaken
+ * for an unrecorded API-built node and trigger widening at eval.
+ *   - `{ side: 'left', target }`: left operand was wrapped in `Upcast(left, target)` (so `ArithOp.tpe` is `target`);
+ *   - `{ side: 'right', target }`: right operand was wrapped in `Upcast(right, target)` (`ArithOp.tpe` stays `left.tpe`);
+ *   - `{ side: 'none' }`: builder inserted no `Upcast`;
+ *   - `{ side: 'unknown' }`: an operand typed as ergots' own `SAny` (residual 1), so the upcast choice is unknown.
+ */
+export type ArithUpcast =
+  | { side: 'left' | 'right'; target: SType }
+  | { side: 'none' | 'unknown' }
+
+const arithUpcasts = new WeakMap<Expr, ArithUpcast>()
+
+/**
+ * `applyUpcast`'s choice for a pre-v3 arithmetic node whose operands type as `lt` and `rt` (SigmaBuilder.scala:674-683).
+ */
+export function arithUpcastOf(lt: SType, rt: SType): ArithUpcast {
+  if (!isOwnSAny(lt) && !isJvmNumeric(lt)) return { side: 'none' }
+  if (!isOwnSAny(rt) && !isJvmNumeric(rt)) return { side: 'none' }
+  if (isOwnSAny(lt) || isOwnSAny(rt)) return { side: 'unknown' }
+  // Below tree v3, type code 9 (`SUnsignedBigInt`) is rejected at parse
+  // (`TypeSerializer.scala:264-270`) and `containersV5` has no method returning
+  // it (`methods.scala:171-187`), so `applyUpcast` never upcasts UBI below v3.
+  if (lt.tag === 'SUnsignedBigInt' || rt.tag === 'SUnsignedBigInt') return { side: 'none' }
+  if (lt.tag === rt.tag) return { side: 'none' }
+  return numericTypeIndex(lt) < numericTypeIndex(rt)
+    ? { side: 'left', target: rt }
+    : { side: 'right', target: lt }
+}
+
+/** Record the pre-v3 builder upcast decision for arithmetic node `e`; a rebuild copies it (`mapChildren`). */
+export function recordArithUpcast(e: BinOp, d: ArithUpcast): void {
+  arithUpcasts.set(e, d)
+}
+
+/** The pre-v3 builder upcast decision recorded for `e` by `recordArithUpcast`, if any. */
+export function recordedArithUpcast(e: Expr): ArithUpcast | undefined {
+  return arithUpcasts.get(e)
 }
 
 /** A type read's outcome. Only an `ExprTpeError`, the JVM's verdict on the node, is kept. */
@@ -193,10 +238,18 @@ function classCast(node: string, t: SType, code: string): ExprTpeError {
  * one is numeric, since the JVM's could be the wider; when the left one is not numeric, no upcast
  * can happen, and the type is the left one's.
  */
-function arithTpe(left: Expr, right: Expr, v: number): SType {
-  const lt = exprTpe(left, v)
+function arithTpe(e: BinOp, v: number): SType {
+  if (v < 3) {
+    const rec = arithUpcasts.get(e)
+    if (rec !== undefined) {
+      if (rec.side === 'left') return rec.target
+      if (rec.side === 'right' || rec.side === 'none') return exprTpe(e.left, v)
+      // rec.side === 'unknown': fall through to live operand inference below.
+    }
+  }
+  const lt = exprTpe(e.left, v)
   if (v >= 3) return lt
-  const rt = exprTpe(right, v)
+  const rt = exprTpe(e.right, v)
   if (isOwnSAny(lt)) return lt
   if (!isJvmNumeric(lt)) return lt
   if (isOwnSAny(rt)) return rt
@@ -404,7 +457,7 @@ function computeTpe(e: Expr, v: number): SType {
         case 'Logical':
           return { tag: 'SBoolean' }
         case 'Arith':
-          return arithTpe(e.left, e.right, v)
+          return arithTpe(e, v)
         case 'Bit':
           // JVM BitOp.tpe = left.tpe (sigma/ast/trees.scala:915). mkBitOr and its siblings build
           // BitOp with no applyUpcast (SigmaBuilder.scala:637-653), so the type is the left operand's

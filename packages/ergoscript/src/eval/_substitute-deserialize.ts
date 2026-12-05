@@ -42,15 +42,17 @@ import { checkBuild } from '../wire/check-build'
 import { isJvmClassCast } from '../wire/jvm-exceptions'
 import {
   exprTpe,
+  recordArithUpcast,
   recordCallType,
   recordIndexUpcast,
   recordRelationUpcast,
+  recordedArithUpcast,
   recordedCallType,
   recordedIndexUpcast,
   recordedRelationUpcast,
 } from '../mir/expr-tpe'
+import { copyPreSubstType } from './_root-tpe'
 import { scriptTypeEquals } from '../mir/jvm-types'
-import { sTypeEquals } from '../mir/stype-helpers'
 import { collByteToUint8Array } from './_byte-coll'
 import { getRegisterEntry } from './extract-register-as'
 
@@ -105,7 +107,8 @@ function hasDeserializeWalk(e: Expr): boolean {
  * With `chargeDecodes`, each decode that completes is charged on `ctx` ({@link decodeScript}).
  */
 export function substituteDeserialize(body: Expr, tree: ParsedErgoTree, ctx: EvalContext, chargeDecodes: boolean): Expr {
-  return rewriteBottomUp(body, ctx, ctx.treeVersion ?? tree.header.version, chargeDecodes)
+  const v = ctx.treeVersion ?? tree.header.version
+  return rewriteBottomUp(body, ctx, v, chargeDecodes)
 }
 
 /**
@@ -227,7 +230,7 @@ function substituteDeserializeContext(e: DeserializeContext, ctx: EvalContext, v
  *   `eba.value.toArray` throws a `ClassCastException` unless it is a `Coll[Byte]`: swallowed, so the node stays, and
  *   `.orElse(d.default)` is not reached.
  * - A `Coll[Byte]` register decodes as a context variable does; `outVal.tpe != d.tpe` is a `sys.error`.
- * - An absent register gives the default, if any ({@link substituteDefault}); with none, the node stays.
+ * - An absent register gives the default untyped (`.orElse(d.default)`); with none, the node stays.
  */
 function substituteDeserializeRegister(e: DeserializeRegister, ctx: EvalContext, v: number, chargeDecodes: boolean): Expr {
   if (ctx.selfBox === undefined) {
@@ -248,30 +251,7 @@ function substituteDeserializeRegister(e: DeserializeRegister, ctx: EvalContext,
     return decoded.script
   }
   if (e.default === null) return e
-  return substituteDefault(e.default, e.tpe, v)
-}
-
-/**
- * An absent register's default. The JVM substitutes it untyped (`.orElse(d.default)`). ergots keeps `master`'s
- * structural type check of it (spec Decision 8; residual 7 of facts/ergoscript-eval.md), except where reading its type
- * is a class cast: then the default is substituted untyped, as the JVM substitutes every default (Decision 5). Any
- * other failure of that read propagates.
- */
-function substituteDefault(defaultExpr: Expr, declared: SType, v: number): Expr {
-  let t: SType
-  try {
-    t = exprTpe(defaultExpr, v)
-  } catch (err) {
-    if (isJvmClassCast(err)) return defaultExpr
-    throw err
-  }
-  if (!sTypeEquals(t, declared)) {
-    throw new EvalError(
-      `DeserializeRegister: default Expr tpe mismatch (expected ${declared.tag}, got ${t.tag})`,
-      'deserialize-tpe-mismatch'
-    )
-  }
-  return defaultExpr
+  return e.default
 }
 
 // ---------------------------------------------------------------------------
@@ -328,6 +308,7 @@ function mapItems(xs: Expr[], fn: (child: Expr) => Expr): Expr[] {
  */
 function keepCallType<C extends MethodCall | PropertyCall>(before: C, rebuilt: C, v: number): C {
   recordCallType(rebuilt, recordedCallType(before) ?? exprTpe(before, v))
+  copyPreSubstType(before, rebuilt)
   return rebuilt
 }
 
@@ -346,15 +327,18 @@ function keepIndexUpcast(before: ByIndex, rebuilt: ByIndex): ByIndex {
 }
 
 /**
- * A rebuilt relation keeps the operand its predecessor's builder wrapped in an `Upcast`. Before v3 the JVM's builder
- * wrapped the narrower of two different numeric operands (applyUpcast, SigmaBuilder.scala:674-683), and `dup` keeps that
- * node while it rebuilds the relation (Rewriter.scala:236-320), re-running the `Upcast`'s check over a rewritten operand
- * (`checkBuild`'s `'rebuild'` site reads the record). A parsed relation has a record where the builder wrapped an operand
- * (`checkBuild`'s `'parse'` site); one built through the API has none, and neither does its rebuild.
+ * A rebuilt relation or arithmetic node keeps the pre-v3 builder `Upcast` decision recorded on its predecessor.
+ * Before v3 the JVM's builder wrapped the narrower of two different numeric operands (applyUpcast,
+ * SigmaBuilder.scala:674-683, 707-712), and `dup` keeps that node while it rebuilds the BinOp
+ * (Rewriter.scala:236-320), re-running the `Upcast`'s check over a rewritten operand (`checkBuild`'s `'rebuild'`
+ * site reads the record). A parsed pre-v3 node carries its record (`checkBuild`'s `'parse'` site); one built
+ * through the API has none, and neither does its rebuild.
  */
-function keepRelationUpcast(before: BinOp, rebuilt: BinOp): BinOp {
-  const wrapped = recordedRelationUpcast(before)
-  if (wrapped !== undefined) recordRelationUpcast(rebuilt, wrapped)
+function keepBinOpUpcast(before: BinOp, rebuilt: BinOp): BinOp {
+  const rel = recordedRelationUpcast(before)
+  if (rel !== undefined) recordRelationUpcast(rebuilt, rel)
+  const arith = recordedArithUpcast(before)
+  if (arith !== undefined) recordArithUpcast(rebuilt, arith)
   return rebuilt
 }
 
@@ -363,7 +347,7 @@ function keepRelationUpcast(before: BinOp, rebuilt: BinOp): BinOp {
  * Kiama's `allProduct` visits them (Rewriter.scala:446-471). When every child comes back as the same object, `e`
  * itself (review m7); otherwise a copy of `e` with the new children, every other field kept (a `ValDef`'s `tpeArgs`
  * included). A new call keeps its recorded type ({@link keepCallType}), a new `ByIndex` its recorded decision
- * ({@link keepIndexUpcast}), and a new relation its recorded `Upcast` ({@link keepRelationUpcast}).
+ * ({@link keepIndexUpcast}), and a new relation or arithmetic node its recorded `Upcast` ({@link keepBinOpUpcast}).
  *
  * The switch is exhaustive over the Expr union: a new variant is a compile-time error at the `default` arm.
  */
@@ -422,7 +406,7 @@ function mapChildren(e: Expr, fn: (child: Expr) => Expr, v: number): Expr {
     case 'BinOp': {
       const left = fn(e.left)
       const right = fn(e.right)
-      return left === e.left && right === e.right ? e : keepRelationUpcast(e, { ...e, left, right })
+      return left === e.left && right === e.right ? e : keepBinOpUpcast(e, { ...e, left, right })
     }
     case 'Xor':
     case 'MultiplyGroup':

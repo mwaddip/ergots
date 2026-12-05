@@ -17,14 +17,14 @@
 //!   5. coll_append_byte          — [0x01,0x02] ++ [0x03] → [0x01,0x02,0x03]
 //!   6. coll_append_cost_eq_lhs   — [1..100] ++ [] → same Append cost as entry 7
 //!   7. coll_append_cost_eq_rhs   — [] ++ [1..100] → same Append cost as entry 6
-//!   8. coll_append_elem_tpe_mismatch — Coll[Int] ++ Coll[Long] → coll-elem-tpe-mismatch
+//!   8. coll_append_elem_tpe_mismatch — Coll[Int] ++ Coll[Long] → coll-array-store
 //!   9. coll_append_not_coll      — Append(Const(SInt,42), Coll[Int]([])) → coll-input-not-coll
 //!
 //! Notes on entry 8 (elem-tpe-mismatch):
 //!   `Append::new` rejects inputs with differing elem types at construction time.
 //!   We construct `Append { input: Box::new(int_coll), col_2: Box::new(long_coll) }`
 //!   directly (fields are pub) to bypass that guard. The TS parser (permissive)
-//!   accepts the bytes; our eval throws `'coll-elem-tpe-mismatch'`.
+//!   accepts the bytes; our eval throws `'coll-array-store'`.
 //!   We do NOT call sigma-rust's evaluator for this entry.
 //!
 //! Notes on entry 9 (non-Coll input):
@@ -272,14 +272,13 @@ pub fn generate() -> anyhow::Result<CollAppendFixtureFile> {
     }
 
     // ── 8. coll_append_elem_tpe_mismatch ─────────────────────────────────────
-    // Append(Coll[Int]([1,2]), Coll[Long]([3L])) → 'coll-elem-tpe-mismatch'
+    // Append(Coll[Int]([1,2]), Coll[Long]([3L])) → 'coll-array-store'
     //
     // `Append::new` rejects differing elem types at construction time.
     // We bypass by constructing `Append { input, col_2 }` directly (fields are pub).
     // The TS parser (permissive, no type-checking at wire layer) accepts the bytes.
-    // The TS eval throws `'coll-elem-tpe-mismatch'` after both children eval
-    // (Pattern B — cost for children is charged; the guard fires before the
-    // Append-specific add_per_item_jit_cost call).
+    // The TS eval throws `'coll-array-store'` when writing Long items into the
+    // Int array (CollsOverArrays.scala).
     //
     // We do NOT call sigma-rust try_eval_out — sigma-rust's evaluator would
     // return EvalError::UnexpectedValue; we only need bytes to test the TS guard.
@@ -309,7 +308,7 @@ pub fn generate() -> anyhow::Result<CollAppendFixtureFile> {
             opts_json: json!({}),
             expected_value_json: json!(null),
             expected_cost: 0,
-            expected_error_code: json!("coll-elem-tpe-mismatch"),
+            expected_error_code: json!("coll-array-store"),
         });
     }
 

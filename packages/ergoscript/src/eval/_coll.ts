@@ -31,12 +31,12 @@
 import type { SType, SValue } from '../mir/types'
 import {
   append as _append,
+  arrayClassOf as _arrayClassOf,
   byteColl as _byteColl,
   castArray as _castArray,
   classOf as _classOf,
   collEquals as _collEquals,
   collOverArray as _collOverArray,
-  dataItemType as _dataItemType,
   empty as _empty,
   endsWith as _endsWith,
   filtered as _filtered,
@@ -50,6 +50,7 @@ import {
   reversed as _reversed,
   slice as _slice,
   startsWith as _startsWith,
+  storeIntoArray as _storeIntoArray,
   tupleColl as _tupleColl,
   updateMany as _updateMany,
   updated as _updated,
@@ -130,14 +131,6 @@ export function empty(elem: SType): CollValue {
 /** The collection the data reader builds (`CoreDataSerializer.deserializeColl` :166-191). */
 export function fromData(elem: SType, items: SValue[]): CollValue {
   return guard(() => _fromData(elem, items))
-}
-
-/** The item type the data reader gives a collection whose declared element type
- *  is `elem` (`CoreDataSerializer.deserializeColl`, `:176-182`; `SColl(SAny)`
- *  for a tuple of another arity than two, `:179-180`). A pure read of the
- *  module's `dataItemType` — no refusals are raised. */
-export function dataItemType(elem: SType): SType {
-  return _dataItemType(elem)
 }
 
 /** `Coll.slice` (`CollsOverArrays.scala:40`, `:377`). */
@@ -245,6 +238,16 @@ export function append(c: CollValue, other: CollValue): CollValue {
  *  `values.scala:818-822`). */
 export function tupleColl(items: SValue[]): CollValue {
   return _tupleColl(items)
+}
+
+/** Resolve `tElement.classTag` via `Evaluation.stypeToRType` (`values.scala:890`). */
+export function arrayClassOf(elem: SType): _ArrayClass {
+  return guard(() => _arrayClassOf(elem))
+}
+
+/** Store one item into a typed array by the JVM aastore/unbox rule (`values.scala:895`). */
+export function storeIntoArray(array: _ArrayClass, item: SValue): SValue {
+  return guard(() => _storeIntoArray(array, item, 'astore'))
 }
 
 /** The cast a consumer makes when it needs the array of a class

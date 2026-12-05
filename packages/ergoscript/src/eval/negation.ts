@@ -1,63 +1,96 @@
 /**
  * Negation arm — unary numeric negate (`-x`) on numeric SValues.
  *
- * Result kind equals input kind. `Negate(MIN_K)`: Byte/Short/Int/Long WRAP
- * two's-complement (`-MIN_K === MIN_K`, no error) to match JVM's numeric
- * `negate` (sigma-state `ast/trees.scala:889`); BigInt is 256-bit *checked*
- * and raises `'arith-overflow'` on `-(2^255)` (JVM's 256-bit BigInt overflows
- * too). JVM is canonical here.
+ * Mirrors JVM `Negation.eval` (sigma-state 6.0.7 `ast/trees.scala:885-890`):
+ *   1. Evaluate `input`.
+ *   2. Look up the numeric implementation from `input.tpe` (`ArithOp.impls(input.tpe.typeCode)`).
+ *   3. Charge `Negation.costKind` (Fixed(30)).
+ *   4. Cast `input` to that static numeric type (`i.negate(inputV)`), refusing any runtime width
+ *      that disagrees with the static type in either direction (`Negation.mixed_width`).
  *
- * Sigma-rust ref: ergotree-interpreter/src/eval/negation.rs:16,25
- *   ctx.add_jit_cost(30)?;                       // Negation = Fixed(30)
- *   let input_v = self.input.eval(env, ctx)?;    // eval child after cost
- *   match input_v { Byte/Short/Int/Long/BigInt => checked_neg, ... }
- *
- * ⚠ Deliberate divergence from sigma-rust: its `checked_neg` ERRORS on all five
- * MINs — wrong vs JVM for the 4 machine widths. We wrap them (`_numeric.ts`
- * `maskToKind`) and keep BigInt checked. Routed to the sigma-rust session in
- * `~/projects/santa/prompts/ergots-v5-divergences.md` §A1.
- *
- * Cost-charging order: envelope BEFORE eval-child (sigma-rust line 16 →
- * 17; same posture as LogicalNot / BitInversion).
- *
- * Non-numeric input: sigma-rust returns `EvalError::UnexpectedValue`
- * (negation.rs:35-38). We surface this as `'bin-op-not-numeric'` to
- * match the precedent set by 2c's `LogicalNot` reusing
- * `'bin-op-not-boolean'`. Note: `Negation::try_build`
- * (`ergotree-ir/src/mir/negation.rs:38-50`) rejects non-numeric at
- * build time, so this defensive guard only fires for hand-built MIR
- * nodes (e.g. the inline non-numeric test).
+ * `Negate(MIN_K)`: Byte/Short/Int/Long WRAP two's-complement (`-MIN_K === MIN_K`, no error);
+ * BigInt is 256-bit checked and raises `'arith-overflow'` on `-(2^255)`. `SUnsignedBigInt`
+ * resolves in `ArithOp.impls` (:868) and rejects in `negate` after the cost charge.
  */
 
-import type { Negation, SValue } from '../mir/types'
+import type { Negation, SType, SValue } from '../mir/types'
+import { isOwnSAny } from '../mir/jvm-types'
+import { exprTpe } from '../mir/expr-tpe'
 import type { Env } from './env'
 import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { evalExpr } from './eval'
-import { bigIntToValue, checkRange, isNumeric, maskToKind, valueToBigInt } from './bin-op/_numeric'
+import {
+  bigIntToValue,
+  checkRange,
+  isNumeric,
+  maskToKind,
+  valueToBigInt,
+  type NumericKind,
+} from './bin-op/_numeric'
 
 const NEGATION_COST = 30
 
+/** Signed numeric entries of JVM `ArithOp.impls` (`trees.scala:861-867`). */
+function staticSignedNumericKind(tpe: SType): NumericKind | null {
+  switch (tpe.tag) {
+    case 'SByte': return 'Byte'
+    case 'SShort': return 'Short'
+    case 'SInt': return 'Int'
+    case 'SLong': return 'Long'
+    case 'SBigInt': return 'BigInt'
+    default: return null
+  }
+}
+
 export function evalNegation(e: Negation, env: Env, ctx: EvalContext): SValue {
-  ctx.addCost(NEGATION_COST)
   const input = evalExpr(e.input, env, ctx)
-  if (!isNumeric(input.kind)) {
+  const staticTpe = exprTpe(e.input, ctx.treeVersion ?? 0)
+
+  if (staticTpe.tag === 'SUnsignedBigInt') {
+    // ArithOp.impls(SUnsignedBigInt) succeeds (trees.scala:868), then addCost(30), then
+    // UnsignedBigIntIsExactIntegral.negate hits `???` (scala.NotImplementedError, UnsignedBigIntegerOps.scala:48).
+    ctx.addCost(NEGATION_COST)
     throw new EvalError(
-      `Negation: operand kind must be numeric, got '${input.kind}'`,
+      `Negation: operand static type '${staticTpe.tag}' is not signed numeric`,
       'bin-op-not-numeric'
     )
   }
-  const negated = -valueToBigInt(input)
-  // JVM `Negation.eval` (sigma-state `ast/trees.scala:889`) negates via the
-  // numeric `negate`: two's-complement WRAP for the fixed-width types
-  // (`-MIN_K === MIN_K`, no error), while BigInt is 256-bit *checked* and throws
-  // on `-(2^255)`. sigma-rust `negation.rs:25` uses `checked_neg` for every
-  // width and so errors on all five MINs — a divergence from JVM on the 4
-  // machine widths. JVM is canonical here (SANTA v5 `Numeric_Negation`; routed
-  // to sigma-rust in `~/projects/santa/prompts/ergots-v5-divergences.md` §A1).
-  if (input.kind === 'BigInt') {
-    checkRange(negated, input.kind, 'arith-overflow')
-    return bigIntToValue(input.kind, negated)
+
+  let expectedKind: NumericKind
+  if (isOwnSAny(staticTpe)) {
+    // Ergots' own unresolved SAny stand-in falls back to runtime kind.
+    if (!isNumeric(input.kind)) {
+      throw new EvalError(
+        `Negation: operand kind must be numeric, got '${input.kind}'`,
+        'bin-op-not-numeric'
+      )
+    }
+    expectedKind = input.kind
+  } else {
+    const resolved = staticSignedNumericKind(staticTpe)
+    if (resolved === null) {
+      throw new EvalError(
+        `Negation: operand static type must be numeric, got '${staticTpe.tag}'`,
+        'bin-op-not-numeric'
+      )
+    }
+    expectedKind = resolved
   }
-  return bigIntToValue(input.kind, maskToKind(negated, input.kind))
+
+  ctx.addCost(NEGATION_COST)
+
+  if (input.kind !== expectedKind) {
+    throw new EvalError(
+      `Negation: runtime operand kind '${input.kind}' does not match static type '${staticTpe.tag}'`,
+      'bin-op-not-numeric'
+    )
+  }
+
+  const negated = -valueToBigInt(input)
+  if (expectedKind === 'BigInt') {
+    checkRange(negated, expectedKind, 'arith-overflow')
+    return bigIntToValue(expectedKind, negated)
+  }
+  return bigIntToValue(expectedKind, maskToKind(negated, expectedKind))
 }

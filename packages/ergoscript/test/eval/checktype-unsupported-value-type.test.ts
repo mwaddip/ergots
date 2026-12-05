@@ -26,7 +26,7 @@ import { evaluateWith } from '../../src/eval/evaluate'
 import { evalExpr } from '../../src/eval/eval'
 import { Env } from '../../src/eval/env'
 import { makeContext, EvalError } from '../../src/eval/eval-context'
-import type { Expr, SType } from '../../src/mir/types'
+import type { Expr, SType, SValue } from '../../src/mir/types'
 import { captureEvalError, hexToBytes, parseParsedTree as parseTree } from '../_helpers'
 
 // (Bool,Bool,Bool) — a non-pair (3-ary) tuple TYPE.
@@ -206,16 +206,16 @@ describe('checkType class — per-seam unit coverage', () => {
       tpeParams: [],
     }
     const expr: Expr = { tag: 'ValUse', valId: 0, tpe: unaryFunc }
-    const ctx = makeContext()
-    const lambdaVal = {
-      kind: 'Lambda' as const,
+    const lambdaVal: SValue = {
+      kind: 'Lambda',
       closure: {
         argIds: [1],
-        argTpes: [{ tag: 'SInt' as const }],
-        body: { tag: 'ValUse' as const, valId: 1, tpe: { tag: 'SInt' as const } },
+        argTpes: [{ tag: 'SInt' }],
+        body: { tag: 'ValUse', valId: 1, tpe: { tag: 'SInt' } },
         capturedEnv: Env.empty(),
       },
     }
+    const ctx = makeContext()
     const env = Env.empty().extend(0, lambdaVal)
     const value = evalExpr(expr, env, ctx)
     expect(value).toEqual(lambdaVal)

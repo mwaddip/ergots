@@ -31,10 +31,10 @@
  *   arm contribution = 108
  *   This proves outer charges FULL n, NOT the visited count (which would give 4+5=9).
  *
- * Elem-type check (mirrors Filter — sigma-rust coll_exists.rs:46-52):
- *   Check `coll.elem_tpe() != &*self.elem_tpe`. In TS, the Exists MIR has no `elemTpe`
- *   field; we derive the expected type from `condition.args[0].tpe` when condition is
- *   a FuncValue MIR node. Throws 'coll-elem-tpe-mismatch' on mismatch.
+ * Elem-type check (JVM values.scala:1074, transformers.scala:172-186):
+ *   No pre-loop check on the collection's declared element type; each visited
+ *   element is checked against the lambda's parameter type inside `FuncValue.eval`,
+ *   throwing `'checked-value-class'` on mismatch (empty inputs never invoke it).
  *
  * Fixture entries (10):
  *   1. coll_exists_happy                      — [1,2,3].exists(x => x > 2) → Boolean(true)
@@ -43,7 +43,7 @@
  *   3. coll_exists_no_match                  — [1,2,3].exists(x => x > 10) → Boolean(false)
  *   4. coll_exists_empty                     — [].exists(_ => true) → Boolean(false)
  *   5. coll_exists_sg_n12                    — n=12, all false → Boolean(false) (outer chunking proof)
- *   6. coll_exists_elem_tpe_mismatch         — declared elem_tpe=SLong vs runtime SInt → 'coll-elem-tpe-mismatch'
+ *   6. coll_exists_elem_tpe_mismatch         — declared elem_tpe=SLong vs runtime SInt → 'checked-value-class'
  *   7. coll_exists_lambda_not_callable       — condition is Const(Boolean) → 'lambda-not-callable'
  *   8. coll_exists_lambda_result_int_for_boolean — body returns Int → 'checked-value-class'
  *   9. coll_exists_not_coll                  — input is SInt → 'coll-input-not-coll'

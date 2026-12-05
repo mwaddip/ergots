@@ -18,9 +18,9 @@
 //!     - dr_r4_bool_neq                       : R4=sigma_serialize(BinOp(NEq, Height, 1i32)); arm.tpe=SBoolean
 //!     - dr_r5_default_int                    : R5 absent; default=Const(SInt,1); arm.tpe=SInt
 //!     - dr_default_used_when_register_absent : R5 absent; default=BinOp(NEq, Height, 0i32); arm.tpe=SBoolean
+//!     - dr_default_untyped_bool_for_int          : R5 absent + default=Const(SBoolean,true); arm.tpe=SInt → Boolean(true), cost 5 (untyped default substitution, ErgoLikeInterpreter.scala:37)
 //!   Throw:
 //!     - dr_throw_register_wrong_type    : R4=Const(SInt,1) (NOT Coll[Byte]) → 'deserialize-input-not-byte-array'
-//!     - dr_throw_default_wrong_type     : R5 absent + default=Const(SBoolean,true); arm.tpe=SInt → 'deserialize-tpe-mismatch'
 //!     - dr_throw_inner_wrong_type       : R4=sigma_serialize(Const(SInt,1)); arm.tpe=SBoolean → 'deserialize-tpe-mismatch'
 //!     - dr_throw_parse_failed           : R4=Coll[Byte] of [0xff,0xff,0xff] → 'deserialize-parse-failed'
 //!     - dr_throw_no_register_no_default : R5 absent + default None; arm.tpe=SBoolean → 'deserialize-not-substituted'
@@ -402,10 +402,11 @@ pub fn generate() -> anyhow::Result<DeserializeRegisterFixtureFile> {
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // 5. dr_throw_default_wrong_type — R5 absent; default=Const(SBoolean,true);
-    //    arm.tpe=SInt. Substitute pass's default-tpe check
-    //    (expr.rs:486-491) throws ExprTpeError on the SBoolean/SInt mismatch.
-    //    TS code: 'deserialize-tpe-mismatch'.
+    // 5. dr_default_untyped_bool_for_int — R5 absent; default=Const(SBoolean,true);
+    //    arm.tpe=SInt. sigma-rust rejects the default type mismatch, whereas
+    //    JVM `ErgoLikeInterpreter.scala:37` (`.orElse(d.default)`) substitutes
+    //    the default untyped. This fixture pins the untyped substitution under
+    //    `evaluateWith`: Boolean(true) at cost 5 (Const).
     // ─────────────────────────────────────────────────────────────────────────
     {
         let self_box = box_with_registers(vec![]);
@@ -416,7 +417,7 @@ pub fn generate() -> anyhow::Result<DeserializeRegisterFixtureFile> {
             Some(Box::new(default_expr.clone())),
             0x00,
         )?;
-        // Confirm sigma-rust errors as expected.
+        // Confirm sigma-rust errors while the JVM accepts the untyped default.
         let ctx = controlled_context(self_box.clone(), 0);
         let outer_expr = ErgoTree::new(
             ErgoTreeHeader::v0(false),
@@ -430,20 +431,23 @@ pub fn generate() -> anyhow::Result<DeserializeRegisterFixtureFile> {
         let result = try_eval_with_deserialize::<Value>(&outer_expr, &ctx);
         assert!(
             result.is_err(),
-            "expected throw for default wrong type (got {:?})",
+            "expected sigma-rust error for default wrong type (got {:?})",
             result
         );
 
         entries.push(DeserializeRegisterFixture {
-            name: "dr_throw_default_wrong_type".into(),
+            name: "dr_default_untyped_bool_for_int".into(),
             tree_bytes_hex: hex,
             opts_json: json!({
                 "selfBox": ergo_box_to_json_with_registers(&self_box),
             }),
-            expected_value_json: json!(null),
-            expected_cost: 0,
-            expected_error: json!("tpe mismatch"),
-            expected_error_code: json!("deserialize-tpe-mismatch"),
+            expected_value_json: json!({
+                "kind": "Boolean",
+                "value": true,
+            }),
+            expected_cost: 5,
+            expected_error: json!(null),
+            expected_error_code: json!(null),
         });
     }
 

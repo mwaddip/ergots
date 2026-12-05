@@ -22,19 +22,17 @@
  * Calculations use JS bigint internally. `bigIntToValue` converts Byte, Short
  * and Int results back to numbers.
  */
-import type { BinOp, SValue, ArithOp } from '../../mir/types'
-import { SANY_JVM, NOTYPE_JVM } from '../../mir/types'
+import type { BinOp, SType, SValue, ArithOp } from '../../mir/types'
 import { isOwnSAny } from '../../mir/jvm-types'
 import type { Env } from '../env'
 import type { EvalContext } from '../eval-context'
 import { EvalError } from '../eval-context'
 import { evalExpr } from '../eval'
-import { exprTpe } from '../../mir/expr-tpe'
+import { arithUpcastOf, exprTpe, recordedArithUpcast, type ArithUpcast } from '../../mir/expr-tpe'
+import { ExprTpeError } from '../../mir/expr-tpe-error'
 import {
   applyImplicitNumericUpcast,
   isNumeric,
-  planPreV3ImplicitUpcast,
-  staticNumericKind,
   valueToBigInt,
   bigIntToValue,
   checkRange,
@@ -69,43 +67,70 @@ function arithCost(op: ArithOp, isBigInt: boolean): number {
 // ---------------------------------------------------------------------------
 
 /**
- * The JVM's `ArithOp.eval` evaluates the left operand, then the right operand,
- * then calls `companion.eval(this, tpe.typeCode, x, y)` with `tpe = left.tpe`
- * (`data/shared/src/main/scala/sigma/ast/trees.scala:722-728`, `:707`).
- * `ArithOpCompanion.eval` (`:733-736`) does `ArithOp.impls(typeCode)` FIRST,
- * before `addCost`, and `impls` (`:861-869`) has entries for `SByte` (1),
- * `SShort` (2), `SInt` (3), `SLong` (4), `SBigInt` (6) and `SUnsignedBigInt`
- * (9) only. An arith node (`Plus`, `Minus`, `Multiply`, `Divide`, `Modulo`,
- * `Min`, `Max`) whose LEFT operand's static type is the JVM's `SAny`
- * (code 97) or `NoType` (code 0) has no implementation: the lookup refuses
- * before any cost of the node is added.
+ * Static-type dispatch for `ArithOp.eval` (`data/shared/src/main/scala/sigma/ast/trees.scala:707, 722-736, 861-869`).
  *
- * ergots reads the left operand's static type with `exprTpe` and looks it up
- * in `staticNumericKind` (the six `ArithOp.impls` entries: `SByte`, `SShort`,
- * `SInt`, `SLong`, `SBigInt`, `SUnsignedBigInt`, `trees.scala:861-869`). Only
- * ergots' own unresolved `SAny` (`isOwnSAny`, a fresh `{ tag: 'SAny' }` object
- * arising only for caller-built calls outside the 199-pair catalog) returns
- * `null` and falls back to runtime `lv.kind`. Every other non-numeric static
- * left type — `SANY_JVM`, `NOTYPE_JVM`, `SBoolean`, `SColl`, `STypeVar`, etc.
- * — throws `EvalError('bin-op-not-numeric')` before `addCost`, matching the
- * JVM's `ArithOp.impls(left.tpe.typeCode)` `KeyNotFoundException`
- * (`trees.scala:722-736`).
+ * `ArithOp.eval` evaluates `left`, then `right`, then calls `companion.eval(this, tpe.typeCode, x, y)`
+ * with `tpe = left.tpe`, where `ArithOp.impls(typeCode)` has entries only for `SByte` (1), `SShort` (2),
+ * `SInt` (3), `SLong` (4), `SBigInt` (6), and `SUnsignedBigInt` (9).
+ *
+ * 1. Any concrete non-numeric static left type (including `SANY_JVM`, `NOTYPE_JVM`, and `STypeVar`) is
+ *    refused before `addCost` with `'bin-op-not-numeric'`.
+ * 2. Dispatch follows the static numeric kind of `left.tpe`; a runtime value whose class disagrees
+ *    rejects after `addCost` (`'bin-op-kind-mismatch'` for width/UBI mismatch, `'bin-op-not-numeric'`
+ *    for non-numeric runtime values) at every tree version.
+ * 3. Ergots' own unresolved `SAny` (caller-built MIR outside the 199-pair catalog) falls back to
+ *    runtime-kind dispatch.
+ * 4. Below tree v3, when the parse-time builder record (`recordArithUpcast`, `SigmaBuilder.scala:674-683`)
+ *    wraps `left`, `evalArithOp` evaluates `left`, charges the `Upcast` cost (`trees.scala:402-405`),
+ *    and validates `target.upcast` (`SType.scala:419-530`) before evaluating `right`; when it wraps
+ *    `right`, both operands evaluate and the right `Upcast` runs before `impls(left.tpe)` and `addCost`.
+ * 5. A runtime `UnsignedBigInt` on a signed-numeric upcast slot throws `'bin-op-not-numeric'`, and on a
+ *    concrete signed-numeric static slot throws `'bin-op-kind-mismatch'`.
  */
-function resolveArithStaticLeftKind(e: BinOp, treeVersion: number): SValue['kind'] | null {
+function staticArithKind(tpe: SType): NumericKind | 'UnsignedBigInt' | null {
+  switch (tpe.tag) {
+    case 'SByte': return 'Byte'
+    case 'SShort': return 'Short'
+    case 'SInt': return 'Int'
+    case 'SLong': return 'Long'
+    case 'SBigInt': return 'BigInt'
+    case 'SUnsignedBigInt': return 'UnsignedBigInt'
+    default: return null
+  }
+}
+
+/** Map a pre-v3 `Upcast` target `SNumericType` to its signed `NumericKind` (`SigmaBuilder.scala:676-679`). */
+function signedNumericKind(tpe: SType): NumericKind {
+  switch (tpe.tag) {
+    case 'SByte': return 'Byte'
+    case 'SShort': return 'Short'
+    case 'SInt': return 'Int'
+    case 'SLong': return 'Long'
+    case 'SBigInt': return 'BigInt'
+    default:
+      throw new Error(`evalArithOp: unexpected pre-v3 upcast target ${tpe.tag}`)
+  }
+}
+
+/** Fallback pre-v3 `applyUpcast` plan (`SigmaBuilder.scala:674-683`) for unrecorded API-built nodes. */
+function fallbackPreV3ArithUpcast(e: BinOp, treeVersion: number): ArithUpcast {
+  try {
+    return arithUpcastOf(exprTpe(e.left, treeVersion), exprTpe(e.right, treeVersion))
+  } catch (err) {
+    // ArithOp.eval only reads left.tpe (trees.scala:707, 722-736); never introduce an
+    // eval-time ExprTpeError from e.right on an API-built node. Re-throw any unexpected error.
+    if (err instanceof ExprTpeError) return { side: 'unknown' }
+    throw err
+  }
+}
+
+function resolveArithStaticLeftKind(e: BinOp, treeVersion: number): NumericKind | 'UnsignedBigInt' | null {
   const leftTpe = exprTpe(e.left, treeVersion)
   if (isOwnSAny(leftTpe)) return null
-  const kind = staticNumericKind(leftTpe)
+  const kind = staticArithKind(leftTpe)
   if (kind === null) {
-    const label =
-      leftTpe === NOTYPE_JVM
-        ? 'NoType (code 0)'
-        : leftTpe === SANY_JVM
-          ? 'SAny (code 97)'
-          : leftTpe.tag === 'STypeVar'
-            ? `STypeVar(${leftTpe.name}) (code 103)`
-            : leftTpe.tag
     throw new EvalError(
-      `BinOp.Arith: ArithOp.impls (trees.scala:861-869) has no entry for the left operand's static type ${label}; the lookup refuses before addCost (trees.scala:734-736)`,
+      `BinOp.Arith: ArithOp.impls (trees.scala:861-869) has no entry for the left operand's static type ${leftTpe.tag}; the lookup refuses before addCost (trees.scala:734-736)`,
       'bin-op-not-numeric',
     )
   }
@@ -121,107 +146,208 @@ export function evalArithOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
   // Guard: dispatch in bin-op.ts ensures this, but be explicit for debuggability.
   if (e.op.kind !== 'Arith') throw new Error('evalArithOp: wrong kind')
   const op: ArithOp = e.op.op
-  const treeVersion = ctx.treeVersion ?? 0
-  const upcastPlan = planPreV3ImplicitUpcast(e, treeVersion)
+  const tv = ctx.treeVersion ?? 0
+  // Below v3, use the parse-time builder decision (`recordArithUpcast`), falling back
+  // to live operand types only for unrecorded API-built nodes.
+  const recorded = tv < 3 ? recordedArithUpcast(e) : undefined
 
-  // Step 1: eval left operand (`trees.scala:722`), applying the pre-v3 implicit
-  // Upcast node before evaluating the right operand when the JVM deserializer
-  // wrapped `e.left` (`SigmaBuilder.scala:674-683,707-712,757-763`).
-  let lv = evalExpr(e.left, env, ctx)
-  if (upcastPlan.kind === 'upcast-left') {
-    lv = applyImplicitNumericUpcast(lv, upcastPlan.target, ctx)
-  }
+  // Step 1 & 2: eval left, then right (`trees.scala:722-723`).
+  // When the pre-v3 builder wrapped `left` in `Upcast(left, T)`, JVM `left.evalTo`
+  // runs `Upcast.eval` (cost + `T.upcast`, `trees.scala:402-405`) before `right.evalTo`,
+  // and `ArithOp.tpe` is `T` (`trees.scala:707`), so `impls(T)` runs with no separate
+  // read of the unwrapped left operand's type.
+  let lv: SValue
+  let rv: SValue
+  let kind: NumericKind
 
-  // Step 2: eval right operand (`trees.scala:723`). The JVM evaluates both
-  // operands before `companion.eval` runs the `ArithOp.impls` lookup and
-  // `addCost` (`trees.scala:722-728`, `:733-736`), so a refusing right
-  // surfaces its own refusal before the static-type lookup below.
-  let rv = evalExpr(e.right, env, ctx)
-  if (upcastPlan.kind === 'upcast-right') {
-    rv = applyImplicitNumericUpcast(rv, upcastPlan.target, ctx)
-  }
-
-  // Step 3: the `ArithOp.impls` lookup — static-type dispatch on the LEFT
-  // operand (or the wider static target when pre-v3 applyUpcast wrapped an
-  // operand), refusing any non-numeric static left type (except ergots' own
-  // unresolved SAny) before the node's cost is added, whatever the left's
-  // runtime kind (UBI included).
-  let expectedLeft: SValue['kind'] | null
-  if (upcastPlan.kind === 'upcast-left' || upcastPlan.kind === 'upcast-right') {
-    expectedLeft = upcastPlan.target
+  if (recorded?.side === 'left') {
+    const target = signedNumericKind(recorded.target)
+    lv = applyImplicitNumericUpcast(evalExpr(e.left, env, ctx), target, ctx)
+    rv = evalExpr(e.right, env, ctx)
+    ctx.addCost(arithCost(op, target === 'BigInt'))
+    if (!isNumeric(rv.kind)) {
+      throw new EvalError(
+        `BinOp.Arith.${op}: non-numeric right operand kind '${rv.kind}'`,
+        'bin-op-not-numeric',
+      )
+    }
+    if (rv.kind !== target) {
+      throw new EvalError(
+        `BinOp.Arith.${op}: right runtime kind '${rv.kind}' does not match pre-v3 upcast target ${target}`,
+        'bin-op-kind-mismatch',
+      )
+    }
+    kind = target
+  } else if (recorded?.side === 'right') {
+    const target = signedNumericKind(recorded.target)
+    lv = evalExpr(e.left, env, ctx)
+    rv = applyImplicitNumericUpcast(evalExpr(e.right, env, ctx), target, ctx)
+    // `ArithOp.tpe = left.tpe` (`trees.scala:707`) re-reads the current (possibly
+    // substituted) left operand; `impls` lookup runs before `addCost` (`:734-736`).
+    const leftStatic = resolveArithStaticLeftKind(e, tv)
+    if (leftStatic === 'UnsignedBigInt') {
+      ctx.addCost(arithCost(op, false))
+      throw new EvalError(
+        `BinOp.Arith.${op}: right upcast target ${target} does not match UnsignedBigInt left static type`,
+        'bin-op-kind-mismatch',
+      )
+    }
+    if (leftStatic !== null) {
+      ctx.addCost(arithCost(op, leftStatic === 'BigInt'))
+      if (!isNumeric(lv.kind)) {
+        throw new EvalError(
+          `BinOp.Arith.${op}: non-numeric left operand kind '${lv.kind}'`,
+          'bin-op-not-numeric',
+        )
+      }
+      if (lv.kind !== leftStatic || target !== leftStatic) {
+        throw new EvalError(
+          `BinOp.Arith.${op}: runtime kinds (${lv.kind}, ${target}) do not match static left type ${leftStatic}`,
+          'bin-op-kind-mismatch',
+        )
+      }
+      kind = leftStatic
+    } else {
+      if (!isNumeric(lv.kind)) {
+        throw new EvalError(
+          `BinOp.Arith.${op}: non-numeric left operand kind '${lv.kind}'`,
+          'bin-op-not-numeric',
+        )
+      }
+      ctx.addCost(arithCost(op, lv.kind === 'BigInt'))
+      if (lv.kind !== target) {
+        throw new EvalError(
+          `BinOp.Arith.${op}: left runtime kind '${lv.kind}' does not match right upcast target ${target}`,
+          'bin-op-kind-mismatch',
+        )
+      }
+      kind = target
+    }
   } else {
-    expectedLeft = resolveArithStaticLeftKind(e, treeVersion)
-  }
+    lv = evalExpr(e.left, env, ctx)
+    rv = evalExpr(e.right, env, ctx)
 
-  // Step 4a: UBI is not in `isNumeric` (`eval/bin-op/_numeric.ts`), so an
-  // UBI left value routes locally. Both operands must be UBI; the cost is
-  // the non-BigInt tier (`trees.scala:734-736` charges on the impl's
-  // `argTpe`, and `UnsignedBigInt` sits at `impls(9)` with the Byte/Short/
-  // Int/Long cost).
-  if (lv.kind === 'UnsignedBigInt') {
-    ctx.addCost(arithCost(op, /*isBigInt*/ false)) // 15 / 15 / 5 by op
-    if (
-      rv.kind !== 'UnsignedBigInt' ||
-      (expectedLeft !== null && expectedLeft !== 'UnsignedBigInt')
-    ) {
-      throw new EvalError(
-        `BinOp.Arith.${op}: UnsignedBigInt operand requires an UnsignedBigInt other operand, got '${rv.kind}'`,
-        'bin-op-kind-mismatch',
-      )
+    // For unrecorded API-built nodes below v3, infer the pre-v3 builder plan now
+    // (after both operands evaluate so right-side failures surface first).
+    const plan: ArithUpcast = tv >= 3
+      ? { side: 'none' }
+      : (recorded ?? fallbackPreV3ArithUpcast(e, tv))
+
+    if (plan.side === 'left' || plan.side === 'right') {
+      const target = signedNumericKind(plan.target)
+      if (plan.side === 'left') {
+        lv = applyImplicitNumericUpcast(lv, target, ctx)
+      } else {
+        rv = applyImplicitNumericUpcast(rv, target, ctx)
+      }
+      const otherVal = plan.side === 'left' ? rv : lv
+      ctx.addCost(arithCost(op, target === 'BigInt'))
+      if (!isNumeric(otherVal.kind)) {
+        throw new EvalError(
+          `BinOp.Arith.${op}: non-numeric operand kind '${otherVal.kind}'`,
+          'bin-op-not-numeric',
+        )
+      }
+      if (otherVal.kind !== target) {
+        throw new EvalError(
+          `BinOp.Arith.${op}: runtime kinds (${lv.kind}, ${rv.kind}) do not match pre-v3 upcast target ${target}`,
+          'bin-op-kind-mismatch',
+        )
+      }
+      kind = target
+    } else {
+      // Step 3: `ArithOp.impls` lookup on the LEFT operand (`trees.scala:722-736, 861-869`),
+      // refusing any non-numeric concrete static left type before the node's cost is added.
+      const leftStatic = resolveArithStaticLeftKind(e, tv)
+
+      // Step 4a: UBI routes locally (not in `isNumeric`).
+      if (lv.kind === 'UnsignedBigInt') {
+        ctx.addCost(arithCost(op, leftStatic === 'BigInt'))
+        if (rv.kind !== 'UnsignedBigInt' || (leftStatic !== null && leftStatic !== 'UnsignedBigInt')) {
+          throw new EvalError(
+            `BinOp.Arith.${op}: UnsignedBigInt operand requires an UnsignedBigInt other operand, got '${rv.kind}'`,
+            'bin-op-kind-mismatch',
+          )
+        }
+        return { kind: 'UnsignedBigInt', value: evalUBIArith(op, lv.value, rv.value) }
+      }
+      if (leftStatic === 'UnsignedBigInt') {
+        ctx.addCost(arithCost(op, false))
+        throw new EvalError(
+          `BinOp.Arith.${op}: runtime kinds (${lv.kind}, ${rv.kind}) do not match static type UnsignedBigInt`,
+          'bin-op-kind-mismatch',
+        )
+      }
+
+      // Step 4b & 4c: when `leftStatic` is a concrete signed numeric type on the
+      // no-upcast path, `ArithOpCompanion.eval` charges `arithCost` before calling
+      // `impl.i.op(x, y)` (`trees.scala:733-736`), so charge before rejecting
+      // non-numeric or mismatched runtime values.
+      if (plan.side === 'none' && leftStatic !== null) {
+        ctx.addCost(arithCost(op, leftStatic === 'BigInt'))
+        if (!isNumeric(lv.kind)) {
+          throw new EvalError(
+            `BinOp.Arith.${op}: non-numeric left operand kind '${lv.kind}'`,
+            'bin-op-not-numeric',
+          )
+        }
+        if (!isNumeric(rv.kind)) {
+          throw new EvalError(
+            `BinOp.Arith.${op}: non-numeric right operand kind '${rv.kind}'`,
+            'bin-op-not-numeric',
+          )
+        }
+        if (lv.kind !== leftStatic || rv.kind !== leftStatic) {
+          throw new EvalError(
+            `BinOp.Arith.${op}: runtime kinds (${lv.kind}, ${rv.kind}) do not match static type ${leftStatic}`,
+            'bin-op-kind-mismatch',
+          )
+        }
+        kind = leftStatic
+      } else {
+        // Validate both operands are numeric on own-`SAny` fallback paths.
+        if (!isNumeric(lv.kind)) {
+          throw new EvalError(
+            `BinOp.Arith.${op}: non-numeric left operand kind '${lv.kind}'`,
+            'bin-op-not-numeric',
+          )
+        }
+        if (!isNumeric(rv.kind)) {
+          throw new EvalError(
+            `BinOp.Arith.${op}: non-numeric right operand kind '${rv.kind}'`,
+            'bin-op-not-numeric',
+          )
+        }
+        if (plan.side === 'none') {
+          ctx.addCost(arithCost(op, lv.kind === 'BigInt'))
+          if (lv.kind !== rv.kind) {
+            throw new EvalError(
+              `BinOp.Arith.${op}: runtime kinds (${lv.kind}, ${rv.kind}) do not match static type ${lv.kind}`,
+              'bin-op-kind-mismatch',
+            )
+          }
+          kind = lv.kind
+        } else {
+          // `plan.side === 'unknown'` (residual 1: own-`SAny` operand below v3).
+          const isBI = lv.kind === 'BigInt'
+          ctx.addCost(arithCost(op, isBI))
+          if (lv.kind !== rv.kind) {
+            kind = widerKind(lv.kind, rv.kind)
+            ctx.addCost(upcastCost(kind))
+            ctx.addCost(arithCost(op, kind === 'BigInt') - arithCost(op, isBI))
+          } else {
+            kind = lv.kind
+          }
+        }
+      }
     }
-    return { kind: 'UnsignedBigInt', value: evalUBIArith(op, lv.value, rv.value) }
-  }
-
-  // Step 4b: validate both operands are numeric.
-  if (!isNumeric(lv.kind)) {
-    throw new EvalError(
-      `BinOp.Arith.${op}: non-numeric left operand kind '${lv.kind}'`,
-      'bin-op-not-numeric',
-    )
-  }
-
-  if (!isNumeric(rv.kind)) {
-    throw new EvalError(
-      `BinOp.Arith.${op}: non-numeric right operand kind '${rv.kind}'`,
-      'bin-op-not-numeric',
-    )
-  }
-
-  // Step 4c: derive is_bigint from the effective static left type when known
-  // (else lv), charge cost (`trees.scala:735` `addCost(costKind, impl.argTpe)`),
-  // then check runtime kinds against `left.tpe` (`trees.scala:722-736`).
-  const isBI = expectedLeft !== null ? expectedLeft === 'BigInt' : lv.kind === 'BigInt'
-  ctx.addCost(arithCost(op, isBI))
-
-  let kind: NumericKind = lv.kind
-  if (upcastPlan.kind === 'own-sany-fallback') {
-    // Ergots' own uncatalogued SAny stand-in below v3: fall back to runtime-kind
-    // coercion because the JVM static type of at least one operand is unknown.
-    if (lv.kind !== rv.kind) {
-      kind = widerKind(lv.kind, rv.kind)
-      ctx.addCost(upcastCost(kind))
-      ctx.addCost(arithCost(op, kind === 'BigInt') - arithCost(op, isBI))
-    }
-  } else if (expectedLeft !== null) {
-    if (lv.kind !== expectedLeft || rv.kind !== expectedLeft) {
-      throw new EvalError(
-        `BinOp.Arith.${op}: runtime kinds (${lv.kind}, ${rv.kind}) do not match static type ${expectedLeft}`,
-        'bin-op-kind-mismatch',
-      )
-    }
-    kind = lv.kind
-  } else if (lv.kind !== rv.kind) {
-    throw new EvalError(
-      `BinOp.Arith.${op}: operand kind mismatch — left is '${lv.kind}', right is '${rv.kind}'`,
-      'bin-op-kind-mismatch',
-    )
   }
 
   const a = valueToBigInt(lv)
   const b = valueToBigInt(rv)
   // BigInt division and modulo construct CBigInt directly (CBigInt.scala:45-47);
   // fixed-width kinds check every result.
-  const checkDivisionResult = kind !== 'BigInt' || treeVersion >= 3
+  const checkDivisionResult = kind !== 'BigInt' || tv >= 3
 
   let result: bigint
   switch (op) {

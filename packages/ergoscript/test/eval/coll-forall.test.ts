@@ -36,10 +36,10 @@
  *   arm contribution = 108
  *   This proves outer charges FULL n, NOT the visited count (which would give 4+5=9).
  *
- * Elem-type check (mirrors Exists — sigma-rust coll_forall.rs:46-52):
- *   Check `coll.elem_tpe() != &*self.elem_tpe`. In TS, the ForAll MIR has no `elemTpe`
- *   field; we derive the expected type from `condition.args[0].tpe` when condition is
- *   a FuncValue MIR node. Throws 'coll-elem-tpe-mismatch' on mismatch.
+ * Elem-type check (JVM values.scala:1074, transformers.scala:205-219):
+ *   No pre-loop check on the collection's declared element type; each visited
+ *   element is checked against the lambda's parameter type inside `FuncValue.eval`,
+ *   throwing `'checked-value-class'` on mismatch (empty inputs never invoke it).
  *
  * Fixture entries (10):
  *   1. coll_forall_happy                      — [1,2,3].forall(x => x > 0) → Boolean(true)
@@ -48,7 +48,7 @@
  *   3. coll_forall_some_fail                 — [1,2,3].forall(x => x > 0) → Boolean(true) (all visited)
  *   4. coll_forall_empty                     — [].forall(_ => false) → Boolean(true) (vacuous truth!)
  *   5. coll_forall_sg_n12                    — n=12, all true → Boolean(true) (outer chunking proof)
- *   6. coll_forall_elem_tpe_mismatch         — declared elem_tpe=SLong vs runtime SInt → 'coll-elem-tpe-mismatch'
+ *   6. coll_forall_elem_tpe_mismatch         — declared elem_tpe=SLong vs runtime SInt → 'checked-value-class'
  *   7. coll_forall_lambda_not_callable       — condition is Const(Boolean) → 'lambda-not-callable'
  *   8. coll_forall_lambda_result_int_for_boolean — body returns Int → 'checked-value-class'
  *   9. coll_forall_not_coll                  — input is SInt → 'coll-input-not-coll'

@@ -1,41 +1,21 @@
 /**
  * Collection arm — handles both `kind: 'Exprs'` and `kind: 'BoolConstants'`.
  *
- * Sigma-rust ref: `ergotree-interpreter/src/eval/collection.rs:22`
- *
- *     ctx.add_jit_cost(20)?;          // ConcreteCollection = Fixed(20)
- *     match self {
- *         Collection::BoolConstants(bools) => bools.clone().into(),
- *         Collection::Exprs { elem_tpe, items } => {
- *             let items_v = items.iter().map(|i| i.eval(env, ctx)).collect();
- *             // ... wrap in Value::Coll(CollKind::WrappedColl { ... }) or
- *             // Value::Coll(CollKind::NativeColl(NativeColl::CollByte(_)))
- *         }
- *     }
- *
- * Cost: ConcreteCollection = Fixed(20) (envelope) + sum of recursive item
- * costs. The envelope is charged BEFORE evaluating items (mirrors
- * sigma-rust); if a child item throws, the envelope cost has already been
- * added — same as the reference behavior.
- *
- * BoolConstants charges only the envelope: bools live inline in the variant
- * payload, no per-item recursion happens.
- *
- * Element-kind validation: for `Exprs`, every evaluated item is checked
- * against `elemTpe`. A mismatch is a static-type bug that the parser should
- * have caught — we surface it via `EvalError 'collection-elem-kind-mismatch'`
- * rather than silently building a malformed `Coll` SValue. sigma-rust
- * doesn't perform this check at eval time (it relies on the type checker
- * upstream), but we add it as a fail-fast guard for the verifier path.
+ * Mirrors JVM `ConcreteCollection.eval` (sigma-state 6.0.7 `ast/values.scala:887-898`):
+ *   1. Charge `ConcreteCollection.costKind` (Fixed(20)).
+ *   2. Resolve `tElement.classTag` (`arrayClassOf(e.elemTpe)`) to allocate the target array.
+ *   3. For each item in order: evaluate the item, run `Value.checkType(item, itemV)`, and store
+ *      into the typed array (`is(i) = itemV`, raising `'coll-class-cast'` on a primitive unbox
+ *      mismatch or `'coll-array-store'` on a reference array-store mismatch).
+ *   4. Wrap the array via `Colls.fromArray(is)`.
  */
 
-import type { Collection, SType, SValue } from '../mir/types'
+import type { Collection, SValue } from '../mir/types'
 import type { Env } from './env'
 import type { EvalContext } from './eval-context'
-import { EvalError } from './eval-context'
 import { evalExpr } from './eval'
 import { assertCheckedNode } from './_check-type'
-import { fromArray } from './_coll'
+import { arrayClassOf, fromArray, storeIntoArray } from './_coll'
 
 export function evalCollection(e: Collection, env: Env, ctx: EvalContext): SValue {
   ctx.addCost(20)
@@ -56,57 +36,15 @@ export function evalCollection(e: Collection, env: Env, ctx: EvalContext): SValu
       false,
     )
   }
-  // kind === 'Exprs'
-  // ConcreteCollection.eval (values.scala:894) runs Value.checkType on each item right after it
-  // is evaluated: the item's declared type and the value's class. See eval/_check-type.ts.
-  const items = e.items.map((item) => {
+  // kind === 'Exprs': values.scala:890 allocates Array.ofDim(len)(tElement.classTag)
+  // before evaluating items; each item is checkType-verified (:894) and stored into the
+  // typed array (:895) before the next item runs.
+  const arrayClass = arrayClassOf(e.elemTpe)
+  const items: SValue[] = []
+  for (const item of e.items) {
     const v = evalExpr(item, env, ctx)
     assertCheckedNode(item, v, ctx)
-    return v
-  })
-  for (let i = 0; i < items.length; i++) {
-    if (!kindMatchesType(items[i]!, e.elemTpe)) {
-      throw new EvalError(
-        `Collection.items[${i}] kind '${items[i]!.kind}' inconsistent with elemTpe '${e.elemTpe.tag}'`,
-        'collection-elem-kind-mismatch'
-      )
-    }
+    items.push(storeIntoArray(arrayClass, v))
   }
-  // `ConcreteCollection.eval` (values.scala:887-898) reads
-  // `tElement.classTag` through `stypeToRType` (Evaluation.scala:54-55 at
-  // 6.0.7): an item type that arm refuses (`STypeVar`, `SFunc` of arity
-  // other than one) rejects as `EvalError('unsupported-value-type')`, as
-  // the facade's guard turns the module's `CollTypeRefused` into.
   return fromArray(e.elemTpe, items, false)
-}
-
-/**
- * Check that an evaluated item's value-kind matches the declared element
- * type. Only primitives are validated — composite types (`SColl`, `STuple`,
- * `SOption`, `SFunc`, etc.) and chain-state types (`SBox`, `SAvlTree`,
- * `SSigmaProp`, `SGroupElement`) are deferred to the future arm tasks
- * that introduce them. Returning `true` for unsupported tags is a
- * permissive default — it lets us land the primitive-coverage now without
- * blocking on phases 2c-2g.
- */
-function kindMatchesType(v: SValue, t: SType): boolean {
-  switch (t.tag) {
-    case 'SBoolean':
-      return v.kind === 'Boolean'
-    case 'SByte':
-      return v.kind === 'Byte'
-    case 'SShort':
-      return v.kind === 'Short'
-    case 'SInt':
-      return v.kind === 'Int'
-    case 'SLong':
-      return v.kind === 'Long'
-    case 'SBigInt':
-      return v.kind === 'BigInt'
-    case 'SUnit':
-      return v.kind === 'Unit'
-    default:
-      // Composite or chain-state types — defer to later phases.
-      return true
-  }
 }

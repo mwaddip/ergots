@@ -28,8 +28,8 @@
  * `SANY_JVM` and `NOTYPE_JVM` (`mir/types.ts`) are told by object identity:
  * ergots' own `SAny` (a fresh `{ tag: 'SAny' }` object arising only for
  * caller-built calls outside the 199-pair catalog) is refused by no rule
- * here — runtime values behind such a type stay concrete and pass every
- * static check (memory `reference_sany_type_checks_skip_not_fail`).
+ * here — runtime values behind such a type stay concrete and pass static
+ * checks.
  *
  * TOP-LEVEL ONLY — this mirrors the JVM's single `isValueOfType` call per
  * site (it does NOT recurse into `STuple` items / `SColl` elem / `SOption`
@@ -63,7 +63,8 @@ import { exprTpe } from '../mir/expr-tpe'
  *   - the JVM's `SAny` (`SANY_JVM`) or `NoType` (`NOTYPE_JVM`), told by
  *     identity, which the `case _` arm catches (`:212`),
  *   - `SString`, which has no arm and falls to the `case _` throw
- *     (`SType.scala:212`, `RuntimeException: Unknown type SString`),
+ *     (`SType.scala:212`; sigma-state 6.0.7 rejects `sigmaProp("a" == "a")`
+ *     at reduce with `RuntimeException: Unknown type SString`),
  *   - `SUnsignedBigInt` below tree version 3 (`:194`, gated on
  *     `isV3OrLaterErgoTreeVersion`, falling through to `:212` below v3).
  *
@@ -72,7 +73,7 @@ import { exprTpe } from '../mir/expr-tpe'
 export function assertCheckedType(
   tpe: SType,
   treeVersion: number,
-): asserts tpe is Exclude<SType, { tag: 'SString' }> {
+): asserts tpe is Exclude<SType, { tag: 'SString' } | { tag: 'STypeVar' }> {
   if (tpe.tag === 'STypeVar') {
     throw new EvalError(`isValueOfType cannot check the unresolved type ${tpe.name}`, 'unsupported-value-type')
   }
@@ -114,22 +115,16 @@ export function assertCheckedType(
  * (`SType.scala:187-213`): a value whose runtime class disagrees with the
  * declared concrete type refuses as `EvalError('checked-value-class')`
  * (`values.scala:251-255`, which calls `Value.typeError`). Ergots' own
- * unresolved `SAny` passes through; `STypeVar` also passes through (the JVM
- * throws `Unknown type` at `SType.scala:212`, residual 7 in
- * `facts/ergoscript-eval.md`).
+ * unresolved `SAny` passes through (caller-built MIR outside the 199-pair catalog).
  */
 export function assertCheckedValue(tpe: SType, value: SValue, treeVersion: number): void {
   assertCheckedType(tpe, treeVersion)
   // Every concrete JVM `SType.isValueOfType` arm (SType.scala:187-213).
-  // Ergots' own unresolved `SAny` passes through; `STypeVar` also passes
-  // through (the JVM throws `Unknown type` at `SType.scala:212`, residual 7 in
-  // `facts/ergoscript-eval.md`).
-  // JVM `SANY_JVM` / `NOTYPE_JVM` / `SString` / non-pair `STuple` / non-unary
-  // `SFunc` / pre-v3 `SUnsignedBigInt` threw above.
+  // JVM `SANY_JVM` / `NOTYPE_JVM` / `STypeVar` / `SString` / non-pair `STuple` /
+  // non-unary `SFunc` / pre-v3 `SUnsignedBigInt` threw above.
   let matches: boolean
   switch (tpe.tag) {
     case 'SAny':
-    case 'STypeVar':
       return
     case 'SBoolean': matches = value.kind === 'Boolean'; break
     case 'SByte': matches = value.kind === 'Byte'; break
@@ -178,8 +173,8 @@ export function readCheckedType(node: Expr, ctx: EvalContext): SType {
 /**
  * The JVM's `Value.checkType(node, value)` (`values.scala:251-255`) wired to
  * the pair: `readCheckedType(node, ctx)` first (propagating any `ExprTpeError`
- * of the type read), then `assertCheckedValue(tpe, value, treeVersion)`. Every
- * `checkType` site calls this right after it evaluates `node`.
+ * of the type read), then `assertCheckedValue(tpe, value, ctx.treeVersion ?? 0)`.
+ * Every `checkType` site calls this right after it evaluates `node`.
  */
 export function assertCheckedNode(node: Expr, value: SValue, ctx: EvalContext): void {
   const tpe = readCheckedType(node, ctx)

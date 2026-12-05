@@ -11,12 +11,13 @@
  * - `'rebuild'`: Kiama's `dup`, which rebuilds a changed node through its first constructor by
  *   reflection and bypasses the builder (core/.../sigma/kiama/rewriting/Rewriter.scala:236-320,
  *   446-471): the constructor's checks only. They include the checks of the `Upcast` nodes a pre-v3
- *   parse inserted, over a relation's narrower operand and a `ByIndex`'s Byte or Short index, which
- *   ergots does not build: the parse records where they are (spec §5, "The builder's Upcast at a
- *   rebuild"), and this site makes their `require` over the operand it recorded.
+ *   parse inserted, over a relation's or arithmetic node's narrower operand and a `ByIndex`'s Byte
+ *   or Short index, which ergots does not build: the parse records where they are (spec §5, "The
+ *   builder's Upcast at a rebuild"), and this site makes their `require` over the operand it recorded.
  *
- * A `MethodCall` or `PropertyCall` built at parse records its type, and a pre-v3 relation the
- * operand the builder wrapped (`recordRelationUpcast`).
+ * A `MethodCall` or `PropertyCall` built at parse records its type, a pre-v3 relation records the
+ * operand the builder wrapped (`recordRelationUpcast`), and a pre-v3 arithmetic node records its
+ * builder upcast decision (`recordArithUpcast`).
  *
  * Every child type read goes through `exprTpe`, so a throwing read (a `Filter` over a non-collection,
  * say) propagates its own `ExprTpeError`, the JVM's `ClassCastException` from that read. Reads and
@@ -29,9 +30,12 @@
 import type { Expr, SType } from '../mir/types'
 import { NOTYPE_JVM } from '../mir/types'
 import {
+  arithUpcastOf,
   exprTpe,
+  recordArithUpcast,
   recordCallType,
   recordRelationUpcast,
+  recordedArithUpcast,
   recordedIndexUpcast,
   recordedRelationUpcast,
   relationUpcastOf,
@@ -56,7 +60,7 @@ function numOrNoType(t: SType): boolean {
 }
 
 /**
- * The `Upcast` and `Downcast` constructors' check, `require(input.tpe.isInstanceOf[SNumericType])` (trees.scala:398,
+ * The `Upcast` and `Downcast` constructors' check, `require(input.tpe.isInstanceOf[SNumericType])` (trees.scala:397,
  * 431): a read of the input's type, which must be numeric. `NOTYPE_JVM` fails it. `node` names the node for the message.
  */
 function requireNumericInput(node: string, input: Expr, v: number): void {
@@ -117,19 +121,31 @@ export function checkBuild(e: Expr, site: BuildSite, v: number): void {
           }
           return
         }
-        case 'Arith':
+        case 'Arith': {
           // trees.scala:708: val opType = SFunc(Array(left.tpe, right.tpe), tpe) reads both operands.
-          // Before v3 the builder's applyUpcast reads them first (SigmaBuilder.scala:674-683, 707-712).
-          exprTpe(e.left, v)
-          exprTpe(e.right, v)
+          // Before v3 the builder's applyUpcast wraps the narrower of two different numeric operands
+          // in an Upcast (SigmaBuilder.scala:674-683, 707-712). Kiama's dup rebuilds that Upcast
+          // first, running require(input.tpe.isInstanceOf[SNumericType]) (trees.scala:397), before
+          // ArithOp's constructor reads left.tpe and right.tpe.
+          if (site === 'rebuild') {
+            const rec = recordedArithUpcast(e)
+            if (rec?.side === 'left') requireNumericInput(`the Upcast over ${e.op.op}'s left operand`, e.left, v)
+            if (rec?.side === 'right') requireNumericInput(`the Upcast over ${e.op.op}'s right operand`, e.right, v)
+          }
+          const lt = exprTpe(e.left, v)
+          const rt = exprTpe(e.right, v)
+          if (site === 'parse' && v < 3) {
+            recordArithUpcast(e, arithUpcastOf(lt, rt))
+          }
           return
+        }
         case 'Relation': {
           const op = e.op.op
           if (site === 'rebuild') {
             // The relation's constructor reads nothing, and check2 is the builder's (SigmaBuilder.scala:286-295,
             // 686-704), which Kiama's dup never runs. But before v3 the builder wrapped the narrower of two different
             // numeric operands in an Upcast (applyUpcast, :674-683), and dup rebuilds that Upcast over a rewritten
-            // operand with its require (trees.scala:398), a read of the operand's type. The parse recorded which operand
+            // operand with its require (trees.scala:397), a read of the operand's type. The parse recorded which operand
             // it wrapped. The wider operand, which it did not wrap, is not read; 'unknown' (residual 1) reads neither.
             const wrapped = recordedRelationUpcast(e)
             if (wrapped === 'left') requireNumericInput(`the Upcast over ${op}'s left operand`, e.left, v)

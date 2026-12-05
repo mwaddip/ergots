@@ -40,7 +40,7 @@
 //!   5. coll_map_not_coll                 — Map(Const(SInt,42), mapper) → 'coll-input-not-coll'
 //!      (synthetic: Map::new validates, so raw bytes needed)
 //!   6. coll_map_cost_limit               — jitCostLimit too low → 'cost-limit-exceeded'
-//!   7. coll_map_elem_tpe_mismatch        — Coll[Int].map(x:Long=>x) → 'coll-elem-tpe-mismatch'
+//!   7. coll_map_elem_tpe_mismatch        — Coll[Int].map(x:Long=>x) → 'checked-value-class'
 //!      (synthetic: Map struct direct with mismatched mapper_sfunc.t_dom)
 //!   8. coll_map_lambda_not_callable      — Map(Coll[Int], Const(42)) → 'lambda-not-callable'
 //!      (synthetic: raw bytes — Map::new requires mapper to be SFunc)
@@ -49,7 +49,7 @@
 //!
 //! Entries 5, 8 use raw bytes to bypass Map::new type validation.
 //! Entry 7 uses Map struct direct construction (fields are pub) to set mapper_sfunc.t_dom
-//!   to SLong while the input is Coll[Int], forcing 'coll-elem-tpe-mismatch'.
+//!   to SLong while the input is Coll[Int], triggering 'checked-value-class' in FuncValue.eval.
 //! Entry 9 uses an If body (If::tpe = true-branch type = SInt) with a false branch
 //!   that returns Boolean at runtime, triggering Value.checkType → 'checked-value-class' on item 2.
 //! MAP opcode = LAST_CONSTANT_CODE(112) + new_op_code(61) = 173 = 0xAD
@@ -250,11 +250,10 @@ pub fn generate() -> anyhow::Result<CollMapFixtureFile> {
     }
 
     // ── 7. coll_map_elem_tpe_mismatch ────────────────────────────────────────
-    // Coll[Int].map((x: Long) => x) → 'coll-elem-tpe-mismatch'
+    // Coll[Int].map((x: Long) => x) → 'checked-value-class' (per-element FuncValue check)
     //
-    // The input is Coll[Int] but the mapper_sfunc.t_dom[0] is SLong. This
-    // triggers the check in sigma-rust coll_map.rs:46-64 (and the new TS check
-    // added in phase-2f gap-fix).
+    // The input is Coll[Int] but the mapper_sfunc.t_dom[0] is SLong. Per-element
+    // FuncValue.eval checking rejects the Int element against SLong.
     //
     // Map::new rejects type mismatches, so we construct Map directly.
     // We do NOT call sigma-rust try_eval_out — it would return EvalError.
@@ -283,7 +282,7 @@ pub fn generate() -> anyhow::Result<CollMapFixtureFile> {
             opts_json: json!({}),
             expected_value_json: json!(null),
             expected_cost: 0,
-            expected_error_code: json!("coll-elem-tpe-mismatch"),
+            expected_error_code: json!("checked-value-class"),
         });
     }
 

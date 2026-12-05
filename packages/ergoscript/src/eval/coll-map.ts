@@ -23,18 +23,15 @@
  * Eval order (Mixed pattern):
  *   1. Eval input  → must be Coll (throws `'coll-input-not-coll'`).
  *   2. Eval mapper → must be Lambda (throws `'lambda-not-callable'`).
- *   3. Elem-type check: input.elem vs the mapper's declared arg type when
- *      the MIR mapper node is a FuncValue (throws `'coll-elem-tpe-mismatch'`;
- *      a shape mirror of the JVM's `FuncValue.eval`
- *      `Value.checkType(arg0._2, vArg)` which runs `isValueOfType`
- *      `SType.scala:187-213`). Skipped when the MIR mapper is no FuncValue.
- *   4. Outer cost: `addPerItemCost(20, 1, 10, n)`.
- *   5. Per item: `addCost(5)`, `env.extend(argId, item)`, eval body, read
- *      the body's `tpe` (JVM `values.scala:1080` `checkType(body, res)`:
+ *   3. Outer cost: `addPerItemCost(20, 1, 10, n)`.
+ *   4. Per item: `assertCheckedValue(argTpe, item, treeVersion)` (JVM
+ *      `FuncValue.eval`'s `Value.checkType(arg0._2, vArg)`, `values.scala:1074`,
+ *      `SType.scala:187-213`), `addCost(5)`, `env.extend(argId, item)`, eval body,
+ *      `assertCheckedNode(body, res)` (JVM `values.scala:1080` `checkType(body, res)`:
  *      `isValueOfType` is a SHAPE check that any `Coll[_]` fits an
  *      `SCollectionType`, any `Tuple2[_,_]` a pair `STuple`, etc.
  *      `SType.scala:198-205`). Collect the result.
- *   6. Return `mapped(inputColl, outElem, outItems)` — the module does the
+ *   5. Return `mapped(inputColl, outElem, outItems)` — the module does the
  *      store check per receiver shape and range class; each refusal is the
  *      JVM's `ClassCastException` (`'coll-class-cast'`) or
  *      `ArrayStoreException` (`'coll-array-store'`).
@@ -63,16 +60,15 @@
 import type { Closure, Map, SType, SValue } from '../mir/types'
 import { NOTYPE_JVM } from '../mir/types'
 import type { Env } from './env'
-import type { EvalContext } from './eval-context'
-import { EvalError } from './eval-context'
+import { EvalError, type EvalContext } from './eval-context'
 import { evalExpr } from './eval'
 import { extractFuncValue } from './_coll-helpers'
 import { assertArgTypeResolved } from './_lambda'
 import { assertCheckedNode, assertCheckedValue } from './_check-type'
 import { exprTpe } from '../mir/expr-tpe'
-import { sTypeEqualsModuloSAny, hasSAny } from '../mir/stype-helpers'
+import { hasSAny } from '../mir/stype-helpers'
 import { sValueType } from './svalue-type'
-import { dataItemType, mapped, empty } from './_coll'
+import { mapped, empty } from './_coll'
 import type { CollValue } from './_coll'
 
 // Outer cost: add_per_item_jit_cost(base=20, per_chunk=1, chunk_size=10, n)
@@ -90,7 +86,7 @@ const COLL_MAP_PER_ITER = 5
  *
  * @throws EvalError `'coll-input-not-coll'` if input does not eval to a Coll.
  * @throws EvalError `'lambda-not-callable'` if mapper does not eval to a callable Lambda.
- * @throws EvalError `'coll-elem-tpe-mismatch'` if input's elem type doesn't match mapper's declared arg type.
+ * @throws EvalError `'checked-value-class'` / `'unsupported-value-type'` on per-element argument check failure.
  * @throws EvalError `'coll-class-cast'` / `'coll-array-store'` if a mapped item's class fails the result array's store (through `mapped`).
  * @throws EvalError `'cost-limit-exceeded'` if any cost charge exceeds the limit.
  */
@@ -103,34 +99,6 @@ export function evalMap(e: Map, env: Env, ctx: EvalContext): SValue {
   }
   const closure = extractFuncValue(mapperVal)
 
-  // 3b. Elem-type check: input.elem must match `dataItemType(argTpe)` (the
-  // item type `CoreDataSerializer.deserializeColl` gives for the declared
-  // argument type, `:176-182`; `SColl(SAny)` for a tuple argument of another
-  // arity than two, `:179-180`). A shape mirror of the JVM's `FuncValue.eval`
-  // `Value.checkType(arg0._2, vArg)` = `isValueOfType`, `SType.scala:187-213`,
-  // which rejects a wrong kind at each application. The TS MIR has no
-  // `mapper_sfunc` field; we derive the expected input type from the mapper
-  // Expr when it is a FuncValue node (e.mapper.args[0].tpe). When the mapper
-  // is not a FuncValue node (ValUse, If, etc.), skip — `extractFuncValue`
-  // above already enforces callable-at-runtime, and the per-item application
-  // charges arg-bind via addCost(5).
-  //
-  // SAny tolerance (modulo-SAny): when the RUNTIME input collection's elem is
-  // SAny we admit, as the JVM's per-application class check reads the runtime
-  // value's class and passes (`reference_sany_type_checks_skip_not_fail`).
-  if (e.mapper.tag === 'FuncValue' && e.mapper.args.length > 0) {
-    const mapperInputTpe = e.mapper.args[0]!.tpe
-    const dataExpected = dataItemType(mapperInputTpe)
-    if (
-      !sTypeEqualsModuloSAny(inputVal.elem, mapperInputTpe)
-      && !sTypeEqualsModuloSAny(inputVal.elem, dataExpected)
-    ) {
-      throw new EvalError(
-        `Map: input elem type ${JSON.stringify(inputVal.elem)} does not match mapper declared arg type ${JSON.stringify(mapperInputTpe)} (data reader's item type ${JSON.stringify(dataExpected)})`,
-        'coll-elem-tpe-mismatch'
-      )
-    }
-  }
   // Derive outElemTpe from `exprTpe(e.mapper, v)` on every mapper whose
   // static type is an SFunc (not just a FuncValue MIR node). JVM
   // `MapCollection.eval` reads `mapper.tpe.tRange` with no gate on the MIR

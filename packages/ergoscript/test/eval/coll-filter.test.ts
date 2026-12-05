@@ -18,11 +18,10 @@
  *   line 61: ctx.add_per_item_jit_cost(20, 1, 10, n)?;  // outer
  *
  * Key difference from Map:
- *   - TS Filter MIR has no `elemTpe` field (phase 2a port omission; sigma-rust's
- *     Filter struct carries `elem_tpe`). Elem-type check derives the declared type
- *     from `condition.args[0].tpe` when condition is a FuncValue node — equivalent
- *     to sigma-rust comparing against `self.elem_tpe`. Compares `inputColl.elem`
- *     against this derived type; throws 'coll-elem-tpe-mismatch' on mismatch.
+ *   - No pre-loop check on the collection's declared element type (JVM
+ *     transformers.scala:344-366, values.scala:1074): each visited element is
+ *     checked against the lambda's parameter type inside `FuncValue.eval`,
+ *     throwing `'checked-value-class'` on mismatch (empty inputs never invoke it).
  *   - Body MUST return Boolean (predicate): a concrete static body type checks
  *     through `Value.checkType` ('checked-value-class'); an own-`SAny` body
  *     falls back to `'lambda-result-type-mismatch'`.
@@ -43,7 +42,7 @@
  *      Compare with entry 1 (n=5, outer=21): proves chunking.
  *   6. coll_filter_not_coll            — Filter(Int, cond) → 'coll-input-not-coll'
  *   7. coll_filter_cost_limit          — cost-limit-exceeded
- *   8. coll_filter_elem_tpe_mismatch   — declared elem_tpe=SLong vs runtime SInt → 'coll-elem-tpe-mismatch'
+ *   8. coll_filter_elem_tpe_mismatch   — declared elem_tpe=SLong vs runtime SInt → 'checked-value-class'
  *   9. coll_filter_lambda_not_callable — condition is Const(Boolean) → 'lambda-not-callable'
  *  10. coll_filter_lambda_result_int_for_boolean — body returns Int → 'checked-value-class'
  *

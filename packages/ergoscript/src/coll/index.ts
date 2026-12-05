@@ -27,7 +27,7 @@ export {
   MAX_ARRAY_LENGTH,
   runtimeClassOf,
 } from './class'
-export { byteColl, collOverArray, empty, fromArray, fromData, tupleColl } from './build'
+export { byteColl, collOverArray, empty, fromArray, fromData, storeIntoArray, tupleColl } from './build'
 export {
   append,
   castArray,

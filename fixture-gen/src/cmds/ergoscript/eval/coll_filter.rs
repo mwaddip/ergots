@@ -45,7 +45,7 @@
 //!   6. coll_filter_not_coll           — Filter(Const(SInt,42), cond) → 'coll-input-not-coll'
 //!      (synthetic: Filter::new validates, so raw bytes needed)
 //!   7. coll_filter_cost_limit         — jitCostLimit too low → 'cost-limit-exceeded'
-//!   8. coll_filter_elem_tpe_mismatch  — Coll[Int].filter but declared elem=SLong → 'coll-elem-tpe-mismatch'
+//!   8. coll_filter_elem_tpe_mismatch  — Coll[Int].filter with lambda arg SLong → 'checked-value-class'
 //!      (synthetic: Filter struct direct construction)
 //!   9. coll_filter_lambda_not_callable — condition is non-Lambda → 'lambda-not-callable'
 //!      (synthetic: raw bytes — Filter::new requires condition to be SFunc)
@@ -245,7 +245,7 @@ pub fn generate() -> anyhow::Result<CollFilterFixtureFile> {
     }
 
     // ── 8. coll_filter_elem_tpe_mismatch ─────────────────────────────────────
-    // Coll[Int].filter but Filter's declared elem_tpe = SLong → 'coll-elem-tpe-mismatch'
+    // Coll[Int].filter with lambda arg SLong → 'checked-value-class' (per-element FuncValue check)
     //
     // sigma-rust coll_filter.rs:52-58: `if coll.elem_tpe() != &*self.elem_tpe → EvalError`.
     // Filter::new derives elem_tpe from input SColl, so we must construct Filter directly.
@@ -281,7 +281,7 @@ pub fn generate() -> anyhow::Result<CollFilterFixtureFile> {
             opts_json: json!({}),
             expected_value_json: json!(null),
             expected_cost: 0,
-            expected_error_code: json!("coll-elem-tpe-mismatch"),
+            expected_error_code: json!("checked-value-class"),
         });
     }
 

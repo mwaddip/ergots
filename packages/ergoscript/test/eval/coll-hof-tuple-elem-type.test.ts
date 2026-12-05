@@ -1,16 +1,15 @@
 /**
- * The element-type check of a lambda-applying Coll arm compares the input's
- * `elem` with the item type the data reader gives for the declared argument
- * type, `dataItemType(argTpe)`.
+ * HOF arms over a data collection of non-pair tuples (`Coll[(A, B, C)]`)
+ * perform no pre-loop element-type check, matching the JVM HOF `eval`s
+ * (`transformers.scala:40-46, :118-127, :143-152, :171-180, :224-231`):
+ * empty inputs accept, and non-empty inputs check each element at the
+ * lambda-argument `checkType` site (`values.scala:1074, 1080`, via
+ * `assertCheckedValue`).
  *
  * `CoreDataSerializer.deserializeColl` (`:176-182`) gives a collection whose
  * declared element is `STuple(items.length !== 2)` the item descriptor
  * `collRType(sigma.AnyType)` (`:179-180`), so `data_reader.elem` is
- * `SColl(SAny)` for a `Coll[(A, B, C)]` — not the tuple type. A static
- * comparison against the declared argument type would reject every HOF over
- * such a data collection, including the empty one, which the JVM accepts
- * (the five HOF `eval`s make no pre-loop item-type check;
- * `transformers.scala:40-46, :118-127, :143-152, :171-180, :224-231`).
+ * `SColl(SAny)` for a `Coll[(A, B, C)]` — not the tuple type.
  *
  * Four measured trees over an empty `Coll[(Int, Int, Int)]` reduce to
  * `TrueProp` on sigma-state 6.0.7 at block costs 2, 4, 6, 6: ForAll, the
@@ -81,8 +80,9 @@ describe('SColl.flatMap on an empty data Coll of a non-pair tuple type reduces (
   it('SColl.flatMap(Coll[(I,I,I)](), t => Coll[Int](1)) answers an empty Coll[Int]', () => {
     // SColl.flatMap is `MethodCall(12, 15, coll, [lam])`. The lambda's
     // declared argument is `(Int,Int,Int)`; the data reader gives the
-    // empty input `elem: SColl(SAny)`. The arm's own element check compares
-    // `elem` with `dataItemType((I,I,I))` = `SColl(SAny)` and admits.
+    // empty input `elem: SColl(SAny)`. With no pre-loop element check, the
+    // empty loop skips per-item `assertCheckedValue` (`values.scala:1074`)
+    // and admits.
     const emptyColl: SValue = fromData(TRIPLE_III, [])
     const emptyInput: Expr = { tag: 'Const', tpe: COLL_TRIPLE, value: emptyColl }
     const bodyConst: SValue = {
@@ -124,11 +124,10 @@ describe('SColl.flatMap on an empty data Coll of a non-pair tuple type reduces (
   })
 })
 
-describe('positive controls: HOFs on an honest Coll[T] still check the element type', () => {
-  // The element check, with the compare target changed to `dataItemType
-  // (argTpe)`, keeps rejecting an honest Coll[Int] under a `(x: Long) =>` lambda,
-  // which `dataItemType(SLong)` = `SLong`, mismatching the Coll's `SInt`.
-  it('Filter(Coll[Int](1), (x: Long) => true) still refuses coll-elem-tpe-mismatch', () => {
+describe('positive controls: HOFs on an honest Coll[T] check elements per application', () => {
+  // Per-element `Value.checkType` (values.scala:1074) rejects an Int element
+  // bound to a `(x: Long) =>` lambda with `'checked-value-class'`.
+  it('Filter(Coll[Int](1), (x: Long) => true) refuses with checked-value-class', () => {
     const colValue: SValue = {
       kind: 'Coll',
       elem: SINT,
@@ -142,6 +141,6 @@ describe('positive controls: HOFs on an honest Coll[T] still check the element t
     const ctx = makeContext({ treeVersion: 3 })
     const err = captureEvalError(() => evalExpr(expr, Env.empty(), ctx))
     expect(err).toBeInstanceOf(EvalError)
-    expect(err.code).toBe('coll-elem-tpe-mismatch')
+    expect(err.code).toBe('checked-value-class')
   })
 })
