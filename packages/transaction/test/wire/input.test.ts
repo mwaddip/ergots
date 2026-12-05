@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { ByteReader, ByteWriter } from '@ergots/scorex';
 import { serializeSType, serializeSValue } from '@ergots/ergoscript';
 import { parseInput, serializeInput, parseContextExtension, serializeContextExtension } from '../../src/wire/input';
+import { TxParseError } from '../../src/errors';
 import { hexToBytes, bytesToHex } from '../_helpers';
 
 describe('Input codec', () => {
@@ -61,15 +62,33 @@ describe('Input codec', () => {
     expect(bytesToHex(w1.toBytes())).toBe(bytesToHex(bytes));
   });
 
-  it('proof length 2^32 (wraps to 0) accepts empty proof', () => {
-    // boxId(32) | proofLen VLQ(2^32) | extensionCount VLQ(0)
-    const proofVlq = Uint8Array.from([0x80, 0x80, 0x80, 0x80, 0x00]) // VLQ for 2^32
+  it('proof length 2^32 (wraps to 0) accepts empty proof and advances past all 5 VLQ bytes', () => {
+    // boxId(32) | proofLen VLQ(2^32) = [0x80, 0x80, 0x80, 0x80, 0x10] | extensionCount VLQ(0)
+    const proofVlq = Uint8Array.from([0x80, 0x80, 0x80, 0x80, 0x10]);
     const bytes = Uint8Array.from([
       ...Array.from({ length: 32 }, () => 0x22),
       ...proofVlq,
-      0x00
-    ])
-    const parsed = parseInput(new ByteReader(bytes), 3, new Map())
-    expect(parsed.spendingProof.proofBytes.length).toBe(0)
+      0x00,
+    ]);
+    const reader = new ByteReader(bytes);
+    const parsed = parseInput(reader, 3, new Map());
+    expect(parsed.spendingProof.proofBytes.length).toBe(0);
+    expect(reader.position).toBe(38);
+  });
+
+  it('proof length 0x10000 rejects with TxParseError(count-out-of-range)', () => {
+    const bytes = Uint8Array.from([
+      ...Array.from({ length: 32 }, () => 0x22),
+      0x80, 0x80, 0x04, // VLQ(65536)
+      0x00,
+    ]);
+    let err: unknown;
+    try {
+      parseInput(new ByteReader(bytes), 3, new Map());
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(TxParseError);
+    expect((err as TxParseError).code).toBe('count-out-of-range');
   });
 });

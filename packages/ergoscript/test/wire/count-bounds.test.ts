@@ -51,8 +51,8 @@ describe('collection counts: getUShort, before the element type', () => {
   it('a Boolean-constant collection count of 2^32-1 rejects at once (it used to loop ~2^32 times)', () => {
     expect(codeOf([0x85, ...vlq(2 ** 32 - 1)])).toBe('collection-size-out-of-range')
   })
-  it('Boolean-constant collection count 2^32 (wraps to 0) reads on to the bits', () => {
-    // 0 items → no element type read → parses successfully
+  it('Boolean-constant collection count 2^32 (wraps to 0) reads 0 packed bit bytes', () => {
+    // 0 items -> 0 packed bytes -> parses successfully
     expect(codeOf([0x85, ...vlq(2 ** 32)])).toBe('no-throw')
   })
   it('Boolean-constant collection count 2^32+0xFFFF (wraps to 0xFFFF) reads on (runs out)', () => {

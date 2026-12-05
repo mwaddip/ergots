@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { ReaderError } from '@ergots/scorex';
 import { parseTransaction, serializeTransaction } from '../../src/wire/transaction';
 import type { ErgoLikeTransaction } from '../../src/types';
 import { TxParseError } from '../../src/errors';
@@ -61,9 +62,9 @@ describe('Transaction synthetic data-input round-trip', () => {
 });
 
 // ---------------------------------------------------------------------------
-// TxIoVec bounds: sigma-rust `TxIoVec<T> = BoundedVec<T, 1, { i16::MAX as usize }>`
-// (ergotree-ir/src/chain/context.rs:23). Inputs and outputCandidates require
-// [1, 32767]; dataInputs allow {0} ∪ [1, 32767].
+// Transaction io-count bounds: inputs [1, 65535], dataInputs [0, 65535],
+// outputCandidates [1, 32767] (post-loop constructor bound); stateless
+// validation enforces <= 32767 for all three.
 // ---------------------------------------------------------------------------
 
 describe('Transaction parse — TxIoVec bound enforcement', () => {
@@ -111,18 +112,19 @@ describe('Transaction parse — TxIoVec bound enforcement', () => {
     }
   });
 
-  it('inputs_count = 32768 (above TxIoVec max 32767, ≤ 0xFFFF) is accepted at parse', () => {
-    // 32768 is now accepted at parse (JVM getUShort bound = 0xFFFF).
-    // The count is accepted; failure comes from truncated input data, not the count.
-    // VLQ for 32768 = 0x808001
+  it('inputs_count = 32768 (above TxIoVec max 32767, <= 0xFFFF) is accepted at parse', () => {
+    // 32768 is accepted at parse (JVM getUShort bound = 0xFFFF).
+    // With no input bytes following, failure must be ReaderError('truncated'), not count-out-of-range.
+    // VLQ for 32768 = [0x80, 0x80, 0x02]
     const bytes = new Uint8Array([...vlqU(32768)]);
+    let err: unknown;
     try {
       parseTransaction(bytes, V);
-      expect.fail('should have thrown')
     } catch (e) {
-      // The error is from reading input bytes (truncated), NOT from the count
-      expect((e as { code?: string }).code).not.toBe('count-out-of-range')
+      err = e;
     }
+    expect(err).toBeInstanceOf(ReaderError);
+    expect((err as ReaderError).code).toBe('truncated');
   });
 
   it('allows dataInputs.length === 0 (sigma-rust: BoundedVec::opt_empty_vec → None)', () => {

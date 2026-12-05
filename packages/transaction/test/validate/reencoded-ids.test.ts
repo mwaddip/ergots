@@ -164,7 +164,7 @@ describe('the proof length is a getUShort (ProverResult.scala:34, :40)', () => {
   const boxId = new Array<number>(32).fill(0)
   it('a proof length of 0x10000 rejects: count-out-of-range', () => {
     const err = errorOf(() => parseInput(new ByteReader(Uint8Array.from([...boxId, 0x80, 0x80, 0x04])), 3, new Map()))
-    // readUShortVLQ throws ReaderError (not TxParseError) for out-of-range values
+    expect(err).toBeInstanceOf(TxParseError)
     expect(err?.code).toBe('count-out-of-range')
   })
   it('a proof length of 0xffff is read', () => {

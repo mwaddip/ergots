@@ -46,7 +46,7 @@ import type { SType } from '@ergots/ergoscript';
 import { parseInput } from './input';
 import { parseDataInput } from './data-input';
 import { parseBoxCandidate } from './box-candidate';
-import { writeEnvelope, MAX_DISTINCT_TOKENS } from './_envelope';
+import { writeEnvelope, TX_IO_MAX, MAX_DISTINCT_TOKENS } from './_envelope';
 import { TxParseError } from '../errors';
 import { assertVersionContext, type VersionContext } from './version-context';
 
@@ -98,10 +98,13 @@ export function parseTransactionFromReader(
   // with one valDefTypeStore per transaction.
   const store = new Map<number, SType>();
 
-  // inputs — VLQ count, then each Input.
+  // inputs -- VLQ count, then each Input.
   // JVM ErgoLikeTransaction parses with getUShort (0xFFFF max); the JVM rejects 0 and >32767
   // at stateless validation (ergo-core ErgoTransaction.scala:93-97). Parse accepts [1, 0xFFFF].
-  const nIn = r.readUShortVLQ('inputs count', 'count-out-of-range');
+  const nIn = r.readUShortVLQ(
+    'inputs count',
+    (n) => new TxParseError(`inputs count ${n} exceeds 0xFFFF (JVM getUShort)`, 'count-out-of-range'),
+  );
   if (nIn < 1) {
     throw new TxParseError(
       `inputs count ${nIn} below 1`,
@@ -113,10 +116,13 @@ export function parseTransactionFromReader(
     inputs.push(parseInput(r, versions.ergoTree, store));
   }
 
-  // data-inputs — VLQ count, then each DataInput.
+  // data-inputs -- VLQ count, then each DataInput.
   // JVM parses with getUShort (0xFFFF max); 0 is allowed, >32767 rejected at stateless validation.
-  // Parse accepts {0} ∪ [1, 0xFFFF].
-  const nData = r.readUShortVLQ('data-inputs count', 'count-out-of-range')
+  // Parse accepts {0} U [1, 0xFFFF].
+  const nData = r.readUShortVLQ(
+    'data-inputs count',
+    (n) => new TxParseError(`data-inputs count ${n} exceeds 0xFFFF (JVM getUShort)`, 'count-out-of-range'),
+  );
   const dataInputs: ReturnType<typeof parseDataInput>[] = [];
   for (let i = 0; i < nData; i++) {
     dataInputs.push(parseDataInput(r));
@@ -142,10 +148,15 @@ export function parseTransactionFromReader(
     tokenTable.push(r.readBytes(32));
   }
 
-  // outputs — VLQ count, then each candidate body resolving token indices
-  // against `tokenTable`. JVM parses with getUShort (0xFFFF max); the JVM rejects 0 and >32767
-  // at stateless validation (ergo-core ErgoTransaction.scala:93-97). Parse accepts [1, 0xFFFF].
-  const nOut = r.readUShortVLQ('outputs count', 'count-out-of-range');
+  // outputs -- VLQ count, then each candidate body resolving token indices against `tokenTable`.
+  // JVM ErgoLikeTransactionSerializer.parse reads the count with getUShort (0xFFFF max) and reads
+  // all candidates, then new ErgoLikeTransaction(...) enforces require(outputCandidates.size <= Short.MaxValue)
+  // (ErgoLikeTransaction.scala:41, :98, :172-178). Parse reads through the loop in JVM order and
+  // rejects > 32767 immediately after the loop (before eager output-tree re-encoding).
+  const nOut = r.readUShortVLQ(
+    'outputs count',
+    (n) => new TxParseError(`outputs count ${n} exceeds 0xFFFF (JVM getUShort)`, 'count-out-of-range'),
+  );
   if (nOut < 1) {
     throw new TxParseError(
       `outputs count ${nOut} below 1`,
@@ -155,6 +166,12 @@ export function parseTransactionFromReader(
   const outputCandidates: ReturnType<typeof parseBoxCandidate>[] = [];
   for (let i = 0; i < nOut; i++) {
     outputCandidates.push(parseBoxCandidate(r, tokenTable, versions.ergoTree, store));
+  }
+  if (outputCandidates.length > TX_IO_MAX) {
+    throw new TxParseError(
+      `outputs count ${outputCandidates.length} exceeds ${TX_IO_MAX} (JVM ErgoLikeTransaction constructor)`,
+      'count-out-of-range',
+    );
   }
 
   // ergo-core ErgoTransaction.serializedId is eager (ErgoTransaction.scala:68): constructing the parsed

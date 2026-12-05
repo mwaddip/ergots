@@ -159,6 +159,11 @@ export class ByteReader {
                                   // 'position-limit-exceeded' entry check ONCE, byte loop unchecked
                                   // (straddling VLQs tolerated, like JVM getULong)
 
+  // JVM VLQReader.getUShort(): readVlqBigInt() masked to low 32 bits, then checked <= 0xFFFF.
+  // Accepts over-long VLQs whose low 32 bits fall in [0, 0xFFFF]. When out of range, invokes
+  // onOutOfRange(num) if provided, else throws ReaderError('value-out-of-range').
+  readUShortVLQ(field?: string, onOutOfRange?: (num: number) => Error): number
+
   // ZigZag-VLQ signed — narrows bigint result to number
   readVlqS(): number
   // ZigZag-VLQ signed — full 64-bit safe, returns bigint

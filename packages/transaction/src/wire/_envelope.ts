@@ -38,9 +38,9 @@ import { TxParseError } from '../errors';
 import { hex } from './_hex';
 
 /**
- * `i16::MAX` = 32767 — upper bound of `TxIoVec<T>` (`BoundedVec<T, 1, i16::MAX>`,
- * ergotree-ir/src/chain/context.rs:23). Inputs and output-candidates require
- * `[1, TX_IO_MAX]`; data-inputs allow `{0} ∪ [1, TX_IO_MAX]`.
+ * `Short.MaxValue` = 32767: JVM `ErgoLikeTransaction` output-count constructor
+ * bound (`ErgoLikeTransaction.scala:41, 98`) and stateless validation upper
+ * bound for inputs, data-inputs, and outputs (`ErgoTransaction.scala:93-97`).
  */
 export const TX_IO_MAX = 0x7fff;
 
@@ -55,21 +55,25 @@ export const MAX_DISTINCT_TOKENS = U16_MAX * 255;
 /**
  * Write the full transaction envelope into `w`. When `includeProofs` is true the
  * output is byte-identical to `Transaction::sigma_serialize`; when false it is the
- * signing message (`bytes_to_sign`) — every input's proof reduced to the empty
+ * signing message (`bytes_to_sign`) -- every input's proof reduced to the empty
  * proof (VLQ length 0), extension and all other sections unchanged.
  *
- * io-count bounds are enforced here so BOTH paths reject zero-io / >TX_IO_MAX
- * (a serializer must never emit a count the reference parser would reject).
+ * Upper io-count bounds match `parseTransactionFromReader` and JVM
+ * `ErgoLikeTransactionSerializer` / `ErgoLikeTransaction`
+ * (`ErgoLikeTransaction.scala:41, 98, 116, 121, 138`): inputs `[1, 0xFFFF]`,
+ * data-inputs `[0, 0xFFFF]`, outputs `[1, 0x7FFF]` (the `32767` consensus limits
+ * on inputs and data-inputs live in `validateStateless`; rejecting 0 inputs or
+ * 0 outputs here and at parse matches the JVM's final stateless verdict earlier).
  */
 export function writeEnvelope(
   tx: ErgoLikeTransaction,
   w: ByteWriter,
   includeProofs: boolean,
 ): void {
-  // inputs — TxIoVec requires [1, i16::MAX=32767].
-  if (tx.inputs.length < 1 || tx.inputs.length > TX_IO_MAX) {
+  // inputs -- JVM putUShort allows up to 0xFFFF; stateless validation enforces <= 32767.
+  if (tx.inputs.length < 1 || tx.inputs.length > U16_MAX) {
     throw new TxParseError(
-      `inputs count ${tx.inputs.length} out of TxIoVec range [1, ${TX_IO_MAX}]`,
+      `inputs count ${tx.inputs.length} out of range [1, ${U16_MAX}]`,
       'count-out-of-range',
     );
   }
@@ -87,10 +91,10 @@ export function writeEnvelope(
     }
   }
 
-  // data-inputs — 0 → None (allowed, still writes VLQ 0); non-zero ≤ TX_IO_MAX.
-  if (tx.dataInputs.length > TX_IO_MAX) {
+  // data-inputs -- JVM putUShort allows [0, 0xFFFF]; stateless validation enforces <= 32767.
+  if (tx.dataInputs.length > U16_MAX) {
     throw new TxParseError(
-      `data-inputs count ${tx.dataInputs.length} out of range [0, ${TX_IO_MAX}]`,
+      `data-inputs count ${tx.dataInputs.length} out of range [0, ${U16_MAX}]`,
       'count-out-of-range',
     );
   }

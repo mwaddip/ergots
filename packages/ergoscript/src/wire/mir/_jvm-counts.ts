@@ -17,8 +17,11 @@ export function readArrayCount(r: ByteReader, field: string, code: string): numb
 }
 
 /** getUShort (scorex-util 0.2.1 VLQReader.scala:30-34): reads VLQ as 64-bit,
- *  truncates to 32-bit via readUShortVLQ, range-checks ≤ 0xFFFF.
- *  Values ≥ 2^32 that wrap into [0, 0xFFFF] are accepted (matching JVM). */
+ *  truncates to 32-bit via readUShortVLQ, range-checks <= 0xFFFF.
+ *  Values >= 2^32 that wrap into [0, 0xFFFF] are accepted (matching JVM). */
 export function readUShortCount(r: ByteReader, field: string, code: string): number {
-  return r.readUShortVLQ(field, code)
+  return r.readUShortVLQ(
+    field,
+    (n) => new ExprParseError(`${field} ${n} exceeds 0xFFFF (JVM getUShort)`, code),
+  )
 }

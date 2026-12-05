@@ -201,9 +201,9 @@ export type SigmaBoolean =
   | { tag: 'TrivialProp'; value: boolean }
   | { tag: 'ProveDlog'; h: Uint8Array }                                       // 33-byte SEC1 compressed (or 33 zeros = identity, Ergo convention)
   | { tag: 'ProveDhTuple'; g: Uint8Array; h: Uint8Array; u: Uint8Array; v: Uint8Array }
-  | { tag: 'Cand'; items: SigmaBoolean[] }                                    // items.length >= 1
-  | { tag: 'Cor'; items: SigmaBoolean[] }                                     // items.length >= 1
-  | { tag: 'Cthreshold'; k: number; items: SigmaBoolean[] }                  // k in [1, items.length]
+  | { tag: 'Cand'; items: SigmaBoolean[] }                                    // items.length in [0, 0xFFFF]
+  | { tag: 'Cor'; items: SigmaBoolean[] }                                     // items.length in [0, 0xFFFF]
+  | { tag: 'Cthreshold'; k: number; items: SigmaBoolean[] }                  // k in [0, items.length], items.length <= 255
 
 /**
  * User-function (lambda) runtime representation.
