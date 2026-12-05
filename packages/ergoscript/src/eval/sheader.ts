@@ -17,6 +17,7 @@ import { EvalError } from './eval-context'
 import type { EvalContext } from './eval-context'
 import { byteColl } from './_coll'
 import { GROUP_GENERATOR_BYTES } from './_group-generator'
+import { checkRange } from './bin-op/_numeric'
 import type { SValue } from '../mir/types'
 import type { Header } from '@ergots/scorex'
 import { verifyAutolykosV2, AutolykosV1NotSupportedError, PowZeroTargetError } from '@ergots/scorex'
@@ -241,16 +242,15 @@ export function evalSHeaderPowNonce(obj: SValue, _args: SValue[], ctx: EvalConte
 }
 
 /**
- * SHeader.powDistance (104:14) — PoW distance as BigInt.
- * Source: sheader.rs:94-107.
- *
- * Rust: `header.autolykos_solution.pow_distance.unwrap_or_default().to_bigint()`.
- * For V2 headers where our scorex `powDistance === null`, we return 0n.
+ * SHeader.powDistance (104:14) constructs a BigInt with the executing tree's
+ * range gate (CHeader.scala:59, CBigInt.scala:18-20). Autolykos v2 supplies zero
+ * (ErgoHeader.scala:59,92).
  */
 export function evalSHeaderPowDistance(obj: SValue, _args: SValue[], ctx: EvalContext): SValue {
   ctx.addCost(ACCESSOR_COST)
   assertHeaderObj(obj, 'powDistance')
   const d = obj.value.autolykosSolution.powDistance ?? 0n
+  if ((ctx.treeVersion ?? 0) >= 3) checkRange(d, 'BigInt', 'bigint-result-out-of-range')
   return { kind: 'BigInt', value: d }
 }
 
