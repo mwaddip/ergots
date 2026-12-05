@@ -377,8 +377,8 @@ function pairEquals(a: [number, number], b: [number, number]): boolean {
 // PoPowHeader::check_interlinks_proof in ergo-nipopow).
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Prefix byte identifying interlink-vector extension keys (sigma-rust INTERLINK_VECTOR_PREFIX). */
-const INTERLINK_VECTOR_PREFIX = 0x01;
+/** Prefix byte identifying interlink-vector extension keys (Ergo v6.0.8, Extension.scala:66). */
+export const INTERLINK_VECTOR_PREFIX = 0x01;
 
 /**
  * Pack a list of interlink BlockIds into the ExtensionKV format used in block

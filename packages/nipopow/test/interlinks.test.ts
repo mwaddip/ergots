@@ -8,6 +8,7 @@ import {
 } from '../src/interlinks.ts';
 import { packInterlinks, serializeBatchMerkleProof } from '../src/merkle.ts';
 import { parseProof } from '../src/proof.ts';
+import * as prover from '../src/prover.ts';
 import { ProofBuildError } from '../src/errors.ts';
 import { headerWithHit, makeId, hexToBytes, bytesToHex } from './helpers.ts';
 
@@ -15,6 +16,10 @@ const FIX = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const proofFixtures = JSON.parse(readFileSync(join(FIX, 'nipopow_proof.json'), 'utf8'));
 
 const REQUIRED = ORDER / 4096n; // file scope, shared by maxLevelOf + updateInterlinks blocks
+
+it('exports the prefix byte used in packed interlink keys', () => {
+  expect(prover).toHaveProperty('INTERLINK_VECTOR_PREFIX', packInterlinks([makeId(1)])[0]!.key[0]);
+});
 
 describe('maxLevelOf (shared level.ts)', () => {
   it('truncates toward zero at the level-0 boundary (JVM Double.toInt), not floor', () => {

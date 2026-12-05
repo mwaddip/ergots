@@ -1,31 +1,13 @@
 /**
- * PoPowHeader parse/serialize.
- *
- * PoPowHeader = (header: Header, interlinks: BlockId[], interlinksProof: BatchMerkleProof).
- *
- * WIRE FORMAT (ScorexSerializable, sigma-rust ergo-nipopow/src/nipopow_proof.rs):
- *
- *   VLQ u32        : header byte length (size prefix; sigma-ser put_u32 = VLQ)
- *   [header_bytes] : the header in its canonical serialized form
- *   VLQ u32        : interlinks count
- *   per interlink  : 32 bytes (raw BlockId)
- *   VLQ u32        : proof byte length (size prefix)
- *   [proof_bytes]  : the BatchMerkleProof in its canonical serialized form
- *
- * DEVIATIONS FROM PLAN REFERENCE:
- *   - The plan said "4-byte BE u32" for size fields. sigma-rust WriteSigmaVlqExt::put_u32
- *     is VLQ-encoded (variable-length), NOT 4-byte BE. All three size/count fields use VLQ.
- *   - The plan said "VLQ count" for interlinks (same as actual).
- *   - Confirmed by byte-inspection of fixture output from fixture-gen.
- *
- * Reference: sigma-rust ergo-nipopow/src/nipopow_proof.rs, PoPowHeader::scorex_serialize +
- *            PoPowHeader::scorex_parse.
+ * PoPowHeader codec (Ergo v6.0.8, PoPowHeader.scala:148-166).
+ * The wire carries a length-prefixed header, an interlink count followed
+ * by 32-byte IDs, and a length-prefixed BatchMerkleProof.
  */
 
-import { ByteReader, ByteWriter, ReaderError, readVlqU32 } from '@ergots/scorex';
-import { parseHeader, serializeHeader, type Header } from '@ergots/scorex';
+import { ByteReader, ByteWriter, ReaderError, readVlqU32, serializeHeader, type Header } from '@ergots/scorex';
 import { parseBatchMerkleProof, serializeBatchMerkleProof, type BatchMerkleProof } from './merkle.ts';
 import { ProofParseError } from './errors.ts';
+import { parseProofHeader } from './header.ts';
 import { writeVlqU32 } from './vlq-write.ts';
 
 export interface PoPowHeader {
@@ -50,7 +32,7 @@ const MAX_PROOF_BYTES = 1_000_000;
 // Parse
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Parse a PoPowHeader from its ScorexSerializable wire encoding. */
+/** Parse a length-prefixed header and its interlinks (Ergo v6.0.8, PoPowHeader.scala:159-166). */
 export function parsePoPowHeader(reader: ByteReader): PoPowHeader {
   try {
     // VLQ u32: header byte length
@@ -66,7 +48,7 @@ export function parsePoPowHeader(reader: ByteReader): PoPowHeader {
       throw new ProofParseError('header bytes: truncated', 'truncated');
     }
     const headerReader = new ByteReader(headerBytes);
-    const header = parseHeader(headerReader);
+    const header = parseProofHeader(headerReader);
     if (!headerReader.isExhausted) {
       throw new ProofParseError(
         `popow_header: ${headerReader.remaining} trailing bytes in header subreader`,
@@ -79,11 +61,7 @@ export function parsePoPowHeader(reader: ByteReader): PoPowHeader {
     if (interlinksCount > MAX_INTERLINKS) {
       throw new ProofParseError(`interlinks_count ${interlinksCount} exceeds sanity limit`, 'oversized');
     }
-    // NIP-05: empty interlinks weaken proof anchoring — every PoPowHeader must
-    // commit to at least interlinks[0] (the genesis id). sigma-rust's parser
-    // permissively accepts empty interlinks, and `check_interlinks_proof` returns
-    // true vacuously for empty + empty proof; we surface this as a typed parse
-    // failure rather than relying on downstream connection checks to catch it.
+    // Require at least one interlink to carry the genesis ID.
     if (interlinksCount === 0) {
       throw new ProofParseError('interlinks must be non-empty', 'invalid-interlinks-empty');
     }
@@ -128,7 +106,7 @@ export function parsePoPowHeader(reader: ByteReader): PoPowHeader {
 // Serialize
 // ─────────────────────────────────────────────────────────────────────────────
 
-/** Serialize a PoPowHeader to its ScorexSerializable wire encoding. */
+/** Serialize a PoPowHeader in the node's wire layout (Ergo v6.0.8, PoPowHeader.scala:148-156). */
 export function serializePoPowHeader(p: PoPowHeader): Uint8Array {
   const w = new ByteWriter();
 
