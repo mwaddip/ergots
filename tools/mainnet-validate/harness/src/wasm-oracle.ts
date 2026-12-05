@@ -43,6 +43,7 @@ import {
     compute_tx_oracle_costs,
 } from 'ergo-lib-wasm-nodejs';
 import { parseLossless, stringifyLossless } from './rest/json-bigint.js';
+import { WasmCostOracleError } from './errors.js';
 
 export interface OracleInputResult {
     /** Raw JitCost = ctx.jit_cost_value(). NOT ReductionResult.cost. */
@@ -77,16 +78,6 @@ export interface ComputeTxOracleArgs {
     rollingHeaderBytes: Uint8Array[];
     /** Block parameters; null when extension parse failed (use sigma-rust default). */
     parameters: { maxBlockCost: number } | null;
-}
-
-export class WasmCostOracleError extends Error {
-    constructor(
-        public readonly code: 'wasm-not-loaded' | 'wasm-call-threw' | 'jit-cost-overflow',
-        message: string,
-    ) {
-        super(message);
-        this.name = 'WasmCostOracleError';
-    }
 }
 
 /**

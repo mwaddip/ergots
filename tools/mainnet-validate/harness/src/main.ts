@@ -65,11 +65,11 @@
  */
 
 import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 import { parseCliArgs, defaultStartHeight, USAGE, type CliArgs } from './cli.js';
 import { NodeClient, NodeRestError } from './rest/node-client.js';
 import { IndexerClient, IndexerRestError } from './rest/indexer-client.js';
-import { WasmCostOracle, WasmCostOracleError } from './wasm-oracle.js';
 import { BundleAssembler } from './bundle-assembler.js';
 import type { BlockBundle } from './bundle-types.js';
 import {
@@ -84,7 +84,9 @@ import {
     deleteErrorReport,
     type ErrorReport,
 } from './error-report.js';
-import { HarnessError } from './errors.js';
+import { HarnessError, WasmCostOracleError } from './errors.js';
+import { assertSameBuild, currentBuildIdentity, type BuildIdentity } from './build-identity.js';
+import { lockWalkOutputs } from './walk-lock.js';
 import {
     validateBlock,
     V2_ACTIVATION_HEIGHT_MAINNET,
@@ -265,6 +267,7 @@ export function classifyError(
     err: unknown,
     height: number,
     bundle: BlockBundle | undefined,
+    firstHeight: number,
 ): ErrorReport {
     const timestamp = new Date().toISOString();
     const bundleExcerpt: ErrorReport['bundleExcerpt'] = {};
@@ -275,7 +278,7 @@ export function classifyError(
     if (err instanceof HarnessError) {
         const out: ErrorReport = {
             timestamp,
-            height,
+            height, firstHeight,
             phase: err.phase,
             errorClass: err.name,
             errorCode: err.code,
@@ -309,7 +312,7 @@ export function classifyError(
     if (err instanceof NodeRestError) {
         const out: ErrorReport = {
             timestamp,
-            height,
+            height, firstHeight,
             phase: 'node-rest',
             errorClass: err.name,
             errorCode: err.code,
@@ -326,7 +329,7 @@ export function classifyError(
     if (err instanceof IndexerRestError) {
         const out: ErrorReport = {
             timestamp,
-            height,
+            height, firstHeight,
             phase: 'indexer-rest',
             errorClass: err.name,
             errorCode: err.code,
@@ -343,7 +346,7 @@ export function classifyError(
     if (err instanceof WasmCostOracleError) {
         const out: ErrorReport = {
             timestamp,
-            height,
+            height, firstHeight,
             phase: 'wasm-oracle',
             errorClass: err.name,
             errorCode: err.code,
@@ -371,7 +374,7 @@ export function classifyError(
               : JSON.stringify(err);
     const out: ErrorReport = {
         timestamp,
-        height,
+        height, firstHeight,
         phase: 'node-rest',
         errorClass,
         message,
@@ -431,14 +434,17 @@ function createInitialCheckpoint(
     census: string | null,
     startHeight: number,
     tipHeight: number,
+    buildIdentity: BuildIdentity,
 ): Checkpoint {
     const now = new Date().toISOString();
     return {
+        firstHeight: startHeight,
         lastValidatedHeight: startHeight - 1,
         tipHeightAtStart: tipHeight,
         lastValidatedAt: now,
         nodeUrl: args.nodeUrl,
         indexerUrl: args.indexerUrl,
+        buildIdentity,
         libraryVersions: currentLibraryVersions(),
         stats: {
             totalBlocks: 0,
@@ -484,49 +490,58 @@ export async function main(argv: readonly string[]): Promise<number> {
         return 2;
     }
 
-    // Instantiate the data-fetch clients + WASM oracle eagerly (per spec
-    // §3.3 — pay the WASM init cost up front, not on the first block).
-    const node = new NodeClient(args.nodeUrl);
-    const indexer = new IndexerClient(args.indexerUrl);
-    let oracle: WasmCostOracle;
+    let node: NodeClient | undefined;
+    let indexer: IndexerClient | undefined;
+    let unlock: (() => void) | undefined;
+    const signalHandlers: Array<[NodeJS.Signals, () => void]> = [];
     try {
-        oracle = await WasmCostOracle.init();
-    } catch (err) {
-        process.stderr.write(
-            `error initializing WASM oracle: ${err instanceof Error ? err.message : String(err)}\n`,
-        );
-        await node.close();
-        await indexer.close();
-        return 1;
-    }
-    // The lib and ids modes parse each transaction from the node's bytes and never consult the
-    // cost oracle: the assembler's `attachTxBytes` attaches those bytes and stubs the oracle.
-    const assembler = new BundleAssembler(node, indexer, oracle, args.mode !== 'oracle', args.network);
-    const txValidator =
-        args.mode === 'lib' ? validateTxLib : args.mode === 'ids' ? validateTxIds : validateTx;
-
-    try {
-        // Step 1: node tip query — also the implicit "did /info respond"
-        // smoke check. A failure here is a setup bug (wrong URL, node
-        // down), not a chain validation finding.
-        const info = await node.getInfo();
-        const tipHeight = info.fullHeight;
-
-        // Step 2: load the checkpoint, and refuse a run that would change
-        // its walk's mode or census, or replace it (setup failures, outer
-        // catch). The census is compared as an absolute path.
-        const existingCheckpoint = readCheckpoint(args.checkpointPath);
         const censusPath = args.census !== undefined ? resolve(args.census) : null;
+        const census = censusPath !== null ? new DegradeCensus(censusPath) : undefined;
+        const outputs = [args.checkpointPath, args.errorReportPath];
+        if (censusPath !== null) outputs.push(censusPath + '.observed.jsonl');
+        unlock = lockWalkOutputs(outputs);
+        const signals: NodeJS.Signals[] = process.platform === 'win32'
+            ? ['SIGINT', 'SIGTERM']
+            : ['SIGINT', 'SIGTERM', 'SIGHUP'];
+        for (const sig of signals) {
+            const onSignal = () => {
+                unlock?.();
+                process.off(sig, onSignal);
+                if (process.platform === 'win32') {
+                    process.exit(sig === 'SIGINT' ? 130 : 143);
+                } else {
+                    process.kill(process.pid, sig);
+                }
+            };
+            signalHandlers.push([sig, onSignal]);
+            process.on(sig, onSignal);
+        }
+
+        const existingCheckpoint = readCheckpoint(args.checkpointPath);
         assertCheckpointUsable(existingCheckpoint, args.checkpointPath, {
             mode: args.mode,
             census: censusPath,
             startHeight: args.startHeight,
+            nodeUrl: args.nodeUrl,
         });
+        const buildIdentity = currentBuildIdentity(args.mode);
+        if (existingCheckpoint !== null) assertSameBuild(existingCheckpoint.buildIdentity, buildIdentity);
 
-        // Step 2b: the degrade census, when one is kept. A malformed expected
-        // file, or a census directory that is missing or not writable, is a
-        // setup failure too.
-        const census = censusPath !== null ? new DegradeCensus(censusPath) : undefined;
+        const oracle = args.mode === 'oracle'
+            ? await (await import('./wasm-oracle.js')).WasmCostOracle.init()
+            : null;
+        node = new NodeClient(args.nodeUrl);
+        indexer = new IndexerClient(args.indexerUrl);
+        const assembler = new BundleAssembler(node, indexer, oracle, args.network);
+        const txValidator =
+            args.mode === 'lib' ? validateTxLib : args.mode === 'ids' ? validateTxIds : validateTx;
+        const tipHeight = (await node.getInfo()).fullHeight;
+
+        if (existingCheckpoint?.tipReachedAt !== undefined && existingCheckpoint.lastValidatedHeight !== tipHeight) {
+            delete existingCheckpoint.tipReachedAt;
+            existingCheckpoint.tipHeightAtStart = tipHeight;
+            writeCheckpoint(args.checkpointPath, existingCheckpoint);
+        }
 
         // Step 3: resolve start/end heights. A new walk starts at
         // `--start-height`, or at the mode's default (`defaultStartHeight`:
@@ -551,9 +566,8 @@ export async function main(argv: readonly string[]): Promise<number> {
             return 0;
         }
 
-        // Step 4: library-version mismatch warning (Open item #2 spec
-        // default: warn-and-continue). Only relevant when there IS an
-        // existing checkpoint.
+        // Step 4: package versions are diagnostic: a mismatch warns.
+        // Only relevant when there IS an existing checkpoint.
         if (existingCheckpoint !== null) {
             const current = currentLibraryVersions();
             if (!versionsMatch(existingCheckpoint.libraryVersions, current)) {
@@ -563,17 +577,11 @@ export async function main(argv: readonly string[]): Promise<number> {
             }
         }
 
-        // Step 5: choose the in-memory checkpoint. An existing one is a
-        // resume (step 2 refused anything else), so it is continued and its
-        // stats accumulate; its walk identity is written explicitly, which
-        // upgrades a checkpoint from before the fields existed. Otherwise a
-        // new walk starts.
         const checkpoint: Checkpoint =
-            existingCheckpoint ?? createInitialCheckpoint(args, censusPath, startHeight, tipHeight);
-        checkpoint.mode = args.mode;
-        checkpoint.census = censusPath;
+            existingCheckpoint ?? createInitialCheckpoint(args, censusPath, startHeight, tipHeight, buildIdentity);
+        checkpoint.tipHeightAtStart = tipHeight;
 
-        // Step 6: rebuild the rolling-window walker state.
+        // Step 5: rebuild the rolling-window walker state.
         const { state: walkerState, initialRollingHeaderBytes } =
             await rebuildWalkerState(node, startHeight, args.network);
 
@@ -602,7 +610,7 @@ export async function main(argv: readonly string[]): Promise<number> {
             `[heartbeat] starting at h=${startHeight} (tip=${tipHeight})\n`,
         );
 
-        // Step 7: per-block walk.
+        // Step 6: per-block walk.
         let currentBundle: BlockBundle | undefined;
         // Heartbeat-tracking state (per main() invocation, not module-level).
         let hbLastHeight = startHeight;
@@ -614,11 +622,11 @@ export async function main(argv: readonly string[]): Promise<number> {
                 await sleep(args.sleepMs);
             }
 
-            // 7a: assemble bundle (node REST + indexer REST + WASM oracle).
+            // 6a: assemble bundle (node REST + indexer REST + WASM oracle).
             try {
                 currentBundle = await assembler.assemble(h, rollingHeaderBytes);
             } catch (err) {
-                const report = classifyError(err, h, undefined);
+                const report = classifyError(err, h, undefined, checkpoint.firstHeight);
                 writeErrorReport(args.errorReportPath, report);
                 process.stderr.write(
                     `halt at height ${h} (REST/oracle): ${err instanceof Error ? err.message : String(err)}\n`,
@@ -629,11 +637,11 @@ export async function main(argv: readonly string[]): Promise<number> {
                 return 1;
             }
 
-            // 7b: validate.
+            // 6b: validate.
             try {
                 validateBlock(currentBundle, walkerState, topLevelTreeVersion, txValidator, census);
             } catch (err) {
-                const report = classifyError(err, h, currentBundle);
+                const report = classifyError(err, h, currentBundle, checkpoint.firstHeight);
                 writeErrorReport(args.errorReportPath, report);
                 process.stderr.write(
                     `halt at height ${h} (validation): ${err instanceof Error ? err.message : String(err)}\n`,
@@ -644,18 +652,19 @@ export async function main(argv: readonly string[]): Promise<number> {
                 return 1;
             }
 
-            // 7c: advance the rolling-headers-BYTES window for the next
+            // 6c: advance the rolling-headers-BYTES window for the next
             // block's WASM oracle call. Newest-first; cap at 10.
             rollingHeaderBytes.unshift(currentBundle.headerBytes);
             if (rollingHeaderBytes.length > ROLLING_WINDOW_SIZE) {
                 rollingHeaderBytes = rollingHeaderBytes.slice(0, ROLLING_WINDOW_SIZE);
             }
 
-            // 7d: update + persist checkpoint.
+            // 6d: update + persist checkpoint.
             updateCheckpointStats(checkpoint, currentBundle);
+            if (h === tipHeight) checkpoint.tipReachedAt = checkpoint.lastValidatedAt;
             writeCheckpoint(args.checkpointPath, checkpoint);
 
-            // 7e: heartbeat cadence — per HB_BLOCK_CADENCE successful blocks.
+            // 6e: heartbeat cadence — per HB_BLOCK_CADENCE successful blocks.
             if (h - hbLastHeight >= HB_BLOCK_CADENCE) {
                 const now = Date.now();
                 const blockSpan = h - hbLastHeight;
@@ -668,7 +677,7 @@ export async function main(argv: readonly string[]): Promise<number> {
                 hbLastWallMs = now;
             }
 
-            // 7f: 100k-block milestone heartbeat (orchestrator schedules full
+            // 6f: 100k-block milestone heartbeat (orchestrator schedules full
             // rewalk after this). Fires exactly once per crossing.
             if (
                 Math.floor(h / MILESTONE_INTERVAL) >
@@ -681,14 +690,15 @@ export async function main(argv: readonly string[]): Promise<number> {
             }
         }
 
-        // Step 8: tip-reached bookkeeping.
-        checkpoint.tipReachedAt = new Date().toISOString();
-        writeCheckpoint(args.checkpointPath, checkpoint);
         // Clear any stale error-report from a prior failed run that this
         // successful walk has now superseded.
         deleteErrorReport(args.errorReportPath);
-        process.stdout.write(`Tip reached at height ${endHeight}.\n`);
-        process.stdout.write(`[heartbeat] tip reached at h=${endHeight}\n`);
+        if (endHeight === tipHeight) {
+            process.stdout.write(`Tip reached at height ${endHeight}.\n`);
+            process.stdout.write(`[heartbeat] tip reached at h=${endHeight}\n`);
+        } else {
+            process.stdout.write(`Max height reached at height ${endHeight} (tip=${tipHeight}).\n`);
+        }
         return 0;
     } catch (err) {
         // Anything that escaped the per-block try blocks: setup failures
@@ -702,8 +712,14 @@ export async function main(argv: readonly string[]): Promise<number> {
         }
         return 1;
     } finally {
-        await node.close();
-        await indexer.close();
+        for (const [sig, handler] of signalHandlers) {
+            process.off(sig, handler);
+        }
+        try {
+            await Promise.all([node?.close(), indexer?.close()]);
+        } finally {
+            unlock?.();
+        }
     }
 }
 
@@ -712,7 +728,7 @@ export async function main(argv: readonly string[]): Promise<number> {
 // "is this the entry module" — see node docs:
 // https://nodejs.org/api/modules.html#module_module_main_module
 const isMainModule = process.argv[1] !== undefined &&
-    import.meta.url === `file://${process.argv[1]}`;
+    import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isMainModule) {
     main(process.argv.slice(2)).then(

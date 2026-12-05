@@ -129,14 +129,13 @@ export class BundleAssembler {
     constructor(
         private readonly node: NodeClient,
         private readonly indexer: IndexerClient,
-        private readonly oracle: WasmCostOracle,
-        private readonly attachTxBytes = false,
+        private readonly oracle: WasmCostOracle | null,
         /** The network's launch block version is taken from this
          *  (`LAUNCH_BLOCK_VERSION`) when no epoch boundary ≤ height carries
          *  the parameter in its extension (ergo `settings/LaunchParameters.scala:8-17`).
          *  The voting-epoch length is drawn from the same key
          *  (`VOTING_EPOCH_LENGTH`): mainnet 1024, testnet 128. */
-        private readonly network: 'mainnet' | 'testnet' = 'mainnet',
+        private readonly network: 'mainnet' | 'testnet',
     ) {
         this.votingLength = VOTING_EPOCH_LENGTH[network];
     }
@@ -321,7 +320,7 @@ export class BundleAssembler {
             // decision 3) and the tx bytes come from the node's validation-fragments
             // (CAP-A, below), so ergo-lib-wasm is not used at all. validate-tx-lib
             // and validate-tx-ids ignore the per-input oracle fields, so stub them.
-            const oracleResults: OracleInputResult[] = this.attachTxBytes
+            const oracleResults: OracleInputResult[] = this.oracle === null
                 ? tx.inputs.map(() => ({ oracleCost: 0n, oracleSucceeded: true, oracleError: null }))
                 : this.oracle.computeTxOracleCosts({
                       txJson: stringifyLossless(tx),
@@ -356,7 +355,7 @@ export class BundleAssembler {
             // false-reject halt). Round-trips byte-identically through ergots'
             // parseTransaction/serializeTransaction (verified h=224312, 18/18).
             let txBytes: Uint8Array | undefined;
-            if (this.attachTxBytes) {
+            if (this.oracle === null) {
                 const fb = fragments.transactions[txi]!.bytes;
                 if (fb === undefined) {
                     throw new Error(

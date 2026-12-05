@@ -14,8 +14,6 @@ import type { BlockBundle, TxBundle } from './bundle-types.js';
 import type { WalkerState } from './validate-block.js';
 import { HarnessError } from './errors.js';
 
-const DEFAULT_MAX_BLOCK_COST = 1_000_000;
-
 /** Launch value of parameter 123 `BlockVersion` on each network
  *  (ergo `settings/LaunchParameters.scala:8-17`). A bundle with no
  *  `parameters` reads a block before the first epoch boundary carried the
@@ -31,7 +29,7 @@ const LAUNCH_BLOCK_VERSION: Record<'mainnet' | 'testnet', number> = {
  *  version in its header. */
 function parseBox(bytes: Uint8Array): ErgoBox {
   const reader = new ByteReader(bytes);
-  const sv = parseSValue({ tag: 'SBox' }, 1, reader);
+  const sv = parseSValue({ tag: 'SBox' }, 1, reader, new Map());
   if (sv.kind !== 'Box') throw new Error(`parseSValue(SBox) returned kind=${sv.kind}`);
   return sv.value;
 }
@@ -62,15 +60,17 @@ const hex = (b: Uint8Array) => { let s = ''; for (const x of b) s += x.toString(
  * mirrors validate-tx's context construction field-for-field:
  *   - preHeader from rollingHeaders[0] (current block header)
  *   - headers = rollingHeaders.slice(1) (preceding)
- *   - parameters.maxBlockCost from block.parameters (with same default fallback)
+ *   - parameters.maxBlockCost is the remaining block budget (ergo v6.0.8,
+ *     ErgoTransaction.scala:135, 394-398).
  */
-export function buildStatefulDeps(tx: TxBundle, block: BlockBundle, state: WalkerState): StatefulDeps {
+export function buildStatefulDeps(
+  tx: TxBundle, block: BlockBundle, state: WalkerState, remainingCost: number,
+): StatefulDeps {
   const inputBoxes = tx.inputs.map((i) => parseBox(i.spentBoxBytes));
   const dataInputBoxes = tx.dataInputBoxes.map((b) => parseBox(b));
   const currentHeader = state.rollingHeaders[0]!;
   const preceding = state.rollingHeaders.slice(1);
   const params = block.parameters;
-  const maxBlockCost = params !== null && params !== undefined ? params.maxBlockCost : DEFAULT_MAX_BLOCK_COST;
   // The voted block version drives the activated script version and the
   // height rules in `validateStateful`. The bundle's `parameters.blockVersion`
   // is the ergo node's voted value (parameter 123); below the first epoch
@@ -86,22 +86,25 @@ export function buildStatefulDeps(tx: TxBundle, block: BlockBundle, state: Walke
     stateContext: {
       headers: preceding,
       preHeader: preHeaderFrom(currentHeader),
-      parameters: { maxBlockCost, blockVersion },
+      parameters: { maxBlockCost: remainingCost, blockVersion },
     },
   };
 }
 
 /**
- * Lib-mode per-tx validator. Same call signature as validate-tx's validateTx so
- * it drops into validateBlock's loop. Throws HarnessError on any rejection.
+ * Lib-mode transaction validation returns the transaction's cost in block units.
+ * The caller carries it into the next transaction's budget (ergo v6.0.8,
+ * ErgoState.scala:140-157 and ErgoTransaction.scala:356-358).
  *
  * Any throw from buildStatefulDeps, parseTransaction, or validateStateful is
  * wrapped as HarnessError so the walk loop always receives a structured halt
  * (never a raw error).
  */
-export function validateTxLib(tx: TxBundle, block: BlockBundle, state: WalkerState, txIndex: number): void {
+export function validateTxLib(
+  tx: TxBundle, block: BlockBundle, state: WalkerState, txIndex: number, remainingCost: number,
+): number {
   // Height 1 (no preceding header) — skip, mirroring validate-tx + sigma-rust.
-  if (state.rollingHeaders.length <= 1) return;
+  if (state.rollingHeaders.length <= 1) return 0;
 
   if (tx.txBytes === undefined) {
     throw new HarnessError('lib-validate', 'lib-tx-bytes-missing',
@@ -124,7 +127,7 @@ export function validateTxLib(tx: TxBundle, block: BlockBundle, state: WalkerSta
 
   let deps: StatefulDeps;
   try {
-    deps = buildStatefulDeps(tx, block, state);
+    deps = buildStatefulDeps(tx, block, state, remainingCost);
   } catch (err) {
     throw new HarnessError('lib-validate', 'lib-deps-failed',
       `buildStatefulDeps failed at tx ${txIndex}: ${msg(err)}`,
@@ -132,7 +135,7 @@ export function validateTxLib(tx: TxBundle, block: BlockBundle, state: WalkerSta
   }
 
   try {
-    validateStateful(parsed, deps);
+    return validateStateful(parsed, deps);
   } catch (err) {
     const code = err instanceof TxValidationError ? err.code
       : err instanceof Error ? err.constructor.name : 'unknown';

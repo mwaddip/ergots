@@ -3,13 +3,8 @@
  *
  * The harness writes a `checkpoint.json` after every successfully validated
  * block so that an interrupted run can resume at `lastValidatedHeight + 1`.
- * Library versions are stamped on every write — if any of the four
- * `@ergots/*` packages changes between runs, the checkpoint loader can
- * surface a version mismatch to the operator (Open item #2 of the spec).
- *
- * The shape mirrors PLAN.md T7 exactly. All file I/O is synchronous; the
- * harness only checkpoints between blocks, never in a hot loop, so the
- * simpler sync API is fine and avoids racey "is this fsync'd" questions.
+ * The checkpoint records the first height, the build and endpoint used,
+ * the walk settings, and the most recent validated block.
  *
  * # On read failure
  *
@@ -20,12 +15,7 @@
  *
  * # The walk a checkpoint belongs to
  *
- * A checkpoint records its walk's `--mode` and `--census` (`mode`, `census`),
- * and `assertCheckpointUsable` keeps a run from silently changing either: a
- * checkpoint is only ever continued, by a resume with the same mode and
- * census, and never replaced. So the checks a walk ran are the same from its
- * first block to its last. Checkpoints written before these fields existed
- * count as an oracle walk with no census (`walkOf`).
+ * A resume uses the checkpoint's mode, census, node URL, and build.
  */
 
 import { readFileSync, writeFileSync, unlinkSync, renameSync } from 'node:fs';
@@ -33,19 +23,23 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
 import type { HarnessMode } from './cli.js';
+import type { BuildIdentity } from './build-identity.js';
 
-/** Persisted progress record. Shape updated in 2j-rest (T9): shimPath/storePath → nodeUrl/indexerUrl. */
+/** Persisted progress for one validation walk. */
 export interface Checkpoint {
+    /** First height of the walk, preserved on each resume. */
+    firstHeight: number;
     /** Height of the most recent block that fully validated. Resume at +1. */
     lastValidatedHeight: number;
-    /** Tip height observed when the run started (drives end condition). */
+    /** Tip height observed at the start of the invocation that wrote this checkpoint. */
     tipHeightAtStart: number;
     /** ISO 8601 timestamp of the last successful block. */
     lastValidatedAt: string;
     /** URL of the ergo-node REST surface used by this run. */
     nodeUrl: string;
-    /** URL of the indexer REST surface used by this run. */
+    /** URL of the indexer REST surface used when the walk started. */
     indexerUrl: string;
+    buildIdentity: BuildIdentity;
     /** Versions of the four @ergots/* packages in use; used for mismatch detection. */
     libraryVersions: {
         scorex: string;
@@ -65,17 +59,9 @@ export interface Checkpoint {
     };
     /** Set when the harness catches up to `tipHeightAtStart`; absent until then. */
     tipReachedAt?: string;
-    /**
-     * The walk's `--mode`. Absent in a checkpoint written before 2026-09-29, which counts as
-     * `'oracle'` (`walkOf`). The harness always writes it.
-     */
-    mode?: HarnessMode;
-    /**
-     * The walk's `--census` expected file as an absolute path, or `null` for a walk without a
-     * census. Absent in a checkpoint written before 2026-09-29, which counts as `null`
-     * (`walkOf`). The harness always writes it.
-     */
-    census?: string | null;
+    mode: HarnessMode;
+    /** Absolute path of the expected census file, or `null`. */
+    census: string | null;
 }
 
 /**
@@ -128,27 +114,12 @@ export function deleteCheckpoint(path: string): void {
     }
 }
 
-/** The walk a checkpoint belongs to: its `--mode`, and its census as an absolute path or `null`. */
-export interface Walk {
-    mode: HarnessMode;
-    census: string | null;
-}
-
-/**
- * The walk `c` belongs to. A checkpoint written before `mode` and `census` existed counts as an
- * oracle walk with no census.
- */
-export function walkOf(c: Checkpoint): Walk {
-    return { mode: c.mode ?? 'oracle', census: c.census ?? null };
-}
-
 /**
  * Refuses a run that would silently change a walk's checks or replace its checkpoint. A
  * checkpoint is only ever continued:
  *   - `--start-height` starts a new walk, so it needs a checkpoint path with no checkpoint on it
  *     (a fresh `--checkpoint-path`, or the old file removed by hand);
- *   - a resume (no `--start-height`) must keep the walk's `--mode` and `--census`, so the checks
- *     a walk ran are the same from its first block to its last.
+ *   - a resume (no `--start-height`) uses the same mode, census and node.
  *
  * `run.census` is the run's census as an absolute path, or `null`. Throws an `Error` that says
  * how to proceed; `main` treats it as a setup failure.
@@ -156,12 +127,11 @@ export function walkOf(c: Checkpoint): Walk {
 export function assertCheckpointUsable(
     existing: Checkpoint | null,
     path: string,
-    run: Walk & { startHeight?: number },
+    run: Pick<Checkpoint, 'mode' | 'census' | 'nodeUrl'> & { startHeight: number | undefined },
 ): void {
     if (existing === null) return;
-    const walk = walkOf(existing);
     const theWalk =
-        `the walk checkpointed at ${path} (--mode ${walk.mode}, census ${walk.census ?? 'none'}, ` +
+        `the walk checkpointed at ${path} (--mode ${existing.mode}, census ${existing.census ?? 'none'}, ` +
         `last validated h=${existing.lastValidatedHeight})`;
     const startNew = 'to start a new walk, pass a fresh --checkpoint-path with --start-height';
     if (run.startHeight !== undefined) {
@@ -170,16 +140,21 @@ export function assertCheckpointUsable(
                 `--checkpoint-path (or remove ${path}), or omit --start-height to resume that walk`,
         );
     }
-    if (run.mode !== walk.mode) {
+    if (run.mode !== existing.mode) {
         throw new Error(
-            `a resume keeps its walk's mode: ${theWalk} ran --mode ${walk.mode}, and this run asks ` +
+            `a resume keeps its walk's mode: ${theWalk} ran --mode ${existing.mode}, and this run asks ` +
                 `for --mode ${run.mode}; ${startNew}`,
         );
     }
-    if (run.census !== walk.census) {
+    if (run.census !== existing.census) {
         throw new Error(
-            `a resume keeps its walk's census: ${theWalk} ran with census ${walk.census ?? 'none'}, ` +
+            `a resume keeps its walk's census: ${theWalk} ran with census ${existing.census ?? 'none'}, ` +
                 `and this run asks for census ${run.census ?? 'none'}; ${startNew}`,
+        );
+    }
+    if (run.nodeUrl !== existing.nodeUrl) {
+        throw new Error(
+            `checkpoint node URL ${existing.nodeUrl} does not match --node-url ${run.nodeUrl}; ${startNew}`,
         );
     }
 }
@@ -259,10 +234,30 @@ function validateCheckpoint(raw: unknown, sourcePath: string): Checkpoint {
     }
 
     const lastValidatedHeight = requireInt(r['lastValidatedHeight'], `${ctx}.lastValidatedHeight`);
+    const firstHeight = requireInt(r['firstHeight'], `${ctx}.firstHeight (use a fresh --checkpoint-path for a new walk)`);
+    if (firstHeight < 0 || firstHeight > lastValidatedHeight) {
+        throw new Error(`${ctx}.firstHeight: expected a height in 0..${lastValidatedHeight}`);
+    }
     const tipHeightAtStart = requireInt(r['tipHeightAtStart'], `${ctx}.tipHeightAtStart`);
     const lastValidatedAt = requireString(r['lastValidatedAt'], `${ctx}.lastValidatedAt`);
     const nodeUrl = requireString(r['nodeUrl'], `${ctx}.nodeUrl`);
     const indexerUrl = requireString(r['indexerUrl'], `${ctx}.indexerUrl`);
+    const identity = r['buildIdentity'];
+    if (identity === null || typeof identity !== 'object') {
+        throw new Error(`${ctx}.buildIdentity: expected an object; use a fresh --checkpoint-path for a new walk`);
+    }
+    const { gitCommit, digest } = identity as Record<string, unknown>;
+    if (typeof gitCommit !== 'string' || !/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(gitCommit)) {
+        throw new Error(`${ctx}.buildIdentity.gitCommit: expected a Git commit hash`);
+    }
+    if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) {
+        throw new Error(`${ctx}.buildIdentity.digest: expected a SHA-256 digest`);
+    }
+    const mode = r['mode'];
+    if (mode !== 'oracle' && mode !== 'lib' && mode !== 'ids') {
+        throw new Error(`${ctx}.mode: expected "oracle", "lib" or "ids", got ${String(mode)}`);
+    }
+    const census = r['census'] === null ? null : requireString(r['census'], `${ctx}.census`);
 
     const libVersionsRaw = r['libraryVersions'];
     if (libVersionsRaw === null || typeof libVersionsRaw !== 'object') {
@@ -291,23 +286,12 @@ function validateCheckpoint(raw: unknown, sourcePath: string): Checkpoint {
     };
 
     const out: Checkpoint = {
-        lastValidatedHeight, tipHeightAtStart, lastValidatedAt,
-        nodeUrl, indexerUrl, libraryVersions, stats,
+        firstHeight, lastValidatedHeight, tipHeightAtStart, lastValidatedAt,
+        nodeUrl, indexerUrl, buildIdentity: { gitCommit, digest }, libraryVersions, stats, mode, census,
     };
     const tipReachedRaw = r['tipReachedAt'];
     if (tipReachedRaw !== undefined) {
         out.tipReachedAt = requireString(tipReachedRaw, `${ctx}.tipReachedAt`);
-    }
-    const modeRaw = r['mode'];
-    if (modeRaw !== undefined) {
-        if (modeRaw !== 'oracle' && modeRaw !== 'lib' && modeRaw !== 'ids') {
-            throw new Error(`${ctx}.mode: expected "oracle", "lib" or "ids", got ${String(modeRaw)}`);
-        }
-        out.mode = modeRaw;
-    }
-    const censusRaw = r['census'];
-    if (censusRaw !== undefined) {
-        out.census = censusRaw === null ? null : requireString(censusRaw, `${ctx}.census`);
     }
     return out;
 }

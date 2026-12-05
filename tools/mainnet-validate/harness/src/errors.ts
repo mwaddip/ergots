@@ -80,6 +80,16 @@ import type {
     EvaluateCostPayload,
 } from './error-report.js';
 
+export class WasmCostOracleError extends Error {
+    constructor(
+        public readonly code: 'wasm-not-loaded' | 'wasm-call-threw' | 'jit-cost-overflow',
+        message: string,
+    ) {
+        super(message);
+        this.name = 'WasmCostOracleError';
+    }
+}
+
 /**
  * Optional structured payload for the phase-2j-a cost-equivalence phases
  * (`'evaluate-cost'` and `'evaluate-oracle-mismatch'`). Fields map 1:1 to

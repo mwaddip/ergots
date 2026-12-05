@@ -233,7 +233,8 @@ function makeBundle(
         headerBytes: new Uint8Array(0),
         headerJson: '',
         transactions: [tx],
-        parameters: { maxBlockCost },
+        parameters: { maxBlockCost, blockVersion: 2 },
+        sectionBlockVersion: 2,
     };
 }
 
@@ -342,6 +343,22 @@ describe('validateTx — bad signature', () => {
 });
 
 describe("validateTx — a context extension at the node's version, 3", () => {
+    it('rejects an empty Coll[Option[Int]] extension under rule 1019', () => {
+        // SANTA Transaction.context_extension_v6_type.json @ 889e518,
+        // ext-coll-option-int-empty-reject#2: errored.
+        // 01a05d90c50251aea28100ccaa1da38004fb5a04154bfa300a600f3c10d130816a0001010c28000000018094ebdc030008d3010000
+        const tx = makeTx([makeInput({
+            spentBoxBytes: sboxBytes(p2pkErgoTreeBytes(PK_BYTES)),
+            signatureBytes: SIGNATURE_BYTES,
+            contextExtension: [{ varId: 1, valueBytes: hexToBytes('0c2800') }],
+        })]);
+        expect(() => validateTx(tx, makeBundle(tx), makeState([fakeHeader(100), fakeHeader(99)]), 0))
+            .toThrow(expect.objectContaining({
+                code: 'context-extension-parse-failed',
+                message: expect.stringContaining('1019'),
+            }));
+    });
+
     it('accepts an extension Box whose R4 is an empty Coll[Int => Int] under a v0 spent tree', () => {
         // Var 1 is an SBox constant (type 0x63): value 1, tree 00d10101
         // (v0, sigmaProp(true)), creation height 0, no tokens, one register,
@@ -544,7 +561,8 @@ describe('validateBlock orchestrator', () => {
             headerBytes: new Uint8Array(0),
             headerJson: '',
             transactions: [tx],
-            parameters: { maxBlockCost: 1_000_000 },
+            parameters: { maxBlockCost: 1_000_000, blockVersion: 2 },
+            sectionBlockVersion: 2,
         };
         const state = makeState([fakeHeader(99)]);
 
@@ -784,7 +802,7 @@ describe('checkStorageRent (rule branches)', () => {
         // the 42 bytes as received (dust: spendable) and exceeds the fee on the 41-byte
         // re-encoding by one (not dust, and the output does not recreate the box).
         const bytes = hexToBytes(`2a09820008d3000000${'00'.repeat(32)}00`);
-        const parsed = parseSValue({ tag: 'SBox' }, 3, new ByteReader(bytes));
+        const parsed = parseSValue({ tag: 'SBox' }, 3, new ByteReader(bytes), new Map());
         if (parsed.kind !== 'Box') throw new Error(`expected a Box, got ${parsed.kind}`);
         const self = parsed.value;
         expect(self.value).toBe(42n);

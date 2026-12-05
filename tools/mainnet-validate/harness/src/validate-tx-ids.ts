@@ -31,7 +31,7 @@ import { HarnessError } from './errors.js';
 import type { WalkerState } from './validate-block.js';
 
 /** Same call signature as `validateTx` / `validateTxLib`, so it drops into `validateBlock`. */
-export function validateTxIds(tx: TxBundle, block: BlockBundle, _state: WalkerState, txIndex: number): void {
+export function validateTxIds(tx: TxBundle, block: BlockBundle, _state: WalkerState, txIndex: number): number {
     if (tx.txBytes === undefined) {
         throw new HarnessError(
             'ids',
@@ -110,6 +110,7 @@ export function validateTxIds(tx: TxBundle, block: BlockBundle, _state: WalkerSt
             );
         }
     });
+    return 0;
 }
 
 function messageOf(err: unknown): string {

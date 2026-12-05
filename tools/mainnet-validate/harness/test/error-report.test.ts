@@ -21,6 +21,7 @@ import {
 
 function makeFullReport(): ErrorReport {
     return {
+        firstHeight: 2,
         timestamp: '2026-05-22T12:34:56.789Z',
         height: 1_234_567,
         phase: 'evaluate',
@@ -93,6 +94,7 @@ describe('error-report', () => {
         expect(phases).toHaveLength(12);
         for (const phase of phases) {
             const r: ErrorReport = {
+                firstHeight: 2,
                 timestamp: '2026-05-22T12:00:00.000Z',
                 height: 1,
                 phase,
@@ -109,6 +111,7 @@ describe('error-report', () => {
 
     it('round-trips a phase-2j-a evaluate-cost report with structured payload', () => {
         const r: ErrorReport = {
+            firstHeight: 2,
             timestamp: '2026-05-22T12:00:00.000Z',
             height: 42,
             phase: 'evaluate-cost',
@@ -135,6 +138,7 @@ describe('error-report', () => {
 
     it('round-trips a phase-2j-a evaluate-oracle-mismatch report with flat fields', () => {
         const r: ErrorReport = {
+            firstHeight: 2,
             timestamp: '2026-05-22T12:00:00.000Z',
             height: 42,
             phase: 'evaluate-oracle-mismatch',
@@ -158,6 +162,7 @@ describe('error-report', () => {
 
     it('writes a minimal report (no optional fields) cleanly', () => {
         const minimal: ErrorReport = {
+            firstHeight: 2,
             timestamp: '2026-05-22T12:00:00.000Z',
             height: 1,
             phase: 'header',

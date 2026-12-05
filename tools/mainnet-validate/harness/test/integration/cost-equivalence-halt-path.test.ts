@@ -172,7 +172,8 @@ function makeBundle(tx: TxBundle, height = 100, maxBlockCost = 1_000_000): Block
         headerBytes: new Uint8Array([0xab, 0xcd, 0xef, 0x12, 0x34]),
         headerJson: '',
         transactions: [tx],
-        parameters: { maxBlockCost },
+        parameters: { maxBlockCost, blockVersion: 2 },
+        sectionBlockVersion: 2,
     };
 }
 
@@ -208,7 +209,7 @@ describe('cost-equivalence halt path (Layer 4 — phase 2j-a, direct invocation)
         // T8 contract: cost-equivalence violations MUST surface as
         // HarnessError. Bare throw would mean the producer side is broken.
         expect(captured).toBeInstanceOf(HarnessError);
-        const report = classifyError(captured, block.height, block);
+        const report = classifyError(captured, block.height, block, 2);
         writeErrorReport(errorReportPath, report);
         expect(existsSync(errorReportPath)).toBe(true);
         return JSON.parse(readFileSync(errorReportPath, 'utf8')) as ErrorReport;

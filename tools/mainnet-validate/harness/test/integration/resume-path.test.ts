@@ -70,6 +70,10 @@ import type { Checkpoint } from '../../src/checkpoint.js';
  */
 function buildCheckpoint(lastValidatedHeight: number): Checkpoint {
     return {
+        firstHeight: 2,
+        buildIdentity: { gitCommit: 'a'.repeat(40), digest: 'b'.repeat(64) },
+        mode: 'oracle',
+        census: null,
         lastValidatedHeight,
         tipHeightAtStart: 1_790_510,
         lastValidatedAt: '2026-05-21T00:00:00.000Z',

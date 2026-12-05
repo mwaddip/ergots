@@ -70,6 +70,7 @@ describe('mock-REST walk h=2..h=10', () => {
             // /blocks/at/{h}
             const atMatch = req.url?.match(/^\/blocks\/at\/(\d+)$/);
             if (atMatch) {
+                if (atMatch[1] === '0') return void res.end('[]');
                 const path = join(fixtures, `h${atMatch[1]}-headerIds.json`);
                 if (existsSync(path)) return void res.end(readFileSync(path, 'utf8'));
                 res.statusCode = 404;
@@ -239,8 +240,8 @@ describe('mock-REST walk h=2..h=10', () => {
                 return { dir, census };
             }
 
-            /** A checkpoint as the T7 oracle walk left one: written before `mode` and `census` existed. */
-            const LEGACY_CHECKPOINT = `${JSON.stringify({
+            /** A checkpoint whose required walk identity fields are absent. */
+            const INCOMPLETE_CHECKPOINT = `${JSON.stringify({
                 lastValidatedHeight: 5,
                 tipHeightAtStart: 10,
                 lastValidatedAt: '2026-05-31T15:40:03.844Z',
@@ -254,20 +255,37 @@ describe('mock-REST walk h=2..h=10', () => {
                 tipReachedAt: '2026-05-31T15:40:03.844Z',
             }, null, 2)}\n`;
 
-            it('refuses to resume a legacy checkpoint (an oracle walk) in ids mode', async () => {
+            it('requires a checkpoint identity to resume', async () => {
                 const { dir, census } = walkDir();
-                writeFileSync(join(dir, 'checkpoint.json'), LEGACY_CHECKPOINT);
-                expect(await run(dir, ['--mode', 'ids', '--census', census])).toBe(1);
-                expect(readFileSync(join(dir, 'checkpoint.json'), 'utf8')).toBe(LEGACY_CHECKPOINT);
+                writeFileSync(join(dir, 'checkpoint.json'), INCOMPLETE_CHECKPOINT);
+                let stderrText = '';
+                const origWrite = process.stderr.write.bind(process.stderr);
+                const origRef = process.stderr.write;
+                process.stderr.write = ((chunk: unknown) => {
+                    stderrText += String(chunk);
+                    return true;
+                }) as typeof process.stderr.write;
+                let code: number;
+                try {
+                    code = await run(dir, ['--mode', 'ids', '--census', census]);
+                } finally {
+                    process.stderr.write = origRef;
+                    void origWrite;
+                }
+                expect(code).toBe(1);
+                expect(stderrText).toMatch(/firstHeight/i);
+                expect(readFileSync(join(dir, 'checkpoint.json'), 'utf8')).toBe(INCOMPLETE_CHECKPOINT);
                 expect(existsSync(join(dir, 'error-report.json'))).toBe(false);
             }, 60_000);
 
             it('refuses to start a new walk over an existing checkpoint', async () => {
                 const { dir, census } = walkDir();
-                writeFileSync(join(dir, 'checkpoint.json'), LEGACY_CHECKPOINT);
-                const code = await run(dir, ['--start-height', '2', '--max-height', '10', '--mode', 'ids', '--census', census]);
-                expect(code).toBe(1);
-                expect(readFileSync(join(dir, 'checkpoint.json'), 'utf8')).toBe(LEGACY_CHECKPOINT);
+                const checkpointPath = join(dir, 'checkpoint.json');
+                const options = ['--start-height', '2', '--max-height', '5', '--mode', 'ids', '--census', census];
+                expect(await run(dir, options)).toBe(0);
+                const existing = readFileSync(checkpointPath, 'utf8');
+                expect(await run(dir, options)).toBe(1);
+                expect(readFileSync(checkpointPath, 'utf8')).toBe(existing);
             }, 60_000);
 
             it('records the walk in its checkpoint, and a resume must keep its mode and census', async () => {

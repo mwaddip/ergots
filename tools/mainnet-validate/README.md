@@ -33,7 +33,7 @@ The harness entry point lands at `tools/mainnet-validate/harness/dist/main.js`. 
 
 ## Run
 
-The harness fetches block data via REST — no local snapshot copy required. Point it at your local node + indexer, and give each new walk its own checkpoint path:
+The mainnet examples use node port `9052` and indexer port `9054`. The testnet fixture scripts use node port `9053`. Give each walk its own checkpoint and error-report paths.
 
 ```bash
 WALK=tools/mainnet-validate/walks/oracle-2-100   # a fresh directory per walk
@@ -47,7 +47,7 @@ node tools/mainnet-validate/harness/dist/main.js \
   --max-height 100
 ```
 
-A checkpoint is only ever continued: `--start-height` starts a new walk, and it is refused when a checkpoint already exists at `--checkpoint-path`. The default path, `tools/mainnet-validate/checkpoint.json`, holds an earlier walk, so a new walk passes its own. To continue a walk, run the same command without `--start-height` (see "Resume semantics edge cases").
+A fresh `--checkpoint-path` starts a new walk. To continue a walk with the same build and settings, run the same command without `--start-height`.
 
 The ids-and-parse-only mode (`--mode ids`) evaluates no script: it checks each transaction id and each output box against the chain's. It requires a degrade census (`--census`), the output trees expected to degrade, one justified entry each, and starts at h=1:
 
@@ -61,7 +61,7 @@ nice -n 15 node tools/mainnet-validate/harness/dist/main.js \
   --mode ids --census "$WALK/census-expected.json" --start-height 1
 ```
 
-Only `checkpoint.json` and `error-report.json` are git-ignored: keep a walk's census files out of commits.
+The standard checkpoint and error-report names and their lock files are git-ignored; census files (`census-expected.json`, `*.observed.jsonl`) are not git-ignored, so keep them outside tracked paths or in an untracked walk directory.
 
 Defaults assume invocation from the repo root.
 
@@ -78,7 +78,7 @@ Defaults assume invocation from the repo root.
 | `--max-height M` | no | tip | end-of-walk cap |
 | `--sleep-ms N` | no | `0` | rate-limit pause between blocks |
 
-On a clean walk to the requested end height, the harness writes `tipReachedAt` into the checkpoint and deletes the error-report sidecar. Exit code 0.
+Completing the requested range clears the error report and exits with code 0. The checkpoint records `tipReachedAt` when the last validated block is at the node tip observed at startup. A height cap below that tip leaves the field absent.
 
 ### Migration from the pre-REST harness
 
@@ -99,6 +99,7 @@ The harness halts on the **first** divergence and writes a structured `error-rep
 ```jsonc
 {
   "timestamp": "2026-05-24T15:31:14.020Z",
+  "firstHeight": 2,
   "height": 3849,
   "phase": "output-roundtrip",          // see "phase classes" below
   "errorClass": "HarnessError",
@@ -149,21 +150,28 @@ The harness halts on the **first** divergence and writes a structured `error-rep
 6. If `phase: evaluate-cost` with `errorCode: cost-overflow`: oracle cost exceeded `Number.MAX_SAFE_INTEGER` (defensive guard; not expected on mainnet). Indicates an integration bug, not a chain divergence.
 7. If `phase: evaluate-oracle-mismatch`: our eval and sigma-rust disagree on success/failure. `errorCode: ours-succeeded-oracle-errored` means we accept a tree sigma-rust rejects; `errorCode: ours-errored-oracle-succeeded` means we reject a tree sigma-rust accepts. The `oracleError` / `ourError` / `ourEvaluateCost` fields tell you what each side did. Both directions are bugs in the library; reproduce as in step 5.
 8. If `phase: wasm-oracle` with `errorCode: wasm-call-threw`: the WASM oracle threw during cost evaluation. Usually WASM heap exhaustion (`memory access out of bounds`) — see Known limits; restart the process (checkpoint resumes) and re-run. The chunked restart loop absorbs this automatically.
-9. Resume by re-running the same `node dist/main.js ...` invocation, without `--start-height`, **after fixing the library bug** (or deciding the divergence is expected and adjusting test expectations). The harness reads the checkpoint and starts at `lastValidatedHeight + 1`, which re-validates the block that halted. To re-validate from a specific height instead, start a new walk: `--start-height N` with a fresh `--checkpoint-path`.
+9. Resume a walk with the same build by omitting `--start-height`. The first block retried is `lastValidatedHeight + 1`. To test a different build from a specific height, use `--start-height N` with a fresh `--checkpoint-path`.
 
 ### Resume semantics edge cases
 
-- A checkpoint belongs to one walk: it records the walk's `--mode` and `--census` (as an absolute path), and it is only ever continued. A resume (no `--start-height`) must pass the same mode and census, or the harness refuses to start: a walk's checks are the same from its first block to its last. `--start-height` starts a new walk and is refused when a checkpoint already exists at `--checkpoint-path`, so a checkpoint is never overwritten; pass a fresh path (or remove the old file by hand). A checkpoint written before these fields existed counts as an oracle walk with no census. Refusals are startup failures (stderr, exit 1).
+- A checkpoint records the original `firstHeight`, Git commit, SHA-256 build digest, node URL, mode and absolute census path (if used). Resume requires a match for the build, node URL, mode and census path. The digest covers the harness, the four workspace library builds (`scorex`, `avltree`, `ergoscript`, `transaction`), and the installed WASM files in oracle mode. A checkpoint without a required field produces a startup error. Use a fresh checkpoint path for a different build or walk.
+- Each run creates exclusive `.lock` files next to its checkpoint, error report and census observation log (if used). A run releases its locks when it finishes. If a process terminates abruptly, confirm it has exited before removing any locks it left.
 - An ids walk with its census, from h=1 on its own checkpoint, then its resume:
 
   ```bash
   node tools/mainnet-validate/harness/dist/main.js --node-url URL --indexer-url URL \
     --checkpoint-path WALK/checkpoint.json --error-report-path WALK/error-report.json \
     --mode ids --census WALK/census-expected.json --start-height 1
-  # after a halt and a fix (or a new census entry), the same command without --start-height 1
+  # resume with the same build and census path, omitting --start-height 1
   ```
-- If the four `@ergots/*` `libraryVersions` strings have changed since the checkpoint was written, the harness emits a warning to stderr and continues. Bumping a package version mid-walk is intentional during 2j proper iteration.
+- The package version strings are diagnostic. Changes to the Git commit or build digest require a fresh checkpoint.
 - `--max-height M` past the node's reported tip at startup clamps to the tip — the harness will not wait for new blocks to be mined.
+
+### Cost accounting
+
+Lib mode gives each transaction the block budget left after the preceding transactions. It subtracts the block-unit cost returned by `validateStateful`, including storage-rent and substitution charges.
+
+Oracle mode loads the pinned WASM build, limits each input to the full block budget (ignoring the remaining budget across transactions), and compares the evaluator's raw per-input JIT cost with the binding's result. It skips script evaluation for spends that pass its storage-rent check. Ids mode evaluates no script. Lib and ids modes run without the WASM binding.
 
 ## Tuning the rate limit
 

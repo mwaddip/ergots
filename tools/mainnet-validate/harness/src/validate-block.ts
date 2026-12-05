@@ -38,6 +38,7 @@
  */
 
 import type { Header } from '@ergots/scorex';
+import { DEFAULT_PARAMETERS } from '@ergots/transaction';
 import {
     ByteReader,
     ByteWriter,
@@ -329,7 +330,7 @@ export function validateOutputRoundtrips(
             let sbox: SValue;
             const reader = new ByteReader(boxBytes);
             try {
-                sbox = parseSValue({ tag: 'SBox' }, treeVersion, reader);
+                sbox = parseSValue({ tag: 'SBox' }, treeVersion, reader, new Map());
             } catch (err) {
                 const message = err instanceof Error ? err.message : String(err);
                 throw new HarnessError(
@@ -416,16 +417,17 @@ export function validateOutputRoundtrips(
 }
 
 /**
- * Injectable per-tx validator. Matches the call signature of `validateTx`
- * (oracle mode), `validateTxLib` (lib mode) and `validateTxIds` (ids mode) so
- * any of them can be passed in without an adapter.
+ * The lib validator returns the cost it consumed. Oracle mode limits each
+ * input to the full block budget and ignores the remaining budget; ids mode
+ * evaluates no script. Both return 0.
  */
 export type TxValidator = (
     tx: TxBundle,
     block: BlockBundle,
     state: WalkerState,
     txIndex: number,
-) => void;
+    remainingCost: number,
+) => number;
 
 /**
  * Per-block orchestrator (PLAN.md T10 Step 5): wires header + output
@@ -447,6 +449,9 @@ export type TxValidator = (
  *
  * `census`, when given, is passed to `validateOutputRoundtrips`, which checks
  * every output tree against it.
+ *
+ * Block cost accumulates in transaction order (ergo v6.0.8,
+ * ErgoState.scala:140-157 and ErgoTransaction.scala:394-398).
  */
 export function validateBlock(
     bundle: BlockBundle,
@@ -457,8 +462,10 @@ export function validateBlock(
 ): void {
     validateHeader(bundle, state);
     validateOutputRoundtrips(bundle, treeVersionFn, census);
+    let remainingCost = bundle.parameters?.maxBlockCost ?? DEFAULT_PARAMETERS.maxBlockCost;
     for (let txIndex = 0; txIndex < bundle.transactions.length; txIndex++) {
-        txValidator(bundle.transactions[txIndex]!, bundle, state, txIndex);
+        const cost = txValidator(bundle.transactions[txIndex]!, bundle, state, txIndex, remainingCost);
+        remainingCost -= cost;
     }
 }
 

@@ -58,6 +58,10 @@ import type { ErrorReport } from '../../src/error-report.js';
 
 function buildCheckpoint(lastValidatedHeight: number): Checkpoint {
     return {
+        firstHeight: 2,
+        buildIdentity: { gitCommit: 'a'.repeat(40), digest: 'b'.repeat(64) },
+        mode: 'oracle',
+        census: null,
         lastValidatedHeight,
         tipHeightAtStart: 1_790_510,
         lastValidatedAt: '2026-05-21T00:00:00.000Z',
@@ -148,6 +152,7 @@ describe('tip-reach path (Layer 6)', () => {
 
         // Plant a stale error-report from a prior hypothetical halt.
         const staleReport: ErrorReport = {
+            firstHeight: 2,
             timestamp: '2026-05-21T00:00:00.000Z',
             height: 999,
             phase: 'output-roundtrip',

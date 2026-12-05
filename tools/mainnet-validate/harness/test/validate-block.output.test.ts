@@ -114,6 +114,7 @@ function makeBundle(transactions: TxBundle[]): BlockBundle {
         headerJson: '',
         transactions,
         parameters: null,
+        sectionBlockVersion: 1,
     };
 }
 
@@ -495,7 +496,7 @@ describe('validateOutputRoundtrips: degrade census', () => {
             network: 'mainnet',
             v2ActivationHeight: V2_ACTIVATION_HEIGHT_MAINNET,
         };
-        const noTxValidation = (): void => {};
+        const noTxValidation = (): number => 0;
         const he = harnessErrorOf(() =>
             validateBlock(bundle, state, nodeVersion3, noTxValidation, new DegradeCensus(censusPath)),
         );
