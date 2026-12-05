@@ -5,7 +5,7 @@
 // propagates as its own ExprTpeError, the JVM's exception class (the retired 'val-def-rhs-tpe' hid it).
 import { describe, it, expect } from 'vitest'
 import { parseTree } from '../../src/wire/ergo-tree'
-import { ExprTpeError } from '../../src/mir/expr-tpe'
+import { ExprTpeError } from '../../src/mir/expr-tpe-error'
 import { NOTYPE_JVM, isUnparsedTree } from '../../src/mir/types'
 import type { Expr } from '../../src/mir/types'
 import { Apply, Block, Filter, Negation, ValDef, bool, hex, int, sp, treeBytes } from '../_helpers/mir-build'

@@ -50,7 +50,7 @@ import { ExprParseError } from '../src/wire/errors'
 import { STypeParseError } from '../src/wire/parse-stype'
 import { SValueParseError } from '../src/wire/parse-svalue'
 import { SigmaBooleanParseError } from '../src/wire/sigma-boolean'
-import { ExprTpeError } from '../src/mir/expr-tpe'
+import { ExprTpeError } from '../src/mir/expr-tpe-error'
 import { hexToBytes } from './_helpers'
 
 const __filename = fileURLToPath(import.meta.url)

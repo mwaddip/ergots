@@ -24,15 +24,13 @@
  * written as a PropertyCall (0xdb), as the JVM's companion writes it (see
  * `serializeMethodCall`); from v3 the parse rejects it, as the JVM's does.
  *
- * Source: sigma-rust `serialization/method_call.rs`. Sigma-rust resolves
- * the SMethod via `SMethod::from_ids(type_id, method_id)?` then reads one
- * SType per entry in `method.method_raw.explicit_type_args`. We mirror this
- * with the shared `explicitTypeArgNames` registry in `./explicit-type-args`
- * (a (typeId, methodId) → STypeVar-name list, also consumed by the
- * PropertyCall path); the registry only needs the type-var NAMES because the
- * count and ordering follow from sigma-rust's `Vec<STypeVar>` and the names
- * become the keys of our `Record<string, SType>`. For any (typeId, methodId)
- * not in the registry we assume zero explicit type args.
+ * Source: sigma-state v6.0.7 `MethodCallSerializer.scala:58-67`. After
+ * `SMethod.fromIds(typeId, methodId)` succeeds, one `SType` is read per entry
+ * in `method.explicitTypeArgs`. `explicitTypeArgNames` in
+ * `../../mir/method-signatures` supplies those parameter names in declaration
+ * order (shared with `PropertyCall`), and those names become the keys of our
+ * `Record<string, SType>`. Pairs with no declared explicit type arguments read
+ * and write zero type arguments.
  *
  * The pair is looked up first, as the JVM's `SMethod.fromIds` looks it up
  * (MethodCallSerializer.scala:56, `checkJvmMethod` in `../jvm-method-table`):
@@ -43,7 +41,7 @@
  * Cross-reference:
  *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/mir/method_call.rs
  *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/serialization/method_call.rs
- *   ./explicit-type-args.ts — the shared (typeId, methodId) → type-var registry
+ *   ../../mir/method-signatures.ts — the shared (typeId, methodId) → signature and type-var catalog
  */
 
 import type { Expr, MethodCall, SType, SValue } from '../../mir/types'
@@ -54,7 +52,7 @@ import { parseExpr } from '../parse'
 import { serializeExpr } from '../serialize'
 import { parseSType } from '../parse-stype'
 import { serializeSType } from '../serialize-stype'
-import { explicitTypeArgNames } from './explicit-type-args'
+import { explicitTypeArgNames } from '../../mir/method-signatures'
 import { readArrayCount } from './_jvm-counts'
 import { checkJvmMethod } from '../jvm-method-table'
 

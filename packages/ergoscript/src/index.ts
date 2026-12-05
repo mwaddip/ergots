@@ -78,7 +78,7 @@ export type { AdditionalRegisters } from './wire/parse-svalue'
 export { boxTreeOf, reencodeTreeBytes, seedBoxTree } from './wire/box-tree'
 export { boxIdOf, boxBytesOf } from './eval/_box-id'
 // exprTpe's error: rule 1001 lets it escape a box-rules parse as a hard reject.
-export { ExprTpeError } from './mir/expr-tpe'
+export { ExprTpeError } from './mir/expr-tpe-error'
 // JVM rules `@ergots/transaction` applies from this ONE place:
 //   - violatesCheckV6Type(tpe): rule-1019 CheckV6Type, shared by the register
 //     leg above and the transaction's context-extension leg.

@@ -18,15 +18,14 @@ import { parseTree } from '../../src/wire/ergo-tree'
 import { ExprParseError } from '../../src/wire/errors'
 import { checkBuild } from '../../src/wire/check-build'
 import {
-  ExprTpeError,
   exprTpe,
   recordIndexUpcast,
   recordRelationUpcast,
   recordedCallType,
   recordedRelationUpcast,
 } from '../../src/mir/expr-tpe'
+import { ExprTpeError } from '../../src/mir/expr-tpe-error'
 import type { RelationUpcast } from '../../src/mir/expr-tpe'
-import { isOwnSAny } from '../../src/mir/jvm-types'
 import { isUnparsedTree, NOTYPE_JVM } from '../../src/mir/types'
 import type { ErgoTree, Expr, ParsedErgoTree, SType } from '../../src/mir/types'
 import {
@@ -395,16 +394,16 @@ describe("a call's reads, once the JVM's method lookup has found the pair (Metho
       '0b1fd801d601dc0c1d10010201b5b2860204000400040000d90101040101d10101')
     expectRejected(parseBox(b), ExprTpeError, 'filter-input-class-cast')
   })
-  it("T9-uncat-known-mc-zip-control-v3: the same call over plain collections parses, typed as ergots' own SAny (residual 1; the JVM: parsed)", () => {
-    // The catalog decides only the type the call is recorded with: ergots' own SAny for a pair it lacks.
+  it('T9-uncat-known-mc-zip-control-v3: Coll.zip over Int collections parses and records Coll[(Int, Int)]', () => {
     const b = probed('T9-uncat-known-mc-zip-control-v3', inVal(MC(12, 29, collInt([1]), [collInt([2])])), 0x0b,
       '0b11d801d601dc0c1d10010201100104d10101')
     const t = expectParsed(parseBox(b))
     const call = ((t.body as { items: Expr[] }).items[0] as { rhs: Expr }).rhs
     expect(call.tag).toBe('MethodCall')
-    const recorded = recordedCallType(call)
-    expect(recorded).toBeDefined()
-    expect(isOwnSAny(recorded!)).toBe(true)
+    expect(recordedCallType(call)).toEqual({
+      tag: 'SColl',
+      elem: { tag: 'STuple', items: [T.Int, T.Int] },
+    })
   })
   it('T9-pc-explicit-typeargs-FilterBI-obj-v3: a PropertyCall with explicit type arguments does not read its object (the JVM: parsed)', () => {
     // Global.deserializeTo[Int] (106:4) as a PropertyCall over a Filter of the JVM's SAny: with explicit type
@@ -543,11 +542,13 @@ describe("the builder's Upcast at a rebuild (spec §5; the final review, C1)", (
     ['EQ(Long, Int): the right', () => EQ(long(1), int(1)), 0, 'right'],
     ['GT(Byte, Int) at v1: the left', () => GT(byte(1), int(1)), 1, 'left'],
     ['LT(Long, Short) at v2: the right', () => LT(long(1), short(1)), 2, 'right'],
-    ["EQ(ergots' own SAny, Int): unknown (residual 1)", () => EQ(TS, int(1)), 0, 'unknown'],
-    ["EQ(Int, ergots' own SAny): unknown (residual 1)", () => EQ(int(1), TS), 0, 'unknown'],
+    ['EQ(CONTEXT.preHeader.timestamp, Int): the right', () => EQ(TS, int(1)), 0, 'right'],
+    ['EQ(Int, CONTEXT.preHeader.timestamp): the left', () => EQ(int(1), TS), 0, 'left'],
+    ["EQ(caller-built own SAny, Int): unknown", () => EQ(PC(12, 200, collInt([1])), int(1)), 0, 'unknown'],
+    ["EQ(Int, caller-built own SAny): unknown", () => EQ(int(1), PC(12, 200, collInt([1]))), 0, 'unknown'],
     ['EQ(Int, Int): nothing, the same type', () => EQ(int(1), int(2)), 0, undefined],
     ['EQ(Boolean, Boolean): nothing, not numeric', () => EQ(bool(true), bool(false)), 0, undefined],
-    ["EQ(ergots' own SAny, Int) at v3: nothing, no builder Upcast from v3", () => EQ(TS, int(1)), 3, undefined],
+    ['EQ(caller-built own SAny, Int) at v3: nothing, no builder Upcast from v3', () => EQ(PC(12, 200, collInt([1])), int(1)), 3, undefined],
   ])('the parse site records a relation: %s', (_name, build, v, recorded) => {
     const node = build()
     checkBuild(node, 'parse', v)
