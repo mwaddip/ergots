@@ -47,10 +47,13 @@ export function headerFromJson(j) {
 // against '00'.repeat(32) for e.hash === null).
 const NULL_DIGEST_HEX = '00'.repeat(32);
 
-/** JVM BatchMerkleProof JSON → serializable plain shape used in the fixture. */
+/**
+ * Convert JVM BatchMerkleProof JSON to fixture data (Ergo v6.0.8, PoPowHeader.scala:81-118).
+ * Preserve index digests verbatim and use the binary padding sentinel for empty siblings.
+ */
 export function batchProofFromJson(j) {
   return {
-    indices: j.indices.map(e => ({ index: e.index, digestHex: e.digest === '' ? NULL_DIGEST_HEX : e.digest })),
+    indices: j.indices.map(e => ({ index: e.index, digestHex: e.digest })),
     proofs: j.proofs.map(e => ({ digestHex: e.digest === '' ? NULL_DIGEST_HEX : e.digest, side: e.side })),
   };
 }
