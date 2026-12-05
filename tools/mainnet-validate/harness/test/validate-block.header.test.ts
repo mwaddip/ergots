@@ -83,6 +83,7 @@ function makeBundle(headerBytes: Uint8Array, height: number): BlockBundle {
         headerJson: '',
         transactions: [],
         parameters: null,
+        sectionBlockVersion: 1,
     };
 }
 

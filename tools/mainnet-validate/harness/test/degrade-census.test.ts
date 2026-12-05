@@ -153,11 +153,13 @@ describe('DegradeCensus', () => {
         }
     });
 
-    it('fails at once when the census directory is missing or not writable', () => {
+    it('fails at once when the census directory is missing', () => {
         const missing = harnessErrorOf(() => new DegradeCensus(join(dir, 'no-such-dir', 'census.json')));
         expect(missing.phase).toBe('census');
         expect(missing.code).toBe('census-dir-unwritable');
-        if (process.getuid?.() === 0) return; // root ignores the mode bits
+    });
+
+    it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('fails at once when mode bits deny writes', () => {
         const readOnly = join(dir, 'read-only');
         mkdirSync(readOnly);
         chmodSync(readOnly, 0o555);

@@ -19,13 +19,16 @@ import {
     writeCheckpoint,
     deleteCheckpoint,
     currentLibraryVersions,
-    walkOf,
     assertCheckpointUsable,
     type Checkpoint,
 } from '../src/checkpoint.js';
 
 function makeSampleCheckpoint(): Checkpoint {
     return {
+        firstHeight: 1,
+        buildIdentity: { gitCommit: 'a'.repeat(40), digest: 'b'.repeat(64) },
+        mode: 'oracle',
+        census: null,
         lastValidatedHeight: 1234,
         tipHeightAtStart: 1790510,
         lastValidatedAt: '2026-05-22T12:00:00.000Z',
@@ -134,18 +137,19 @@ describe('checkpoint', () => {
         expect(() => readCheckpoint(path)).toThrow(/pre-REST checkpoint/);
     });
 
-    it('reads a checkpoint written without mode and census as an oracle walk with no census', () => {
-        writeCheckpoint(path, makeSampleCheckpoint()); // the shape written before 2026-09-29
-        expect(walkOf(readCheckpoint(path)!)).toEqual({ mode: 'oracle', census: null });
+    it('requires a build identity on disk', () => {
+        const checkpoint: Partial<Checkpoint> = makeSampleCheckpoint();
+        delete checkpoint.buildIdentity;
+        writeFileSync(path, JSON.stringify(checkpoint));
+        expect(() => readCheckpoint(path)).toThrow(/buildIdentity.*fresh --checkpoint-path/);
     });
 
     it('round-trips the walk mode and census path', () => {
         const ids: Checkpoint = { ...makeSampleCheckpoint(), mode: 'ids', census: '/walks/census-expected.json' };
         writeCheckpoint(path, ids);
         expect(readCheckpoint(path)).toEqual(ids);
-        expect(walkOf(readCheckpoint(path)!)).toEqual({ mode: 'ids', census: '/walks/census-expected.json' });
         writeCheckpoint(path, { ...makeSampleCheckpoint(), mode: 'lib', census: null });
-        expect(walkOf(readCheckpoint(path)!)).toEqual({ mode: 'lib', census: null });
+        expect(readCheckpoint(path)).toMatchObject({ mode: 'lib', census: null });
     });
 
     it('rejects an unknown mode, or a census that is not a path', () => {
@@ -160,43 +164,100 @@ describe('assertCheckpointUsable', () => {
     const PATH = '/walks/checkpoint.json';
     const CENSUS = '/walks/census-expected.json';
     const idsWalk = (): Checkpoint => ({ ...makeSampleCheckpoint(), mode: 'ids', census: CENSUS });
-    const legacy = makeSampleCheckpoint;
+    const oracleWalk = makeSampleCheckpoint;
+    const { nodeUrl } = makeSampleCheckpoint();
+    const run = { nodeUrl, startHeight: undefined };
 
     it('lets any run start a walk where no checkpoint exists', () => {
-        expect(() => assertCheckpointUsable(null, PATH, { startHeight: 1, mode: 'ids', census: CENSUS })).not.toThrow();
-        expect(() => assertCheckpointUsable(null, PATH, { mode: 'oracle', census: null })).not.toThrow();
+        expect(() => assertCheckpointUsable(null, PATH, { ...run, startHeight: 1, mode: 'ids', census: CENSUS })).not.toThrow();
+        expect(() => assertCheckpointUsable(null, PATH, { ...run, mode: 'oracle', census: null })).not.toThrow();
     });
 
     it('resumes a walk with the same mode and census', () => {
-        expect(() => assertCheckpointUsable(idsWalk(), PATH, { mode: 'ids', census: CENSUS })).not.toThrow();
+        expect(() => assertCheckpointUsable(idsWalk(), PATH, { ...run, mode: 'ids', census: CENSUS })).not.toThrow();
     });
 
     it('refuses a resume with another mode', () => {
-        expect(() => assertCheckpointUsable(idsWalk(), PATH, { mode: 'lib', census: CENSUS }))
+        expect(() => assertCheckpointUsable(idsWalk(), PATH, { ...run, mode: 'lib', census: CENSUS }))
             .toThrow(/--mode ids.*--mode lib/);
     });
 
     it('refuses a resume that drops, adds or moves the census', () => {
         const oracleWithCensus: Checkpoint = { ...makeSampleCheckpoint(), mode: 'oracle', census: CENSUS };
-        expect(() => assertCheckpointUsable(oracleWithCensus, PATH, { mode: 'oracle', census: null }))
+        expect(() => assertCheckpointUsable(oracleWithCensus, PATH, { ...run, mode: 'oracle', census: null }))
             .toThrow(/census .*census-expected\.json.*census none/);
-        expect(() => assertCheckpointUsable(legacy(), PATH, { mode: 'oracle', census: CENSUS }))
+        expect(() => assertCheckpointUsable(oracleWalk(), PATH, { ...run, mode: 'oracle', census: CENSUS }))
             .toThrow(/census none.*census .*census-expected\.json/);
-        expect(() => assertCheckpointUsable(idsWalk(), PATH, { mode: 'ids', census: '/elsewhere/census.json' }))
+        expect(() => assertCheckpointUsable(idsWalk(), PATH, { ...run, mode: 'ids', census: '/elsewhere/census.json' }))
             .toThrow(/census \/elsewhere\/census\.json/);
     });
 
-    it('treats a legacy checkpoint as an oracle walk with no census', () => {
-        expect(() => assertCheckpointUsable(legacy(), PATH, { mode: 'oracle', census: null })).not.toThrow();
-        expect(() => assertCheckpointUsable(legacy(), PATH, { mode: 'ids', census: CENSUS }))
-            .toThrow(/--mode oracle.*--mode ids/);
-    });
-
     it('never overwrites a checkpoint: --start-height needs a path with none on it', () => {
-        for (const existing of [legacy(), idsWalk()]) {
-            expect(() => assertCheckpointUsable(existing, PATH, { startHeight: 1, mode: 'ids', census: CENSUS }))
+        for (const existing of [oracleWalk(), idsWalk()]) {
+            expect(() => assertCheckpointUsable(existing, PATH, { ...run, startHeight: 1, mode: 'ids', census: CENSUS }))
                 .toThrow(/--start-height.*--checkpoint-path/);
         }
+    });
+});
+
+describe('readCheckpoint validation of required identity and walk fields', () => {
+    let tmpDir: string;
+
+    beforeEach(() => {
+        tmpDir = mkdtempSync(join(tmpdir(), 'ergots-ckpt-val-'));
+    });
+
+    afterEach(() => {
+        rmSync(tmpDir, { recursive: true, force: true });
+    });
+
+    function writeRaw(obj: Record<string, unknown>): string {
+        const path = join(tmpDir, 'bad-checkpoint.json');
+        writeFileSync(path, JSON.stringify(obj));
+        return path;
+    }
+
+    it('rejects missing firstHeight', () => {
+        const raw = { ...makeSampleCheckpoint() } as Record<string, unknown>;
+        delete raw['firstHeight'];
+        expect(() => readCheckpoint(writeRaw(raw))).toThrow(/firstHeight/);
+    });
+
+    it('rejects negative firstHeight', () => {
+        const neg = { ...makeSampleCheckpoint(), firstHeight: -1 } as Record<string, unknown>;
+        expect(() => readCheckpoint(writeRaw(neg))).toThrow(/firstHeight/);
+    });
+
+    it('rejects firstHeight above lastValidatedHeight', () => {
+        const above = { ...makeSampleCheckpoint(), firstHeight: 1001, lastValidatedHeight: 1000 } as Record<string, unknown>;
+        expect(() => readCheckpoint(writeRaw(above))).toThrow(/firstHeight/);
+    });
+
+    it('rejects malformed buildIdentity gitCommit', () => {
+        const badCommit = {
+            ...makeSampleCheckpoint(),
+            buildIdentity: { gitCommit: 'not-a-sha', digest: '0'.repeat(64) },
+        } as Record<string, unknown>;
+        expect(() => readCheckpoint(writeRaw(badCommit))).toThrow(/gitCommit/);
+    });
+
+    it('rejects malformed buildIdentity digest', () => {
+        const badDigest = {
+            ...makeSampleCheckpoint(),
+            buildIdentity: { gitCommit: 'a'.repeat(40), digest: 'short' },
+        } as Record<string, unknown>;
+        expect(() => readCheckpoint(writeRaw(badDigest))).toThrow(/digest/);
+    });
+
+    it('rejects invalid mode', () => {
+        const badMode = { ...makeSampleCheckpoint(), mode: 'unknown' } as Record<string, unknown>;
+        expect(() => readCheckpoint(writeRaw(badMode))).toThrow(/mode/);
+    });
+
+    it('rejects missing census field', () => {
+        const noCensus = { ...makeSampleCheckpoint() } as Record<string, unknown>;
+        delete noCensus['census'];
+        expect(() => readCheckpoint(writeRaw(noCensus))).toThrow(/census/);
     });
 });
 

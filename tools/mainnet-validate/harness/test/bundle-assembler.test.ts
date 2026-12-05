@@ -44,7 +44,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any);
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'mainnet');
         const bundle = await a.assemble(2, []);
         expect(bundle.height).toBe(2);
         expect(bundle.transactions.length).toBe(1);
@@ -77,7 +77,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any);
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'mainnet');
         const bundle = await a.assemble(H, []);
         // resolved from boundary 1,143,808, NOT the 1,000,000 genesis fallback
         expect(bundle.parameters?.maxBlockCost).toBe(8_001_091);
@@ -89,7 +89,7 @@ describe('BundleAssembler', () => {
         );
     });
 
-    it('lib-mode: attaches the TRUE on-chain tx bytes from validation-fragments, not serializeTx (CAP-A)', async () => {
+    it('lib-mode: attaches on-chain tx bytes from validation-fragments', async () => {
         const node = {
             getHeaderIdsAtHeight: vi.fn().mockResolvedValue(['aa'.repeat(32)]),
             getBlock: vi.fn().mockResolvedValue(mkBlock({ blockId: 'aa'.repeat(32), height: 2 })),
@@ -103,17 +103,9 @@ describe('BundleAssembler', () => {
         const indexer = {
             getBoxBytes: vi.fn().mockImplementation(async (id: string) => new Uint8Array(64).fill(parseInt(id.slice(0, 2), 16))),
         };
-        // serializeTx MUST NOT be called in lib-mode — the bytes come from fragments.
-        const oracle = {
-            computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 0n, oracleSucceeded: true, oracleError: null }]),
-            serializeTx: vi.fn(),
-        };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any, /* attachTxBytes */ true);
+        const a = new BundleAssembler(node as any, indexer as any, null, 'mainnet');
         const bundle = await a.assemble(2, []);
         expect(bundle.transactions[0]!.txBytes).toEqual(Uint8Array.from([0x0a, 0x0b, 0x0c]));
-        expect(oracle.serializeTx).not.toHaveBeenCalled();
-        // lib-mode also bypasses the cost oracle entirely (spec decision 3).
-        expect(oracle.computeTxOracleCosts).not.toHaveBeenCalled();
     });
 
     it('lib-mode: throws a clear error when validation-fragments omits per-tx bytes', async () => {
@@ -129,8 +121,7 @@ describe('BundleAssembler', () => {
         const indexer = {
             getBoxBytes: vi.fn().mockImplementation(async (id: string) => new Uint8Array(64).fill(parseInt(id.slice(0, 2), 16))),
         };
-        const oracle = { computeTxOracleCosts: vi.fn(), serializeTx: vi.fn() };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any, true);
+        const a = new BundleAssembler(node as any, indexer as any, null, 'mainnet');
         await expect(a.assemble(2, [])).rejects.toThrow(/bytes/);
     });
 
@@ -151,7 +142,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any);
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'mainnet');
         const bundle = await a.assemble(H, []);
         expect(bundle.parameters?.maxBlockCost).toBe(1_000_000);  // genesis default, no halt
     });
@@ -183,7 +174,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any, false, 'mainnet');
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'mainnet');
         const bundle = await a.assemble(H, []);
         expect(bundle.parameters?.blockVersion).toBe(5);
 
@@ -219,7 +210,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any, false, 'mainnet');
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'mainnet');
         const bundle = await a.assemble(H, []);
         // Int 128, the JVM's parametersTable(BlockVersion) before .toByte;
         // validateStateful's signedBlockVersion wraps it.
@@ -243,7 +234,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any, false, 'mainnet');
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'mainnet');
         const bundle = await a.assemble(H, []);
         expect(bundle.parameters?.blockVersion).toBe(1);
     });
@@ -265,7 +256,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any, false, 'testnet');
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'testnet');
         const bundle = await a.assemble(H, []);
         expect(bundle.parameters?.blockVersion).toBe(4);
     });
@@ -295,7 +286,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any, false, 'testnet');
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'testnet');
         const bundle = await a.assemble(H, []);
         expect(bundle.parameters?.blockVersion).toBe(4);
         expect(node.getHeaderIdsAtHeight).toHaveBeenCalledWith(BOUNDARY);
@@ -333,7 +324,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any, false, 'mainnet');
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'mainnet');
         await expect(a.assemble(H, [])).rejects.toThrow(/503/);
     });
 
@@ -363,7 +354,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any, false, 'mainnet');
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'mainnet');
         await expect(a.assemble(H, [])).rejects.toThrow(/007b/);
     });
 
@@ -393,7 +384,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any, false, 'mainnet');
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'mainnet');
         await expect(a.assemble(H, [])).rejects.toThrow(/503/);
     });
 
@@ -424,7 +415,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any, false, 'mainnet');
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'mainnet');
         const bundle = await a.assemble(H, []);
         // The boundary's value (5) wins, not the non-boundary's (0x99).
         expect(bundle.parameters?.blockVersion).toBe(5);
@@ -446,7 +437,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any);
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'mainnet');
         const bundle = await a.assemble(2, []);
         expect(bundle.sectionBlockVersion).toBe(3);
     });
@@ -468,7 +459,7 @@ describe('BundleAssembler', () => {
         const oracle = {
             computeTxOracleCosts: vi.fn().mockReturnValue([{ oracleCost: 50n, oracleSucceeded: true, oracleError: null }]),
         };
-        const a = new BundleAssembler(node as any, indexer as any, oracle as any);
+        const a = new BundleAssembler(node as any, indexer as any, oracle as any, 'mainnet');
         await expect(a.assemble(2, [])).rejects.toThrow(/section.*version.*header|header.*section.*version/i);
     });
 });

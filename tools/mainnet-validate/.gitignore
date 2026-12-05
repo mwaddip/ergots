@@ -8,3 +8,6 @@ utxo-index.redb
 *.redb.lock
 checkpoint.json
 error-report.json
+checkpoint.json.lock
+error-report.json.lock
+*.observed.jsonl.lock

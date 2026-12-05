@@ -87,6 +87,8 @@ export interface EvaluateOracleMismatchPayload {
  * `ourError`, `ourEvaluateCost`).
  */
 export interface ErrorReport {
+    /** First height of the walk that halted. */
+    firstHeight: number;
     /** ISO 8601 timestamp of the halt. */
     timestamp: string;
     /** Block height at which the failure was detected. */

@@ -123,6 +123,7 @@ import { ByteWriter } from '@ergots/scorex';
 import {
     parseSValue,
     parseSType,
+    violatesCheckV6Type,
     boxTreeOf,
     boxBytesOf,
     isUnparsedTree,
@@ -165,18 +166,9 @@ const DEFAULT_MAX_BLOCK_COST = 1_000_000;
  */
 const JIT_COST_PER_BLOCK_COST = 10;
 
-// --- Storage rent (expired-box / demurrage) ------------------------------
-// Ergo lets ANYONE spend a box older than STORAGE_PERIOD without satisfying
-// its guarding script (empty proof), paying a storage fee and naming the
-// fee/recreation output via context-extension var 127. Consensus runs this
-// FIRST (sigma-rust ergo-lib/src/chain/transaction/storage_rent.rs +
-// transaction.rs `verify_tx_input_proof`); on success the input is valid with
-// cost 0 and NO script evaluation or signature verification at all.
-//
-// Iter-23 (mainnet h=1,051,232): the first storage-rent collection in mainnet
-// history — genesis-era boxes (creationHeight 0) become rent-eligible at
-// exactly h=1,051,200, and miners sweep expired dust en masse from here on.
-// This is the general rule, not a per-box skip.
+// The oracle walk recognizes storage-rent spends before script evaluation.
+// Lib mode accounts for the JVM's storage charge through validateStateful
+// (ergo v6.0.8, ErgoInterpreter.scala:42-55, 72-84).
 const STORAGE_PERIOD = 1_051_200;
 const STORAGE_EXTENSION_INDEX = 127; // i8::MAX
 /** sigma-rust ergo-lib/src/chain/parameters.rs default StorageFeeFactor. */
@@ -203,11 +195,9 @@ function registerEntryBytes(
 }
 
 /**
- * Storage-rent spend check — mirrors sigma-rust
- * `storage_rent.rs::check_storage_rent_conditions`. The caller must have
- * already confirmed the spending proof is empty. Returns `true` iff the box is
- * validly spendable via storage rent (consensus then assigns cost 0 and skips
- * script evaluation + signature verification entirely).
+ * Recognize an empty-proof storage-rent spend for the oracle comparison.
+ * The JVM's rent verdict and cost are in ergo v6.0.8,
+ * ErgoInterpreter.scala:42-55, 72-84, and are applied by lib mode.
  */
 export function checkStorageRent(
     selfBox: ErgoBox,
@@ -321,6 +311,8 @@ function buildHeadersArray(preceding: readonly Header[]): Header[] | null {
  * the ergo node's version for a context extension, whatever the spent
  * tree's version. The reader MUST consume the whole blob — trailing
  * bytes indicate a wire-shape disagreement.
+ * The declared type must pass CheckV6Type (sigma-state v6.0.7,
+ * ContextExtension.scala:61-62 and org/ergoplatform/validation/ValidationRules.scala:165-205).
  *
  * Returns the `{tpe, value}` pair the harness drops into
  * `ContextExtension.values`. Throws a regular `Error` on failure;
@@ -331,7 +323,10 @@ function parseContextExtensionEntry(
 ): { tpe: SType; value: SValue } {
     const reader = new ByteReader(valueBytes);
     const tpe = parseSType(reader, 3);
-    const value = parseSValue(tpe, 3, reader);
+    if (violatesCheckV6Type(tpe)) {
+        throw new Error('rule 1019 rejects a type containing Option, Header or UnsignedBigInt');
+    }
+    const value = parseSValue(tpe, 3, reader, new Map());
     if (!reader.isExhausted) {
         throw new Error(
             `${reader.remaining} trailing byte(s) after Constant; ` +
@@ -397,7 +392,7 @@ function parseSpentBox(
     let parsed: SValue;
     const reader = new ByteReader(spentBoxBytes);
     try {
-        parsed = parseSValue({ tag: 'SBox' }, 3, reader);
+        parsed = parseSValue({ tag: 'SBox' }, 3, reader, new Map());
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         throw new HarnessError(
@@ -473,7 +468,7 @@ function parseTxBoxes(tx: TxBundle, txIndex: number): {
         const reader = new ByteReader(tx.outputs[i]!);
         let parsed: SValue;
         try {
-            parsed = parseSValue({ tag: 'SBox' }, 3, reader);
+            parsed = parseSValue({ tag: 'SBox' }, 3, reader, new Map());
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             throw new HarnessError(
@@ -499,7 +494,7 @@ function parseTxBoxes(tx: TxBundle, txIndex: number): {
         const reader = new ByteReader(tx.dataInputBoxes[i]!);
         let parsed: SValue;
         try {
-            parsed = parseSValue({ tag: 'SBox' }, 3, reader);
+            parsed = parseSValue({ tag: 'SBox' }, 3, reader, new Map());
         } catch (err) {
             const message = err instanceof Error ? err.message : String(err);
             throw new HarnessError(
@@ -592,7 +587,7 @@ export function validateTx(
     block: BlockBundle,
     walkerState: WalkerState,
     txIndex: number,
-): void {
+): number {
     // Step 0 — without a current header we cannot build PreHeader; this
     // signals an upstream wiring bug (validateBlock must call
     // validateHeader first) and is worth surfacing explicitly rather
@@ -619,7 +614,7 @@ export function validateTx(
     if (headers === null) {
         // Height 1 (or resume-without-history) — no preceding header,
         // sigma-rust skips. Mirror that.
-        return;
+        return 0;
     }
 
     // Step 2 — parse every box bundle (inputs / outputs / data-inputs).
@@ -665,21 +660,13 @@ export function validateTx(
 
         // 5a — build ContextExtension from per-input Constant blobs. Built
         // BEFORE the storage-rent check + tree parse: it needs no parsed tree,
-        // and the storage-rent check (5b-bis) consumes it.
+        // and the storage-rent check below consumes it.
         const extension = buildContextExtension(input, txIndex, inputIndex);
 
-        // 5b-bis — storage-rent (expired-box) spend. Tried FIRST, mirroring
-        // sigma-rust `try_spend_storage_rent`: only when the spending proof is
-        // empty, and on success the input is consensus-valid with cost 0 and
-        // NO script eval, signature verification, or oracle cost comparison
-        // (the oracle's reduce_to_crypto cost for such an input is a phantom
-        // consensus never charges — so we `continue` past steps 5c–5h).
-        // Non-empty proofs always fall through to the normal eval+verify path,
-        // which still correctly handles `TrivialProp(true)` empty proofs.
+        // A recognized rent spend takes the rent path instead of reducing a script.
+        // The WASM binding reports a script reduction, so rent spends bypass that comparison.
         if (input.signatureBytes.length === 0) {
-            // block.parameters carries only maxBlockCost (and is null for
-            // historical blocks), so StorageFeeFactor uses the sigma-rust
-            // default — same posture as DEFAULT_MAX_BLOCK_COST above.
+            // Oracle mode uses the default storage fee factor.
             if (
                 checkStorageRent(
                     selfBox,
@@ -694,8 +681,8 @@ export function validateTx(
             }
         }
 
-        // 5b-ter — the tree to evaluate. Reached only for NON-storage-rent
-        // spends: a storage-rent spend (5b-bis above) is consensus-valid
+        // 5b — the tree to evaluate. Reached only for NON-storage-rent
+        // spends: a storage-rent spend (checked above) is consensus-valid
         // without evaluating the proposition (it keys off creationHeight
         // expiry + recreation rules over the raw ergoTreeBytes). iter-31: box
         // 551242f6… (h=1,596,890), whose junk tree cd07021a8e6f59fd4a has a
@@ -738,13 +725,9 @@ export function validateTx(
         }
         const oracleCost = Number(oracleCostBig);
 
-        // 5d — evaluate via `evaluateWith(tree, ctx)` so the caller
-        // holds `ctx` and can read `ctx.jitCost` post-eval for the
-        // cost-diff sub-step. Per `facts/ergoscript-eval.md:256`,
-        // `evaluateWith` does NOT auto-default `ctx.constants` from
-        // `tree.constants`, so we set both `treeVersion` and `constants`
-        // explicitly here (matching what `evaluate(tree, opts)` would
-        // have done internally).
+        // evaluateWith exposes the raw JIT cost compared by oracle mode.
+        // Lib mode uses the full reduction cost, whose substitution step is
+        // specified in sigma-state v6.0.7 Interpreter.scala:240-265.
         const ctx = makeContext({
             height: block.height,
             selfBox,
@@ -911,4 +894,5 @@ export function validateTx(
             );
         }
     }
+    return 0;
 }

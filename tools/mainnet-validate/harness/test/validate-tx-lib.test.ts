@@ -1,11 +1,18 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { validateStateful } from '@ergots/transaction';
 import { buildStatefulDeps, validateTxLib } from '../src/validate-tx-lib.js';
 import { HarnessError } from '../src/errors.js';
 import type { TxBundle, BlockBundle } from '../src/bundle-types.js';
-import type { WalkerState } from '../src/validate-block.js';
-import { ByteReader } from '@ergots/scorex';
+import { validateBlock, type WalkerState } from '../src/validate-block.js';
+import { ByteReader, parseHeader } from '@ergots/scorex';
 import type { Header } from '@ergots/scorex';
 import { parseSValue } from '@ergots/ergoscript';
+
+vi.mock('@ergots/transaction', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@ergots/transaction')>();
+  return { ...actual, validateStateful: vi.fn(actual.validateStateful) };
+});
 
 const mkHeader = (height: number): Header => ({
   version: 3, parentId: new Uint8Array(32), timestamp: 1700000000000n, nBits: 0x1d00ffff,
@@ -32,6 +39,33 @@ const blockWith = (overrides: Partial<BlockBundle> = {}): BlockBundle => ({
   ...overrides,
 });
 
+it('passes the block budget left after each validated transaction to the next', () => {
+  const fragments = (height: number) => JSON.parse(readFileSync(
+    new URL('./fixtures/rest/h' + height + '-validation-fragments.json', import.meta.url), 'utf8',
+  )) as { headerBytes: string; transactions: { signingMessage: string }[] };
+  const previous = parseHeader(new ByteReader(hexToBytes(fragments(2).headerBytes)));
+  const current = fragments(3);
+  const tx: TxBundle = {
+    txId: new Uint8Array(32), signingMessage: new Uint8Array(),
+    inputs: [], outputs: [], dataInputBoxes: [],
+    txBytes: hexToBytes(current.transactions[0]!.signingMessage),
+  };
+  const block = blockWith({
+    height: 3, headerBytes: hexToBytes(current.headerBytes), transactions: [tx, tx, tx],
+    parameters: { maxBlockCost: 150, blockVersion: 1 },
+  });
+  const state: WalkerState = {
+    lastHeader: previous, rollingHeaders: [previous], network: 'mainnet', v2ActivationHeight: 417792,
+  };
+  const validate = vi.mocked(validateStateful);
+  validate.mockClear().mockReturnValueOnce(47).mockReturnValueOnce(83).mockReturnValueOnce(20);
+
+  validateBlock(block, state, () => 3, validateTxLib);
+
+  expect(validate.mock.calls.map(([, deps]) => deps.stateContext.parameters?.maxBlockCost))
+    .toEqual([150, 103, 20]);
+});
+
 describe('buildStatefulDeps', () => {
   it('maps a bundle to StatefulDeps: inputBoxes parsed, headers = preceding, preHeader = block H', () => {
     const boxBytes = hexToBytes(SAMPLE_BOX_HEX);
@@ -56,7 +90,7 @@ describe('buildStatefulDeps', () => {
       v2ActivationHeight: 0,
     };
 
-    const deps = buildStatefulDeps(tx, block, state);
+    const deps = buildStatefulDeps(tx, block, state, 2_000_000);
     expect(deps.inputBoxes.length).toBe(1);
     expect(deps.dataInputBoxes.length).toBe(0);
     // preceding = slice(1) = [99, 98]; preHeader from rollingHeaders[0] = height 100
@@ -87,7 +121,7 @@ describe('buildStatefulDeps', () => {
       v2ActivationHeight: 0,
     };
 
-    const deps = buildStatefulDeps(tx, block, state);
+    const deps = buildStatefulDeps(tx, block, state, 1_234_567);
     expect(deps.stateContext.parameters?.blockVersion).toBe(5);
     expect(deps.stateContext.parameters?.maxBlockCost).toBe(1_234_567);
   });
@@ -106,12 +140,12 @@ describe('buildStatefulDeps', () => {
   it("an input box is read at tree version 1: an R4 of type Coll[Int => Int] is refused", () => {
     // Sanity: a `parseSValue(SBox, 3, …)` call accepts this box.
     const r3 = new ByteReader(hexToBytes(V3_ONLY_REGISTER_BOX_HEX));
-    const sv = parseSValue({ tag: 'SBox' }, 3, r3);
+    const sv = parseSValue({ tag: 'SBox' }, 3, r3, new Map());
     expect(sv.kind).toBe('Box');
 
     // The tree-version-1 call refuses it (SFunc is not an elem type below tree v3).
     const r1 = new ByteReader(hexToBytes(V3_ONLY_REGISTER_BOX_HEX));
-    expect(() => parseSValue({ tag: 'SBox' }, 1, r1)).toThrow();
+    expect(() => parseSValue({ tag: 'SBox' }, 1, r1, new Map())).toThrow();
 
     // `buildStatefulDeps` reads the spent box through the tree-version-1
     // call, so handing the box in refuses the whole deps build.
@@ -131,7 +165,7 @@ describe('buildStatefulDeps', () => {
       network: 'mainnet',
       v2ActivationHeight: 0,
     };
-    expect(() => buildStatefulDeps(tx, block, state)).toThrow();
+    expect(() => buildStatefulDeps(tx, block, state, 2_000_000)).toThrow();
   });
 
   it("when the bundle carries no parameters, falls back to the walk's network launch value", () => {
@@ -145,8 +179,8 @@ describe('buildStatefulDeps', () => {
       network: 'mainnet', v2ActivationHeight: 0,
     };
     const stateTestnet: WalkerState = { ...stateMainnet, network: 'testnet' };
-    expect(buildStatefulDeps(tx, block, stateMainnet).stateContext.parameters?.blockVersion).toBe(1);
-    expect(buildStatefulDeps(tx, block, stateTestnet).stateContext.parameters?.blockVersion).toBe(4);
+    expect(buildStatefulDeps(tx, block, stateMainnet, 1_000_000).stateContext.parameters?.blockVersion).toBe(1);
+    expect(buildStatefulDeps(tx, block, stateTestnet, 1_000_000).stateContext.parameters?.blockVersion).toBe(4);
   });
 });
 
@@ -205,7 +239,7 @@ describe('validateTxLib: parse context from the section', () => {
     // `lib-parse-failed`. The TxBundle's input `boxId` is a 32-zero placeholder.
     const { tx, block, state } = bundleFor(V4_TX_HEX, 3, new Uint8Array(32));
     try {
-      validateTxLib(tx, block, state, 0);
+      validateTxLib(tx, block, state, 0, 1_000_000);
     } catch (e) {
       // Any error must NOT be the parse one — the call got past the parse.
       expect(e).toBeInstanceOf(HarnessError);
@@ -217,7 +251,7 @@ describe('validateTxLib: parse context from the section', () => {
   it("section v4 refuses a v4 output tree: parse under (3, 3) raises lib-parse-failed", () => {
     const { tx, block, state } = bundleFor(V4_TX_HEX, 4, new Uint8Array(32));
     try {
-      validateTxLib(tx, block, state, 0);
+      validateTxLib(tx, block, state, 0, 1_000_000);
       // The call must throw before reaching validateStateful.
       expect.fail('expected validateTxLib to throw lib-parse-failed');
     } catch (e) {

@@ -53,11 +53,16 @@ function makeBundle(): BlockBundle {
             },
         ],
         parameters: null,
+        sectionBlockVersion: 1,
     };
 }
 
 function makeCheckpoint(): Checkpoint {
     return {
+        firstHeight: 2,
+        buildIdentity: { gitCommit: 'a'.repeat(40), digest: 'b'.repeat(64) },
+        mode: 'oracle',
+        census: null,
         lastValidatedHeight: 99,
         tipHeightAtStart: 1_000_000,
         lastValidatedAt: '2026-05-22T11:00:00.000Z',
@@ -89,7 +94,7 @@ describe('classifyError', () => {
             { txIndex: 0, inputIndex: 1 },
         );
         const bundle = makeBundle();
-        const report = classifyError(err, 100, bundle);
+        const report = classifyError(err, 100, bundle, 1);
         expect(report.height).toBe(100);
         expect(report.phase).toBe('evaluate');
         expect(report.errorClass).toBe('HarnessError');
@@ -101,7 +106,7 @@ describe('classifyError', () => {
 
     it('falls back to phase=node-rest for a generic Error', () => {
         const err = new TypeError('weird unexpected thing');
-        const report = classifyError(err, 100, undefined);
+        const report = classifyError(err, 100, undefined, 1);
         expect(report.phase).toBe('node-rest');
         expect(report.errorClass).toBe('TypeError');
         expect(report.errorCode).toBeUndefined();
@@ -110,7 +115,7 @@ describe('classifyError', () => {
     });
 
     it('handles a non-Error throw (string) without crashing', () => {
-        const report = classifyError('something string-y', 100, undefined);
+        const report = classifyError('something string-y', 100, undefined, 1);
         expect(report.phase).toBe('node-rest');
         expect(report.errorClass).toBe('Error');
         expect(report.message).toBe('something string-y');
@@ -125,7 +130,7 @@ describe('classifyError', () => {
             { txIndex: 0, inputIndex: 0 },
             { evaluateCost: { expected: 999, actual: 50, delta: 949 } },
         );
-        const driftReport = classifyError(driftErr, 1, undefined);
+        const driftReport = classifyError(driftErr, 1, undefined, 1);
         expect(driftReport.phase).toBe('evaluate-cost');
         expect(driftReport.errorCode).toBe('cost-drift');
         expect(driftReport.evaluateCost).toEqual({ expected: 999, actual: 50, delta: 949 });
@@ -145,7 +150,7 @@ describe('classifyError', () => {
                 ourEvaluateCost: 50,
             },
         );
-        const mismatchReport = classifyError(mismatchErr, 1, undefined);
+        const mismatchReport = classifyError(mismatchErr, 1, undefined, 1);
         expect(mismatchReport.phase).toBe('evaluate-oracle-mismatch');
         expect(mismatchReport.errorCode).toBe('ours-succeeded-oracle-errored');
         expect(mismatchReport.oracleError).toBe('simulated oracle eval error');
@@ -160,7 +165,7 @@ describe('classifyError', () => {
             'verifier returned false',
             { txIndex: 0, inputIndex: 1 },
         );
-        const plainReport = classifyError(plainErr, 1, undefined);
+        const plainReport = classifyError(plainErr, 1, undefined, 1);
         expect(plainReport.evaluateCost).toBeUndefined();
         expect(plainReport.oracleError).toBeUndefined();
         expect(plainReport.ourError).toBeUndefined();
