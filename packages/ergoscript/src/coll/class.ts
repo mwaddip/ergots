@@ -60,12 +60,12 @@ export class CollClassCast extends Error {
   }
 }
 
-/** Maximum length of a collection built at evaluation (JVM `sigma.util.MaxArrayLength`). */
+/** Maximum array-backed collection length (sigma.util/package.scala:7). */
 export const MAX_ARRAY_LENGTH = 100_000
 
 /**
- * Thrown when a collection operation (`append`, `patch`) would build a collection
- * exceeding `MAX_ARRAY_LENGTH` (100,000 items), mirroring JVM `safeConcatArrays_v5`
+ * Thrown when an array allocation or collection constructor would exceed
+ * `MAX_ARRAY_LENGTH` (100,000 items), mirroring JVM `safeConcatArrays_v5`
  * (`sigma/util/package.scala:10-28`) and `CollOverArray` constructor
  * (`CollsOverArrays.scala:13-15`).
  */

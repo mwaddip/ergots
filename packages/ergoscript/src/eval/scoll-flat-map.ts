@@ -1,27 +1,7 @@
 /**
- * SColl.flatMap method handler — Tier-3 phase 2h-f.
- *
- * sigma-rust:
- *   ergotree-ir/src/types/scoll.rs:82-100   — method descriptor (id 15, V0+)
- *   ergotree-interpreter/src/eval/scoll.rs:52-136 — flatmap_eval
- *
- * Cost: Pattern B — addPerItemCost(60, 10, 8, n) AFTER all guards, BEFORE loop.
- * No per-iter cost (unlike MapColl/Filter Mixed pattern).
- *
- * Lambda body restriction (scoll.rs:78-84): when the runtime closure body is
- * a MethodCall, its args MUST be empty (property-call style). Allowed:
- * xs.flatMap(x => x.indices). NOT allowed: xs.flatMap(x => x.indexOf(5, 0)).
- * We check the RUNTIME closure.body, not the MIR-node mc.args[0].body, so the
- * restriction fires correctly for ValUse-source lambdas too.
- *
- * R3 divergences from sigma-rust (documented in facts/ergoscript-eval.md):
- *   (a) Elem-type check uses MIR-node lambda's static arg type — skipped when
- *       the lambda Expr is not an inline FuncValue (Closure SValue has no
- *       argTpes). Mirrors coll-map.ts:94-108 convention.
- *   (b) Output elem type from exprTpe(closure.body, ctx.treeVersion ?? 0) — returns SAny for
- *       PropertyCall/MethodCall body (SMethod resolver not yet online).
- *       Handler tolerates SAny pre-loop, refines from itemRes.elem on first
- *       iter. Empty input returns Coll[SAny].
+ * SColl.flatMap (methods.scala:982-1010). Each invocation charges for binding
+ * the lambda argument. The output-length charge follows collection construction
+ * (CErgoTreeEvaluator.scala:399-420).
  */
 
 import type { MethodCall, SType, SValue } from '../mir/types'
@@ -34,26 +14,23 @@ import { assertArgTypeResolved } from './_lambda'
 import { assertCheckedNode, assertCheckedValue } from './_check-type'
 import { exprTpe } from '../mir/expr-tpe'
 import { sTypeEquals, hasSAny } from '../mir/stype-helpers'
-import { dataItemType, flatMapped, empty } from './_coll'
+import { dataItemType, flatMapped, empty, type CollValue } from './_coll'
 
-// Pattern B outer cost: add_per_item_jit_cost(base=60, per_chunk=10, chunk_size=8, n)
-// Source: scoll.rs:126
+// FlatMapMethod_CostKind (methods.scala:980).
 const FLATMAP_OUTER_BASE = 60
 const FLATMAP_OUTER_PER_CHUNK = 10
 const FLATMAP_OUTER_CHUNK_SIZE = 8
 
 /**
- * Evaluate a `SColl.flatMap` method call.
+ * Evaluate a `SColl.flatMap` method call (methods.scala:1000-1010).
  *
  * @throws EvalError `'coll-input-not-coll'` if obj does not evaluate to Coll.
- * @throws EvalError `'lambda-not-callable'` if args.length !== 1, or closure
- *         is not a Lambda, or closure.argIds.length !== 1, or the body
- *         restriction fires (MethodCall body with non-empty args).
+ * @throws EvalError `'lambda-not-callable'` if the method or lambda arity is invalid.
  * @throws EvalError `'coll-elem-tpe-mismatch'` if mc.args[0] is FuncValue and
- *         its arg tpe differs from input.elem (R3(a) skip otherwise).
- * @throws EvalError `'lambda-result-type-mismatch'` if exprTpe(closure.body, ctx.treeVersion ?? 0)
- *         is neither SColl nor SAny, or itemRes is not Coll, or sub-coll
- *         elem mismatch (when outElem is concrete post-refinement).
+ *         its arg tpe differs from input.elem (skipped for non-FuncValue lambdas).
+ * @throws EvalError `'lambda-result-type-mismatch'` if the body has an
+ *         incompatible static type or an invocation returns a non-collection.
+ * @throws EvalError `'coll-length-limit-exceeded'` if construction exceeds the limit.
  * @throws EvalError `'cost-limit-exceeded'` if the outer cost charge trips it.
  */
 export function evalSCollFlatMap(
@@ -88,11 +65,7 @@ export function evalSCollFlatMap(
     )
   }
 
-  // 4. (JVM parity: SColl.flatMap has no restriction on MethodCall lambda bodies
-  //    with arguments; the prior sigma-rust scoll.rs:78-84 restriction was a
-  //    divergence from JVM methods.scala:1012-1020.)
-
-  // 5. Elem-type check.
+  // 4. Elem-type check.
   //    Static check via mc.args[0] when it's a FuncValue MIR node; skipped
   //    for ValUse-source lambdas because the runtime Closure SValue does not
   //    carry argTpes (mir/types.ts:149-156). Mirrors coll-map.ts.
@@ -117,7 +90,7 @@ export function evalSCollFlatMap(
     }
   }
 
-  // 7. Determine initial output elem type. Three branches:
+  // 5. Determine initial output elem type. Three branches:
   //    - SColl body type → use bodyTpe.elem (concrete path; JVM
   //      `methods.scala:1005` reads `mc.tpe.asInstanceOf[SCollection[_]].elemType`)
   //    - SAny body type  → set outElem = SAny pre-loop; refine from the first part
@@ -137,7 +110,7 @@ export function evalSCollFlatMap(
     )
   }
 
-  // 8. Loop: per-item env-extend + body eval + per-part collect.
+  // 6. Loop: per-item env-extend + body eval + per-part collect.
   //    sigma-rust scoll.rs:127-135 — collect::<Result<Vec<Value>, _>>() then from_vec_vec.
   //    Each per-element body result is one PART (handed to `flatMapped`): the
   //    collection module reads each part's length and class to decide what
@@ -150,7 +123,7 @@ export function evalSCollFlatMap(
   //    (`core/shared/src/main/scala/sigma/ast/values.scala:1080`,
   //    `core/shared/src/main/scala/sigma/ast/SType.scala:187-213`).
   const argId = closure.argIds[0]!
-  const parts: SValue[] = []
+  const parts: CollValue[] = []
   for (const item of inputColl.items) {
     // Reject applying a lambda whose arg type is an unresolved type var (the JVM's
     // "Unknown type T" throw at stypeToRType, Evaluation.scala:54-55). Per-element,
@@ -183,15 +156,6 @@ export function evalSCollFlatMap(
     parts.push(itemRes)
   }
 
-  const totalOutLen = parts.reduce((n, p) => n + (p as { items: SValue[] }).items.length, 0)
-
-  // 9. Outer cost: addPerItemCost(60, 10, 8, OUTPUT length). JVM `flatMap_eval`
-  //    (methods.scala:1004-1008) charges PerItemCost(60,10,8) over `res.length`
-  //    — the flattened OUTPUT length — AFTER running the body evals; sigma-rust
-  //    (scoll.rs:126) and our prior code charged on the INPUT length, a large
-  //    structural under-charge. JVM is canonical (SANTA v5 B2).
-  ctx.addPerItemCost(FLATMAP_OUTER_BASE, FLATMAP_OUTER_PER_CHUNK, FLATMAP_OUTER_CHUNK_SIZE, totalOutLen)
-
   // `SColl.flatMap` (methods.scala:1000-1008) calls `inputV.flatMap(mapperV)` at
   // `mc.tpe` (the call's declared range). On both receiver shapes
   // (`CollOverArray.flatMap` CollsOverArrays.scala:70-73, `PairOfCols.flatMap`
@@ -206,8 +170,12 @@ export function evalSCollFlatMap(
   // carries the unknown class. Every reader by class takes it by the
   // empty-of-the-receiver's-class rule.
   if (obj.kind !== 'Coll') throw new Error('unreachable: extractCollItems would have thrown')
-  if (parts.length === 0 && hasSAny(outElem)) {
-    return empty(outElem)
-  }
-  return flatMapped(obj, outElem, parts as (SValue & { kind: 'Coll' })[])
+  const result = parts.length === 0 && hasSAny(outElem)
+    ? empty(outElem)
+    : flatMapped(obj, outElem, parts)
+
+  // The evaluator charges for res.length only after the constructor succeeds
+  // (methods.scala:1004-1008; CErgoTreeEvaluator.scala:399-420).
+  ctx.addPerItemCost(FLATMAP_OUTER_BASE, FLATMAP_OUTER_PER_CHUNK, FLATMAP_OUTER_CHUNK_SIZE, result.items.length)
+  return result
 }

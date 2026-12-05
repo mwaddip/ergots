@@ -92,6 +92,8 @@ function numericV6Signatures(): Array<[string, MethodSignature]> {
  * substitution engine (`mir/type-unify.ts`). Grows by descriptor-addition.
  */
 const METHOD_SIGNATURES: ReadonlyMap<string, MethodSignature> = new Map<string, MethodSignature>([
+  // Global.xor (methods.scala:1876-1881).
+  [key(106, 2), { tDom: [{ tag: 'SGlobal' }, SCOLL_BYTE, SCOLL_BYTE], tRange: SCOLL_BYTE }],
   // SGroupElement.getEncoded — sgroup_elem.rs:41-50 — SFunc([SGroupElement] → Coll[Byte]).
   [key(7, 2), { tDom: [{ tag: 'SGroupElement' }], tRange: SCOLL_BYTE }],
   // SColl.indices — scoll.rs:123-136 — SFunc([Coll[T]] → Coll[Int]); tRange closed (no T).

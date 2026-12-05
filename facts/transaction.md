@@ -426,6 +426,13 @@ c. **Script path**: `boxTreeOf(selfBox.ergoTreeBytes)` → `buildInputContext(�
 
 **`cost-limit-exceeded`** (as `TxValidationError`) — when the init cost alone exceeds `maxBlockCost`, OR when the per-input block accumulator (eval + crypto, or 50 for a storage-rent input) exceeds `maxBlockCost` after an input. A mid-reduction overrun instead surfaces `EvalError('cost-limit-exceeded')` unwrapped (from inside `reduceWith`). All forms mean the transaction is rejected.
 
+A collection length refusal from `reduceWith` propagates as
+`EvalError('coll-length-limit-exceeded')` before signature verification. An
+input with an oversized collection producer therefore fails script validation
+(`ErgoTransaction.scala:138` at node 6.0.8, `Interpreter.scala:203-229` at
+sigma-state 6.0.7, and SANTA `transaction/v5/authored/collection-length-limit.json`
+and `transaction/v6/authored/collection-length-limit.json` at `889e518`).
+
 ## Box id computation
 
 `computeBoxId(box: ErgoBox): Uint8Array` — internal only, not exported.

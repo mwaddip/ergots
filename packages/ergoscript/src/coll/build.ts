@@ -16,13 +16,24 @@ import {
   arrayClassOf,
   CollArrayStore,
   CollClassCast,
+  CollLengthLimit,
   dataClass,
   dataItemType,
+  MAX_ARRAY_LENGTH,
   runtimeClassOf,
   type ArrayClass,
   type CollClass,
   type CollValue,
 } from './class'
+
+/** The size invariant of the JVM array-backed collection (CollsOverArrays.scala:11-17). */
+function requireCollLength(length: number): void {
+  if (length > MAX_ARRAY_LENGTH) {
+    throw new CollLengthLimit(
+      `Cannot create collection with size ${length} greater than ${MAX_ARRAY_LENGTH}`,
+    )
+  }
+}
 
 /**
  * `CollOverArrayBuilder.fromArray` (:226-233). A pair item type routes to
@@ -49,6 +60,7 @@ export function fromArray(elem: SType, items: SValue[], specialised: boolean): C
     return { kind: 'Coll', elem, items, cls: boxedPairsClass(a, b, items) }
   }
   const array = arrayClassOf(elem)
+  requireCollLength(items.length)
   return {
     kind: 'Coll',
     elem,
@@ -99,6 +111,7 @@ function sideClass(sideElem: SType, sideArray: ArrayClass, sideItems: SValue[]):
     const [a, b] = sideElem.items as [SType, SType]
     return boxedPairsClass(a, b, sideItems)
   }
+  requireCollLength(sideItems.length)
   return { shape: 'array', specialised: false, array: sideArray }
 }
 
@@ -211,6 +224,7 @@ function storeComponent(array: ArrayClass, item: SValue): void {
  * as `PairOfCols.map` (:322), which drops the pair shape.
  */
 export function collOverArray(elem: SType, items: SValue[]): CollValue {
+  requireCollLength(items.length)
   return {
     kind: 'Coll',
     elem,
@@ -222,9 +236,11 @@ export function collOverArray(elem: SType, items: SValue[]): CollValue {
 /**
  * `Colls.fromArray(Array[Byte])` (specialised) or the same bytes seen as a
  * plain byte collection (`Array[Byte].toColl`). Sign-extends each byte: the
- * JVM's `Byte` is signed, so a wire `0xFF` reads as `-1`.
+ * JVM's `Byte` is signed, so a wire `0xFF` reads as `-1`. Both shapes enforce
+ * the array-backed constructor limit (CollsOverArrays.scala:11-17,226-233).
  */
 export function byteColl(bytes: Uint8Array, specialised: boolean): CollValue {
+  requireCollLength(bytes.length)
   const items: SValue[] = new Array(bytes.length)
   for (let i = 0; i < bytes.length; i++) {
     const b = bytes[i]!

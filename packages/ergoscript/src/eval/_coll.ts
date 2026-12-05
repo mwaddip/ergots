@@ -21,6 +21,9 @@
  *     `ArrayStoreException` from an array store a collection operation
  *     refuses (`CollsOverArrays.scala:48-57` and the updated / updateMany /
  *     patch readers).
+ *   - `CollLengthLimit` → `EvalError('coll-length-limit-exceeded')`. The JVM's
+ *     `CollOverArray` constructor `require(toArray.length <= MaxArrayLength)`
+ *     (`CollsOverArrays.scala:11-17`, `package.scala:7`: 100,000 items).
  *
  * This facade keeps the evaluator-to-module boundary free of plain `Error`s.
  */
@@ -61,15 +64,18 @@ import {
 } from '../coll'
 import { EvalError } from './eval-context'
 
+export { MAX_ARRAY_LENGTH } from '../coll'
+
 export type CollClass = _CollClass
 export type CollValue = _CollValue
 
 /**
- * Run `fn` and translate the collection module's three typed refusals into
+ * Run `fn` and translate the collection module's four typed refusals into
  * their `EvalError` codes: `CollTypeRefused` →
  * `EvalError('unsupported-value-type')`, `CollClassCast` →
  * `EvalError('coll-class-cast')`, `CollArrayStore` →
- * `EvalError('coll-array-store')`. Every other error passes through.
+ * `EvalError('coll-array-store')`, `CollLengthLimit` →
+ * `EvalError('coll-length-limit-exceeded')`. Every other error passes through.
  */
 function guard<T>(fn: () => T): T {
   try {
@@ -106,9 +112,9 @@ export function collOverArray(elem: SType, items: SValue[]): CollValue {
   return guard(() => _collOverArray(elem, items))
 }
 
-/** `Colls.fromArray(Array[Byte])` / `Array[Byte].toColl`. */
+/** `Colls.fromArray(Array[Byte])` / `Array[Byte].toColl` (CollsOverArrays.scala:11-17,226-233). */
 export function byteColl(bytes: Uint8Array, specialised: boolean): CollValue {
-  return _byteColl(bytes, specialised)
+  return guard(() => _byteColl(bytes, specialised))
 }
 
 /** An empty collection of the unknown class (`coll/build.ts` `empty`). Used

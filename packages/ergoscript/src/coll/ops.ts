@@ -198,6 +198,37 @@ export function mapped(c: CollValue, tRange: SType, items: SValue[]): CollValue 
 export function flatMapped(c: CollValue, tRange: SType, parts: CollValue[]): CollValue {
   void c // the two shapes of the JVM method produce the same class rule
   const resultArray = arrayClassOf(tRange)
+  let totalLength = 0
+  for (const part of parts) {
+    totalLength += part.items.length
+  }
+  if (totalLength > MAX_ARRAY_LENGTH) {
+    // Check item stores across distinct non-empty parts without allocating
+    // > MAX_ARRAY_LENGTH items, preserving JVM store-before-limit precedence
+    // (CollsOverArrays.scala:205-215, Colls.scala:349-350).
+    if (resultArray !== 'Unit') {
+      const checked = new Set<CollValue>()
+      const isPairRange = tRange.tag === 'STuple' && tRange.items.length === 2
+      for (const part of parts) {
+        if (part.items.length === 0 || checked.has(part)) continue
+        checked.add(part)
+        for (const item of part.items) {
+          storeIntoArray(resultArray, item, 'astore')
+        }
+      }
+      if (isPairRange) {
+        const [a, b] = tRange.items as [SType, SType]
+        const distinctItems: SValue[] = []
+        for (const part of checked) {
+          for (const item of part.items) distinctItems.push(item)
+        }
+        checkOversizedPairItems(a, b, distinctItems, totalLength)
+      }
+    }
+    throw new CollLengthLimit(
+      `Cannot create collection with size ${totalLength} greater than ${MAX_ARRAY_LENGTH}`,
+    )
+  }
   const outItems: SValue[] = []
   if (resultArray === 'Unit') {
     // `ArrayBuilder.ofUnit.++=` counts items and fills with units (scala-library
@@ -215,6 +246,40 @@ export function flatMapped(c: CollValue, tRange: SType, parts: CollValue[]): Col
     }
   }
   return fromArray(tRange, outItems, false)
+}
+
+/**
+ * Mirror `fromBoxedPairs` (`CollsOverArrays.scala:205-215`) and
+ * `pairCollFromArrays` (`Colls.scala:349-350`) when `flatMapped` exceeds
+ * `MAX_ARRAY_LENGTH`: store every top-level pair's two components first, then
+ * descend the left side only and throw `CollLengthLimit` at its first non-pair
+ * leaf before the right side is constructed.
+ */
+function checkOversizedPairItems(
+  a: SType,
+  b: SType,
+  items: SValue[],
+  totalLength: number,
+): never {
+  const lsArray = arrayClassOf(a)
+  const rsArray = arrayClassOf(b)
+  const leftIsPair = a.tag === 'STuple' && a.items.length === 2
+  const leftItems: SValue[] = []
+  for (const item of items) {
+    if (item.kind !== 'Tuple' || item.items.length !== 2) {
+      throw new CollArrayStore(`Array[Tuple2].store: item of kind ${item.kind} is no pair`)
+    }
+    const [left, right] = item.items as [SValue, SValue]
+    storeIntoArray(lsArray, left, 'astore')
+    storeIntoArray(rsArray, right, 'astore')
+    if (leftIsPair) leftItems.push(left)
+  }
+  if (leftIsPair) {
+    checkOversizedPairItems(a.items[0]!, a.items[1]!, leftItems, totalLength)
+  }
+  throw new CollLengthLimit(
+    `Cannot create collection with size ${totalLength} greater than ${MAX_ARRAY_LENGTH}`,
+  )
 }
 
 /**
