@@ -14,7 +14,7 @@ import { Env } from '../../src/eval/env'
 import { makeContext } from '../../src/eval/eval-context'
 import type { EvalOpts } from '../../src/eval/eval-context'
 import { evaluateWith } from '../../src/eval/evaluate'
-import { methodSignature, resolveReturnTpe } from '../../src/mir/method-signatures'
+import { methodSignature, resolveMethodCallType } from '../../src/mir/method-signatures'
 import { NOTYPE_JVM, SANY_JVM } from '../../src/mir/types'
 import type { Expr, ParsedErgoTree } from '../../src/mir/types'
 import { serializeTree } from '../../src/wire/ergo-tree'
@@ -674,34 +674,33 @@ describe('MethodCall receiver checks and unresolved type-variable preservation',
   const collInt = { tag: 'SColl' as const, elem: { tag: 'SInt' as const } }
 
   it('preserves unresolved IV on SCollection.apply (12:10) with a Byte index', () => {
-    expect(resolveReturnTpe(methodSignature(12, 10)!, collInt, [{ tag: 'SByte' }], {}))
+    expect(resolveMethodCallType(methodSignature(12, 10)!, collInt, [{ tag: 'SByte' }], {}))
       .toEqual({ tag: 'STypeVar', name: 'IV' })
   })
 
   it('preserves unresolved IV on SCollection.apply (12:10) with a JVM SAny receiver', () => {
-    expect(resolveReturnTpe(methodSignature(12, 10)!, SANY_JVM, [{ tag: 'SInt' }], {}))
+    expect(resolveMethodCallType(methodSignature(12, 10)!, SANY_JVM, [{ tag: 'SInt' }], {}))
       .toEqual({ tag: 'STypeVar', name: 'IV' })
   })
 
   it('preserves unresolved Option[IV] on SCollection.get (12:33) with a Byte index', () => {
-    expect(resolveReturnTpe(methodSignature(12, 33)!, collInt, [{ tag: 'SByte' }], {}))
+    expect(resolveMethodCallType(methodSignature(12, 33)!, collInt, [{ tag: 'SByte' }], {}))
       .toEqual({ tag: 'SOption', elem: { tag: 'STypeVar', name: 'IV' } })
   })
 
   it('preserves unresolved Coll[IV] on SCollection.patch (12:19) with a Byte index', () => {
-    expect(resolveReturnTpe(methodSignature(12, 19)!, collInt, [{ tag: 'SByte' }, collInt, { tag: 'SInt' }], {}))
+    expect(resolveMethodCallType(methodSignature(12, 19)!, collInt, [{ tag: 'SByte' }, collInt, { tag: 'SInt' }], {}))
       .toEqual({ tag: 'SColl', elem: { tag: 'STypeVar', name: 'IV' } })
   })
 
   it('preserves unresolved Coll[IV] on SCollection.updated (12:20) with a Short index', () => {
-    expect(resolveReturnTpe(methodSignature(12, 20)!, collInt, [{ tag: 'SShort' }, { tag: 'SInt' }], {}))
+    expect(resolveMethodCallType(methodSignature(12, 20)!, collInt, [{ tag: 'SShort' }, { tag: 'SInt' }], {}))
       .toEqual({ tag: 'SColl', elem: { tag: 'STypeVar', name: 'IV' } })
   })
 
-  it('falls back to ergots own SAny when an operand carries ergots own SAny stand-in', () => {
+  it('keeps unspecialized IV when receiver cannot bind IV (SMethod.specializeFor)', () => {
     const ownSAny = { tag: 'SAny' as const }
-    const res = resolveReturnTpe(methodSignature(12, 10)!, ownSAny, [{ tag: 'SInt' }], {})
-    expect(res.tag).toBe('SAny')
-    expect(res).not.toBe(SANY_JVM)
+    expect(resolveMethodCallType(methodSignature(12, 10)!, ownSAny, [{ tag: 'SInt' }], {}))
+      .toEqual({ tag: 'STypeVar', name: 'IV' })
   })
 })
