@@ -1,42 +1,17 @@
 /**
- * Exponentiate eval arm — Pattern A, Fixed(900).
+ * Exponentiate eval arm — Fixed(900).
  *
- * Source: ergotree-interpreter/src/eval/exponentiate.rs:13-33
- *         ergo-chain-types/src/ec_point.rs:111-119 (exponentiate — identity short-circuit)
- *         ergotree-ir/src/sigma_protocol/dlog_group.rs:60-64 (bigint256_to_scalar = mod n)
+ * JVM sources (sigma-state 6.0.7): `trees.scala:1028-1046`,
+ * `methods.scala:647-654`, `CGroupElement.scala:27-28`, and
+ * `Platform.scala:105-111`.
  *
- * Scalar multiplication on secp256k1: result = base^exponent (multiplicative
- * notation) = exponent · base on the underlying curve. The exponent is
- * BigInt256 (signed i256-range); sigma-rust reduces it mod n via
- * `UnsignedBigInt::from_signed_mod(bi, order())`, which lifts negative
- * values back into [0, n) by adding n. Our `pointMul(p, k)` adapter mirrors
- * with `((k % groupOrder) + groupOrder) % groupOrder`.
+ * Scalar multiplication on secp256k1 consumes the existing BigInt, including
+ * a wide value produced below tree version 3. `expPoint` reduces the scalar
+ * modulo the group order and short-circuits on the identity base point
+ * (returning 33 zero bytes) before delegating to `@noble/curves`.
  *
- * Cost ordering (Pattern A): cost charged BEFORE eval-children, so shape-
- * mismatch throws have the full Fixed(900) already deducted. The cost is
- * fixed regardless of exponent magnitude — sigma-rust does NOT scale by
- * bit-length.
- *
- * **Identity-base guard.** Mirrors sigma-rust `ec_point.rs:113-118`
- * (explicit short-circuit for identity bases). See `crypto/secp256k1.ts`
- * `expPoint` docstring for the full rationale: the guard is defense-in-depth
- * pinning uncontracted @noble/curves behavior, not protection against UB.
- * Validation: oracle fixture `exp_identity_k` asserts 33-zero-bytes output
- * for `identity^nonzero_k`. Since v6 P7a the guard lives in `expPoint`,
- * shared with `SGroupElement.expUnsigned` (7:6).
- *
- * Build-time type guard: `Exponentiate::new` (sigma-rust
- * `ergotree-ir/src/mir/exponentiate.rs:27-39`) enforces
- * `(SGroupElement, SBigInt)` operands at construction, so non-GroupElement /
- * non-BigInt inputs cannot be serialized via the standard path. The TS-side
- * `'group-op-input-not-group-element'` / `'predef-input-not-bigint'`
- * assertions are defensive against `ConstantPlaceholder` injection or hand-
- * crafted MIR (multiply_group / decode_point precedent).
- *
- * Identity encoding convention: `decodePoint` / `encodePoint` honor the
- * Ergo 33-zero-byte identity encoding. The guard returns a freshly-allocated
- * 33-zero-byte Uint8Array to match sigma-rust's `EcPoint::scorex_serialize`
- * at `ec_point.rs:127-137`.
+ * Ergots charges Fixed(900) before evaluating the two children; the success
+ * total matches `trees.scala:1038`.
  */
 
 import type { Exponentiate, SValue } from '../mir/types'

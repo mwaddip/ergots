@@ -1,13 +1,11 @@
 /**
  * BinOp.Arith family — Plus, Minus, Multiply, Divide, Max, Min, Modulo.
  *
- * Sigma-rust ref: ergotree-interpreter/src/eval/bin_op.rs (Arith arm at lines
- * 184-218 in the Evaluable impl for BinOp).
- *
- * All ops compute in bigint internally for uniform overflow checking.
- * Max/Min cannot overflow (no range check needed).
- * Divide/Modulo throw 'arith-divide-by-zero' when the right operand is zero,
- * checked BEFORE performing the operation.
+ * JVM dispatch and costs: trees.scala:722-736,746-848,861-869.
+ * Addition, subtraction and multiplication check the BigInt result in every
+ * tree version (CBigInt.scala:39-43). Division and modulo use the constructor's
+ * tree-version gate (CBigInt.scala:18-20,45-47). Min and max select an operand
+ * via ExactOrdering (trees.scala:823-839, BigIntegerOps.scala:127).
  *
  * Cost is per-op AND per-type (is_bigint derived from left operand). Charged
  * after both operands are evaluated and after the `ArithOp.impls` lookup on
@@ -15,28 +13,13 @@
  * then calls `companion.eval`, which does `impls(tpe.typeCode)` before
  * `addCost` at `data/shared/src/main/scala/sigma/ast/trees.scala:722-728, :734-736`).
  *
- * Per sigma-rust bin_op.rs:194-203:
+ * JIT costs (trees.scala:746-848):
  *   Plus/Minus:              15 (non-bigint) / 20 (bigint)
  *   Multiply/Divide/Modulo:  15 (non-bigint) / 25 (bigint)
  *   Max/Min:                  5 (non-bigint) / 10 (bigint)
  *
- * Signed ranges (is_bigint matches only SValue kind 'BigInt'; there is no
- * separate UnsignedBigInt in this TS implementation, matching our v5/v6
- * support scope):
- *   Byte:   [-2^7,   2^7  - 1]
- *   Short:  [-2^15,  2^15 - 1]
- *   Int:    [-2^31,  2^31 - 1]
- *   Long:   [-2^63,  2^63 - 1]
- *   BigInt: [-2^255, 2^255 - 1]
- *
- * Arithmetic is computed in bigint and then range-checked; throws
- * 'arith-overflow' on violation. Narrow back to number for Byte/Short/Int
- * before constructing the return SValue (via bigIntToValue from _numeric.ts).
- *
- * Mirrors sigma-rust's checked_add/sub/mul/div/rem on the per-type native
- * integers; bigint-everywhere is the clean TS equivalent of that per-type
- * dispatch. JS BigInt `/` truncates toward zero, matching Rust's signed integer
- * checked_div behavior.
+ * Calculations use JS bigint internally. `bigIntToValue` converts Byte, Short
+ * and Int results back to numbers.
  */
 import type { BinOp, SValue, ArithOp } from '../../mir/types'
 import { SANY_JVM, NOTYPE_JVM } from '../../mir/types'
@@ -56,7 +39,7 @@ import {
 import { evalUBIArith } from './_ubi-binop'
 
 // ---------------------------------------------------------------------------
-// Cost table — mirrors sigma-rust bin_op.rs:194-203.
+// Cost table (trees.scala:746-848).
 // ---------------------------------------------------------------------------
 
 function arithCost(op: ArithOp, isBigInt: boolean): number {
@@ -123,6 +106,7 @@ export function evalArithOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
   // Guard: dispatch in bin-op.ts ensures this, but be explicit for debuggability.
   if (e.op.kind !== 'Arith') throw new Error('evalArithOp: wrong kind')
   const op: ArithOp = e.op.op
+  const treeVersion = ctx.treeVersion ?? 0
 
   // Step 1: eval left operand (`trees.scala:722`).
   const lv = evalExpr(e.left, env, ctx)
@@ -137,7 +121,7 @@ export function evalArithOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
   // operand, refusing a left typed as the JVM's `SAny` or `NoType` before
   // the node's cost is added, whatever the left's runtime kind (UBI
   // included). See `assertArithImplForLeftType` above.
-  assertArithImplForLeftType(e, ctx.treeVersion ?? 0)
+  assertArithImplForLeftType(e, treeVersion)
 
   // Step 4a: UBI is not in `isNumeric` (`eval/bin-op/_numeric.ts`), so an
   // UBI left value routes locally. Both operands must be UBI; the cost is
@@ -187,7 +171,7 @@ export function evalArithOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
   // numeric (checked above), so a differing kind here is mismatched-numeric.
   let kind = lv.kind
   if (lv.kind !== rv.kind) {
-    if ((ctx.treeVersion ?? 0) >= 3) {
+    if (treeVersion >= 3) {
       throw new EvalError(
         `BinOp.Arith.${op}: operand kind mismatch — left is '${lv.kind}', right is '${rv.kind}'`,
         'bin-op-kind-mismatch',
@@ -205,6 +189,9 @@ export function evalArithOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
 
   const a = valueToBigInt(lv)
   const b = valueToBigInt(rv)
+  // BigInt division and modulo construct CBigInt directly (CBigInt.scala:45-47);
+  // fixed-width kinds check every result.
+  const checkDivisionResult = kind !== 'BigInt' || treeVersion >= 3
 
   let result: bigint
   switch (op) {
@@ -224,39 +211,26 @@ export function evalArithOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
       break
 
     case 'Divide':
-      // Checked before compute — sigma-rust checked_div returns None for b==0.
       if (b === 0n) {
         throw new EvalError(
           `BinOp.Arith.Divide: divide by zero`,
           'arith-divide-by-zero',
         )
       }
-      // JS BigInt `/` truncates toward zero — same as Rust i8/i16/i32/i64
-      // signed checked_div. BigInt256 MIN / -1 overflows (result would be
-      // 2^255, outside the [-2^255, 2^255-1] range); checkRange catches it.
+      // BigInteger.divide and JS bigint division both truncate toward zero.
       result = a / b
-      checkRange(result, kind, 'arith-overflow')
+      if (checkDivisionResult) checkRange(result, kind, 'arith-overflow')
       break
 
     case 'Modulo':
-      // Checked before compute — sigma-rust checked_rem returns None for b==0.
       if (b === 0n) {
         throw new EvalError(
           `BinOp.Arith.Modulo: modulo by zero`,
           'arith-divide-by-zero',
         )
       }
-      // Per-type dispatch (sigma-rust bin_op.rs:328-336):
-      //   Byte/Short/Int/Long → Rust-stdlib `checked_rem` (truncate-toward-zero
-      //     signed remainder). JS BigInt `%` matches: result is always in
-      //     [-(|b|-1), |b|-1], so checkRange for native int kinds is safe.
-      //   BigInt → BigInt256::checked_rem normalizes to JVM-mod semantics
-      //     (bigint256.rs:207-222): negative divisor rejected (Scala BigInt
-      //     rule), and a negative Rust remainder gets `+ b` added to land in
-      //     [0, |b|-1] matching `java.math.BigInteger.mod()`. Mainnet h=670,557
-      //     exercised the negative-dividend path; raw `%` mis-evaluated a
-      //     `byteArrayToBigInt(...) % 5 == 2` BinAnd guard, skipping the right
-      //     subtree and undercharging by 52 JIT. Fixed in 2j-b iter-9.
+      // BigInteger.mod requires a positive modulus and returns a nonnegative
+      // value (BigIntegerOps.scala:83-97). Fixed-width types use signed remainder.
       if (kind === 'BigInt') {
         if (b < 0n) {
           throw new EvalError(
@@ -269,16 +243,14 @@ export function evalArithOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
       } else {
         result = a % b
       }
-      checkRange(result, kind, 'arith-overflow')
+      if (checkDivisionResult) checkRange(result, kind, 'arith-overflow')
       break
 
     case 'Max':
-      // sigma-rust: lv_raw.max(rv_raw) — no overflow possible.
       result = a > b ? a : b
       break
 
     case 'Min':
-      // sigma-rust: lv_raw.min(rv_raw) — no overflow possible.
       result = a < b ? a : b
       break
 
