@@ -7,13 +7,13 @@
  * `SOption`, `STuple`, `SFunc`, `STypeVar`) and by identity for its case objects, so its `NoType`
  * never equals its `SAny` (core/.../sigma/ast/SType.scala:278, 626). ergots models those two as the
  * frozen objects `SANY_JVM` and `NOTYPE_JVM` (mir/types.ts). Any other `{ tag: 'SAny' }` is ergots'
- * own: a type its method typing could not resolve, whose JVM type is unknown (residual 1).
+ * own, arising only for caller-built calls outside the 199-pair method catalog.
  */
 
 import type { SType } from './types'
 import { NOTYPE_JVM, SANY_JVM } from './types'
 
-/** An `SAny` that is neither the JVM's `SAny` nor its `NoType`: ergots' own unresolved type (residual 1). */
+/** An `SAny` that is neither the JVM's `SAny` nor its `NoType` (caller-built calls outside the catalog). */
 export function isOwnSAny(t: SType): boolean {
   return t.tag === 'SAny' && t !== SANY_JVM && t !== NOTYPE_JVM
 }

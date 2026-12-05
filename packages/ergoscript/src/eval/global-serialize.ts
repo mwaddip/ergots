@@ -14,13 +14,13 @@
  * that static type whenever it carries the information the writer reads; the
  * value-derived type (through `sValueType`) is the fallback only where the
  * static type holds ergots' own `SAny` at any depth — a fresh
- * `{ tag: 'SAny' }` object the method typing builds for a method the signature
- * catalog does not resolve (residual 1 of `facts/ergoscript-wire.md`); there
- * the concrete runtime value carries the elem / value information. The JVM's
- * `SAny` (`SANY_JVM`, told from ergots' own by object identity) and `NoType`
- * (`NOTYPE_JVM`, e.g. from `Apply` on a non-function) stay on the static path:
- * the writer's catch-all refuses them (`CoreDataSerializer.scala:89-91`,
- * `CheckSerializableTypeCode`, wrapped as `'global-serialize-failed'`). A tuple
+ * `{ tag: 'SAny' }` object arising only for caller-built calls outside the
+ * 199-pair catalog; there the concrete runtime value carries the elem / value
+ * information. The JVM's `SAny` (`SANY_JVM`, told from ergots' own by object
+ * identity) and `NoType` (`NOTYPE_JVM`, e.g. from `Apply` on a non-function)
+ * stay on the static path: the writer's catch-all refuses them
+ * (`CoreDataSerializer.scala:89-91`, `CheckSerializableTypeCode`, wrapped as
+ * `'global-serialize-failed'`). A tuple
  * type at any arity on the static path writes through `fromDslTuple`
  * (`Evaluation.scala:91-96`): the pair case takes a `Coll[Any]` whose
  * `tItem == AnyType`, so a two-item `tupleColl` under a pair-typed read
@@ -51,9 +51,8 @@ import { hasOwnSAny } from '../mir/jvm-types'
  * The static type the writer is handed, following the JVM's `serialize_eval`
  * (`sigma/ast/methods.scala:1982`): `mc.args(0).tpe` unless that type holds
  * ergots' own `SAny` at any depth (a `{ tag: 'SAny' }` object that is neither
- * `SANY_JVM` nor `NOTYPE_JVM`; the fresh object the method typing builds for a
- * method the signature catalog does not resolve, residual 1 of
- * `facts/ergoscript-wire.md`), in which case the value-derived type is used:
+ * `SANY_JVM` nor `NOTYPE_JVM`, arising only for caller-built calls outside the
+ * 199-pair catalog), in which case the value-derived type is used:
  * the concrete runtime value carries the information behind ergots' own
  * `SAny`. Both `SANY_JVM` and `NOTYPE_JVM` stay on the static path so the
  * serializer refuses them as the JVM's `CoreDataSerializer` catch-all does.

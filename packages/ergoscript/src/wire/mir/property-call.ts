@@ -20,10 +20,11 @@
  * as `MethodCallSerializer` does (the only difference between the two is the
  * args vector, which PropertyCall omits). `SGlobal.none[T]` (106:10) is the
  * first such method: 0 args, yet a `T` (e.g. `SByte`) follows `obj` on the
- * wire. The (typeId, methodId) → type-var-name lookup is the shared
- * `explicitTypeArgNames` registry (`./explicit-type-args`), the same one the
- * MethodCall path uses. Pairs with no registered names parse/serialize with
- * `explicitTypeArgs: {}` and consume/emit no extra bytes (backward-compatible).
+ * wire. Source: sigma-state v6.0.7 `PropertyCallSerializer.scala:36-45`. The
+ * `(typeId, methodId)` → type-var-name lookup is the shared
+ * `explicitTypeArgNames` lookup (`../../mir/method-signatures`), the same one the
+ * MethodCall path uses. Pairs with no declared explicit type arguments parse and
+ * serialize with `explicitTypeArgs: {}` and consume or emit no extra bytes.
  *
  * The pair is looked up after `obj`, as the JVM's `SMethod.fromIds` looks it
  * up (PropertyCallSerializer.scala:34, `checkJvmMethod` in
@@ -36,7 +37,7 @@
  *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/mir/property_call.rs
  *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/serialization/property_call.rs
  *   ~/projects/sigmastate-interpreter/data/shared/src/main/scala/sigma/serialization/PropertyCallSerializer.scala (JVM oracle for the type-arg tail)
- *   ./explicit-type-args.ts — the shared (typeId, methodId) → type-var registry
+ *   ../../mir/method-signatures.ts — the shared (typeId, methodId) → signature and type-var catalog
  */
 
 import type { PropertyCall, SType, SValue } from '../../mir/types'
@@ -46,7 +47,7 @@ import { parseExpr } from '../parse'
 import { serializeExpr } from '../serialize'
 import { parseSType } from '../parse-stype'
 import { serializeSType } from '../serialize-stype'
-import { explicitTypeArgNames } from './explicit-type-args'
+import { explicitTypeArgNames } from '../../mir/method-signatures'
 import { checkJvmMethod } from '../jvm-method-table'
 
 /**

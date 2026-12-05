@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { serializeTree } from '../../src/wire/ergo-tree'
 import { parseParsedTree as parseTree } from '../_helpers'
 import type { ErgoTree } from '../../src/mir/types'
-import { ExprTpeError } from '../../src/mir/expr-tpe'
+import { ExprTpeError } from '../../src/mir/expr-tpe-error'
 import { ExprParseError } from '../../src/wire/errors'
 
 /**

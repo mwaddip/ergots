@@ -313,13 +313,13 @@ describe('Coll.equals pair-shape rules (CollsOverArrays.scala:142-154,162-176,27
   it('control: costed EQ(X, Ylie) is true@104', () => {
     evalVector('0b1f930c58010204ad0c58010204d9010158950100860204020404860205020404', true, 104)
   })
-  it('control: empty mapped collection with unresolved item type equals Coll[Int]()', () => {
+  it('control: empty mapped collection equals Coll[Int]() at JVM bulk cost 54', () => {
     // Coll[AvlTree]().map(_.keyLength) == Coll[Int]() at tree v0:
-    // ergots' own unresolved SAny passes the item-type check and takes the
-    // recursive per-item path (comparer cost 11, total 47, vs JVM bulk EQ_COA_Int 18).
+    // with 100:3 (SAvlTree.keyLength: SInt) catalogued, the mapped collection has
+    // concrete element type SInt and takes the JVM bulk EQ_COA_Int path (cost 18, total 54).
     const { tree, ctx } = vectorContext('0093ad0c6400d9010164db640372011000')
     expect(evaluateWith(tree, ctx)).toEqual({ kind: 'Boolean', value: true })
-    expect(ctx.jitCost).toBe(47)
+    expect(ctx.jitCost).toBe(54)
   })
   it('collEquals rejects PairOfCols vs CollOverArray below tree v3 and accepts at v3+', () => {
     const pairTpe: SType = { tag: 'STuple', items: [{ tag: 'SInt' }, { tag: 'SInt' }] }

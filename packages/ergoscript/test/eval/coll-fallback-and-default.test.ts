@@ -26,11 +26,10 @@ function reduce(treeHex: string): { verdict: 'reduced'; value: unknown } | { ver
   }
 }
 
-describe('an empty map or flatMap result of an untyped mapper is taken by every reader', () => {
-  // `h.id`'s exprTpe is ergots' own SAny, since SHeader properties have no
-  // signature entry. With empty CONTEXT.headers, the result is empty of
-  // unknown class; `append` on a specialised byte receiver with an unknown
-  // empty operand gives the receiver back.
+describe('empty flatMap over CONTEXT.headers appends onto a specialised byte receiver', () => {
+  // `h.id` (104:1) types as Coll[Byte] via the method catalog. With empty
+  // CONTEXT.headers, the flatMap result is an empty Coll[Byte] and appends
+  // cleanly onto the specialised byte receiver.
   it('`sigmaProp(size(blake2b256(Coll[Byte]()) ++ CONTEXT.headers.flatMap((h: Header) => h.id)) == 32)` at tree v0 reduces', () => {
     const r = reduce('081ad193b1b3cb0e00dc0c0fdb6502fe01d9010168db680172010440')
     expect(r.verdict).toBe('reduced')

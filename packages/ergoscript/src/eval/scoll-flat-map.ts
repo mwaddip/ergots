@@ -94,9 +94,9 @@ export function evalSCollFlatMap(
   //    - SColl body type → use bodyTpe.elem (concrete path; JVM
   //      `methods.scala:1005` reads `mc.tpe.asInstanceOf[SCollection[_]].elemType`)
   //    - SAny body type  → set outElem = SAny pre-loop; refine from the first part
-  //    - other body type → defensive throw: the JVM parse rejects such a tree
-  //      because `flatMap`'s declared range is `Coll[B]`; a well-typed body is
-  //      always `SColl[_]` or `SAny` (ergots' residual for unresolved methods).
+  //    - other body type → defensive throw: `flatMap`'s declared range is
+  //      `Coll[B]`; the JVM parses a non-Coll body and fails at evaluation
+  //      when reading `stypeToRType` (`Evaluation.scala:54-55`).
   const bodyTpe = exprTpe(closure.body, ctx.treeVersion ?? 0)
   let outElem: SType
   if (bodyTpe.tag === 'SColl') {

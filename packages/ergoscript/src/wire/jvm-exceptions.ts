@@ -8,7 +8,7 @@
  * construction"): every `throw` on ergots' parse path against every real cast on the JVM's.
  */
 
-import { ExprTpeError } from '../mir/expr-tpe'
+import { ExprTpeError } from '../mir/expr-tpe-error'
 import { ExprParseError } from './errors'
 
 /**

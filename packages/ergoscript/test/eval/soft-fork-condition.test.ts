@@ -112,18 +112,20 @@ describe('checkSoftForkCondition: the trees whose parse verdict decides', () => 
   })
 })
 
-// `0c04db6501fe` is a v4 tree whose root is CONTEXT.dataInputs. The JVM types the root as a collection, degrades
-// the tree (rule 1001) and so refuses the spend at activated 4 and 127 ("Script has not been recognized due to
-// ValidationException"). ergots types the root as its own unknown type and parses the tree, so its version is 4.
-describe("checkSoftForkCondition: a root of ergots' own unknown type, a known difference (the JVM refuses these spends)", () => {
-  it.each([4, 127])('a v4 tree is accepted unverified at activated %i, where the JVM refuses', (activated) => {
+// `0c04db6501fe` is a v4 tree whose root is CONTEXT.dataInputs. Its static type is Coll[Box], so
+// rule 1001 degrades the sized tree to unparsed (effective version 0), `checkSoftForkCondition`
+// proceeds, and evaluation refuses the unparsed spend at activated 4 and 127.
+describe('checkSoftForkCondition: a sized v4 non-SigmaProp PropertyCall root degrades under rule 1001', () => {
+  it.each([4, 127])('a v4 CONTEXT.dataInputs root degrades and proceeds to unparsed refusal at activated %i', (activated) => {
     const tree = boxTree('0c04db6501fe')
-    expect(isUnparsedTree(tree)).toBe(false)
-    expect(checkSoftForkCondition(tree, activated)).toBe('accept-unverified')
+    expect(isUnparsedTree(tree)).toBe(true)
+    expect(checkSoftForkCondition(tree, activated)).toBe('proceed')
   })
 
-  it('the v3 twin goes on to the reduction at activated 3, as in the JVM', () => {
-    expect(checkSoftForkCondition(boxTree('0b04db6501fe'), 3)).toBe('proceed')
+  it('the v3 twin degrades and proceeds to unparsed refusal at activated 3', () => {
+    const tree = boxTree('0b04db6501fe')
+    expect(isUnparsedTree(tree)).toBe(true)
+    expect(checkSoftForkCondition(tree, 3)).toBe('proceed')
   })
 })
 

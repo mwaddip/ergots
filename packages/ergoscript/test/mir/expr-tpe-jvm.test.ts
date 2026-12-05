@@ -11,7 +11,8 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it, expect } from 'vitest'
-import { exprTpe, ExprTpeError, recordCallType, recordedCallType } from '../../src/mir/expr-tpe'
+import { ExprTpeError } from '../../src/mir/expr-tpe-error'
+import { exprTpe, recordCallType, recordedCallType } from '../../src/mir/expr-tpe'
 import { isOwnSAny } from '../../src/mir/jvm-types'
 import { NOTYPE_JVM, SANY_JVM, isUnparsedTree } from '../../src/mir/types'
 import type { Expr, SType } from '../../src/mir/types'
@@ -96,13 +97,11 @@ describe('arithmetic before v3: the builder upcasts to the wider operand (SigmaB
     for (const v of [1, 2]) expect(exprTpe(e, v)).toEqual(SLONG)
     for (const v of [4, 5, 6, 7]) expect(exprTpe(e, v)).toEqual(SINT)
   })
-  it("Plus(Int 1, CONTEXT.preHeader.timestamp) at v0 is ergots' own SAny (review M4)", () => {
-    // The probe: Coll[Long](Plus(Int 1, timestamp)) parses (00d193b18301059a0402db6903db6503fe0402)
-    // and Coll[Int](the same) fails the item assert: the JVM types it Long, the wider operand's type.
-    // ergots cannot type the timestamp (residual 1), so it cannot know the wider type either.
+  it('Plus(Int 1, CONTEXT.preHeader.timestamp) at v0 widens to SLong and stays SInt at v3', () => {
+    // Coll[Long](Plus(Int 1, timestamp)) parses and Coll[Int](the same) fails the item assert:
+    // CONTEXT.preHeader.timestamp types as SLong from the method catalog.
     expect(hex(treeBytes(inColl(T.Long, Plus(int(1), TS)), 0x00))).toBe('00d193b18301059a0402db6903db6503fe0402')
-    const t = exprTpe(Plus(int(1), TS), 0)
-    expect(isOwnSAny(t)).toBe(true)
+    expect(exprTpe(Plus(int(1), TS), 0)).toEqual(SLONG)
     expect(exprTpe(Plus(int(1), TS), 3)).toEqual(SINT)
   })
   it('a left operand that is not numeric keeps its type, whatever the right one', () => {
@@ -118,13 +117,15 @@ describe('arithmetic before v3: the builder upcasts to the wider operand (SigmaB
     // The probe, decode mode at tree version 0: 9a0101db6903db6503fe (Plus(true, timestamp)) types SBoolean.
     expect(hex(exprBytes(Plus(bool(true), TS)))).toBe('9a0101db6903db6503fe')
     expect(exprTpe(Plus(bool(true), TS), 0)).toEqual({ tag: 'SBoolean' })
-    // An own-SAny left operand is unknown, whatever the right one: the JVM types both of these SLong,
-    // the timestamp's type (the probe, decode mode at version 0: 9adb6903db6503fe0502 and
-    // 9adb6903db6503feb2860204000400040000), which ergots cannot compute (residual 1).
+    // CONTEXT.preHeader.timestamp types as SLong from the method catalog.
     expect(hex(exprBytes(Plus(TS, long(1))))).toBe('9adb6903db6503fe0502')
     expect(hex(exprBytes(Plus(TS, BI)))).toBe('9adb6903db6503feb2860204000400040000')
-    expect(isOwnSAny(exprTpe(Plus(TS, long(1)), 0))).toBe(true)
-    expect(isOwnSAny(exprTpe(Plus(TS, BI), 0))).toBe(true)
+    expect(exprTpe(Plus(TS, long(1)), 0)).toEqual(SLONG)
+    expect(exprTpe(Plus(TS, BI), 0)).toEqual(SLONG)
+    // A caller-built uncatalogued call retains ergots' own SAny.
+    const uncatalogued = PC(12, 200, collInt([1]))
+    expect(isOwnSAny(exprTpe(Plus(uncatalogued, long(1)), 0))).toBe(true)
+    expect(isOwnSAny(exprTpe(Plus(uncatalogued, BI), 0))).toBe(true)
   })
   it('a root Plus(ByIndex(tuple), timestamp) fails rule 1001 as the JVM SAny', () => {
     // The probe: unsized, rejected (SerializerException: a ValidationException of rule 1001 in a
@@ -256,39 +257,29 @@ describe("SelectField: the JVM's signed Byte index (SelectFieldSerializer.scala:
     expect(codeOf(() => exprTpe(SelectField(BI, 0), 0))).toBe('select-field-input-class-cast')
   })
 
-  describe("over ergots' own SAny", () => {
-    // CONTEXT.dataInputs (101:1) is not in ergots' catalog, so ergots types it as its own SAny
-    // (residual 1); the JVM types it Coll[Box]. The JVM rejects an index of 0, or 128 and more,
-    // whatever the input's real type: a ClassCastException for a non-tuple, an
-    // ArrayIndexOutOfBoundsException for any tuple (the probe below).
+  describe('over CONTEXT.dataInputs (Coll[Box]) and caller-built own SAny', () => {
     const DATA_INPUTS = PC(101, 1, Ctx)
+    const UNCATALOGUED = PC(12, 200, collInt([1]))
     /** `{ val v1 = SelectField(CONTEXT.dataInputs, i); sigmaProp(true) }` at v0. */
     const tree = (i: number) => treeBytes(Block([ValDef(1, SelectField(DATA_INPUTS, i))], sp(bool(true))), 0x00)
-    it('an index of 0, or 128 and more, is out of range', () => {
-      for (const i of [0x00, 0x80, 0xc8, 0xff]) {
-        expect(codeOf(() => exprTpe(SelectField(DATA_INPUTS, i), 0))).toBe('select-field-out-of-range')
+    it('CONTEXT.dataInputs fails the tuple cast at every index', () => {
+      for (const i of [0x00, 0x01, 0x7f, 0x80, 0xc8, 0xff]) {
+        expect(codeOf(() => exprTpe(SelectField(DATA_INPUTS, i), 0))).toBe('select-field-input-not-stuple')
       }
     })
-    it('an index of 1 to 127 passes the own SAny through', () => {
-      for (const i of [0x01, 0x7f]) expect(isOwnSAny(exprTpe(SelectField(DATA_INPUTS, i), 0))).toBe(true)
+    it('caller-built own SAny checks signed byte index bounds and passes 1..127 through', () => {
+      for (const i of [0x00, 0x80, 0xc8, 0xff]) {
+        expect(codeOf(() => exprTpe(SelectField(UNCATALOGUED, i), 0))).toBe('select-field-out-of-range')
+      }
+      for (const i of [0x01, 0x7f]) expect(isOwnSAny(exprTpe(SelectField(UNCATALOGUED, i), 0))).toBe(true)
     })
-    it('the ValDef tree at 0x80 and at 0 rejects, as in the JVM', () => {
-      // The probe (tree mode, checkType = true, v0): 00d801d6018cdb6501fe80d10101 and
-      // 00d801d6018cdb6501fe00d10101 each reject with a ClassCastException (SCollectionType cannot be
-      // cast to STuple). SELF.creationInfo (99:6), a pair in the JVM and ergots' own SAny too, rejects
-      // at 0x80 and 0 with ArrayIndexOutOfBoundsException (index -129, -1) and parses at index 1.
+    it('the ValDef tree over CONTEXT.dataInputs rejects at 0x80, 0x00, and 0x7f with select-field-input-not-stuple', () => {
       expect(hex(tree(0x80))).toBe('00d801d6018cdb6501fe80d10101')
-      expect(codeOf(() => parseTree(tree(0x80), { checkType: true }))).toBe('select-field-out-of-range')
-      // The writer refuses index 0, so the probed bytes are given as read. The parse arm makes no index
-      // check (spec §3): the node's own type read, when it is built, rejects them.
+      expect(codeOf(() => parseTree(tree(0x80), { checkType: true }))).toBe('select-field-input-not-stuple')
       const index0 = Uint8Array.from('00d801d6018cdb6501fe00d10101'.match(/../g)!.map((b) => parseInt(b, 16)))
-      expect(codeOf(() => parseTree(index0, { checkType: true }))).toBe('select-field-out-of-range')
-    })
-    it('the ValDef tree at 0x7f parses in ergots only (residual 1)', () => {
-      // The probe rejects 00d801d6018cdb6501fe7fd10101 with a ClassCastException: dataInputs is no
-      // tuple. ergots cannot type dataInputs, so it cannot see that (residual 1, the method catalog).
+      expect(codeOf(() => parseTree(index0, { checkType: true }))).toBe('select-field-input-not-stuple')
       expect(hex(tree(0x7f))).toBe('00d801d6018cdb6501fe7fd10101')
-      expect(isUnparsedTree(parseTree(tree(0x7f), { checkType: true }))).toBe(false)
+      expect(codeOf(() => parseTree(tree(0x7f), { checkType: true }))).toBe('select-field-input-not-stuple')
     })
   })
 })

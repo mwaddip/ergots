@@ -4,9 +4,9 @@
  * expression the probe case was built from, and cite that case.
  *
  * `T.Any` is `SANY_JVM`, the object `parseSType` returns for type code 97, so a tree built here
- * types as the same tree parsed from its bytes. ergots' own `SAny` (a fresh `{ tag: 'SAny' }` from
- * its method typing, residual 1) comes from a call its catalog lacks, such as
- * `PC(105, 3, PC(101, 3, Ctx))`, CONTEXT.preHeader.timestamp, which the JVM types as Long.
+ * types as the same tree parsed from its bytes. ergots' own `SAny` (a fresh `{ tag: 'SAny' }`)
+ * comes only from a caller-built call whose `(typeId, methodId)` is outside the 199-pair JVM
+ * catalog (e.g. `PC(255, 1, Ctx)`).
  *
  * Test-only: not part of the published bundle.
  */

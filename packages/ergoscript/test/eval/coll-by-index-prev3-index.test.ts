@@ -23,7 +23,8 @@ import { Env } from '../../src/eval/env'
 import { makeContext } from '../../src/eval/eval-context'
 import { childrenOf, substituteConstants, substituteDeserialize } from '../../src/eval/_substitute-deserialize'
 import type { EvalContext } from '../../src/eval/eval-context'
-import { ExprTpeError, exprTpe, recordIndexUpcast, recordedIndexUpcast } from '../../src/mir/expr-tpe'
+import { ExprTpeError } from '../../src/mir/expr-tpe-error'
+import { exprTpe, recordIndexUpcast, recordedIndexUpcast } from '../../src/mir/expr-tpe'
 import type { IndexUpcast } from '../../src/mir/expr-tpe'
 import { isOwnSAny } from '../../src/mir/jvm-types'
 import type { ByIndex as ByIndexNode, Expr, FuncValue, ParsedErgoTree, SType, SValue } from '../../src/mir/types'
@@ -443,8 +444,8 @@ describe('an index typed by arithmetic is keyed on the type the builder leaves i
 // 'int' for an Int one, and 'unknown' for ergots' own SAny (residual 1), which keeps the value-kind rule.
 
 describe('an index typed as ergots\' own SAny keeps the value-kind rule', () => {
-  // ergots' own SAny stands for a type the JVM knows and ergots' catalog does not (residual 1), so no probe can say what
-  // the JVM's parse did: the arm widens by the value's kind. These are ergots-only expectations; the premise is asserted.
+  // ergots' own SAny arises only for caller-built MIR outside the 199-pair catalog;
+  // when present, the arm widens by the value's kind. These are ergots-only expectations; the premise is asserted.
   const ownAny: SType = { tag: 'SAny' }
   const anyIndex = OptionGet(GetVar(1, ownAny))
   const INT1: SValue = { kind: 'Int', value: 1 }
@@ -482,24 +483,24 @@ describe('an index typed as ergots\' own SAny keeps the value-kind rule', () => 
 })
 
 describe('the parse records the decision on the ByIndex', () => {
-  // CONTEXT.preHeader.timestamp: ergots' catalog lacks 105:3, so the call types as its own SAny (the JVM: a Long, which
-  // rejects at parse: residual 1, pinned in wire/in-arm-construction.test.ts with these bytes).
   const TS = PC(105, 3, PC(101, 3, Ctx))
   it.each([
     ['a Byte index', 'upcast', one(byte(1)), 0x00, '00d193b210020a0e020100040e'],
     ['a Short index', 'upcast', one(short(1)), 0x00, '00d193b210020a0e030200040e'],
     ['an Int index', 'int', one(int(1)), 0x00, '00d193b210020a0e040200040e'],
     ['a Byte index at v2', 'upcast', one(byte(1)), 0x0a, '0a0cd193b210020a0e020100040e'],
-    [
-      'an index typed as ergots\' own SAny',
-      'unknown',
-      sp(EQ(ByIndex(collInt([1, 2]), Plus(int(1), TS)), int(1))),
-      0x00,
-      '00d193b2100202049a0402db6903db6503fe000402',
-    ],
   ])('%s: recorded as %s', (_name, decision, tree, header, expected) => {
     const parsed = parseParsedTree(probed(tree, header, expected))
     expect(recordedIndexUpcast(firstByIndex(parsed.body)!)).toBe(decision)
+  })
+
+  it('Plus(Int 1, CONTEXT.preHeader.timestamp) types as Long and rejects at parse', () => {
+    const bytes = probed(
+      sp(EQ(ByIndex(collInt([1, 2]), Plus(int(1), TS)), int(1))),
+      0x00,
+      '00d193b2100202049a0402db6903db6503fe000402',
+    )
+    expect(() => parseParsedTree(bytes)).toThrow(/ByIndex index type SLong does not upcast to Int/)
   })
 
   it('from v3 the JVM inserts no Upcast, so nothing is recorded', () => {

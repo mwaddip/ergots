@@ -76,28 +76,30 @@ function arithCost(op: ArithOp, isBigInt: boolean): number {
  * before any cost of the node is added.
  *
  * ergots reads the left operand's static type with `exprTpe` and refuses when
- * it is the object `SANY_JVM` or `NOTYPE_JVM` by identity. ergots' own `SAny`
- * (a fresh `{ tag: 'SAny' }` object the method typing builds, residual 1 of
- * `facts/ergoscript-wire.md`) is a different object and passes: runtime values
- * behind such a type stay concrete and the dispatch proceeds by `isNumeric`
- * on `lv.kind`. The identity check is the same posture as `_check-type.ts`.
+ * it is `SANY_JVM`, `NOTYPE_JVM`, or `STypeVar`. ergots' own `SAny` (a fresh
+ * `{ tag: 'SAny' }` object arising only for caller-built calls outside the
+ * 199-pair catalog) is a different object and passes: runtime values behind
+ * such a type stay concrete and the dispatch proceeds by `isNumeric` on
+ * `lv.kind`. The identity check is the same posture as `_check-type.ts`.
  *
  * This is not a `checkType` site — the JVM's refusal here is through the
  * `impls` map lookup, not through `isValueOfType` — so the arm does NOT call
  * `assertCheckedNode` / `assertCheckedValue`. The code is
  * `'bin-op-not-numeric'`, whose contract sentence in `facts/ergoscript-eval.md`
  * reads "an arithmetic node whose LEFT operand's static type is the JVM's
- * `SAny` or `NoType` — the `ArithOp.impls` lookup has no entry for type code
- * 97 or 0".
+ * `SAny`, `NoType`, or `STypeVar` — the `ArithOp.impls` lookup has no entry
+ * for type code 97, 0, or 103".
  */
 function assertArithImplForLeftType(e: BinOp, treeVersion: number): void {
   const leftTpe = exprTpe(e.left, treeVersion)
-  if (leftTpe.tag === 'STypeVar') {
-    throw new EvalError(`BinOp.Arith: no implementation for type variable ${leftTpe.name}`, 'bin-op-not-numeric')
-  }
-  if (leftTpe === SANY_JVM || leftTpe === NOTYPE_JVM) {
+  if (leftTpe === SANY_JVM || leftTpe === NOTYPE_JVM || leftTpe.tag === 'STypeVar') {
+    const label = leftTpe.tag === 'STypeVar'
+      ? `STypeVar(${leftTpe.name}) (code 103)`
+      : leftTpe === NOTYPE_JVM
+        ? 'NoType (code 0)'
+        : 'SAny (code 97)'
     throw new EvalError(
-      `BinOp.Arith: ArithOp.impls (trees.scala:861-869) has no entry for the left operand's static type ${leftTpe === NOTYPE_JVM ? 'NoType (code 0)' : 'SAny (code 97)'}; the lookup refuses before addCost (trees.scala:734-736)`,
+      `BinOp.Arith: ArithOp.impls (trees.scala:861-869) has no entry for the left operand's static type ${label}; the lookup refuses before addCost (trees.scala:734-736)`,
       'bin-op-not-numeric',
     )
   }
@@ -147,8 +149,8 @@ export function evalArithOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
 
   // Step 4b: validate left is numeric (defensive on the runtime kind; the
   // JVM's dispatch on `left.tpe` ran above and admitted an unlisted static
-  // type only through ergots' own `SAny`, residual 1 of
-  // `facts/ergoscript-wire.md`, where the runtime kind is the ground truth).
+  // type only for caller-built MIR outside the catalog, where ergots' own
+  // `SAny` delegates to the runtime kind).
   if (!isNumeric(lv.kind)) {
     throw new EvalError(
       `BinOp.Arith.${op}: non-numeric left operand kind '${lv.kind}'`,

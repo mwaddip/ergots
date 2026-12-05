@@ -28,7 +28,7 @@ import { ReaderError } from '@ergots/scorex'
 import { parseTree } from '../../src/wire/ergo-tree'
 import { ExprParseError } from '../../src/wire/errors'
 import { isJvmClassCast } from '../../src/wire/jvm-exceptions'
-import { ExprTpeError } from '../../src/mir/expr-tpe'
+import { ExprTpeError } from '../../src/mir/expr-tpe-error'
 import { isUnparsedTree } from '../../src/mir/types'
 import type { ErgoTree, Expr, ParsedErgoTree, SType, SValue } from '../../src/mir/types'
 import { evaluate } from '../../src/eval/evaluate'
@@ -136,10 +136,9 @@ describe('ConcreteCollection: the item assert, after each item and before the ne
     const b = probed('T4b-coll-long-ownsany-item', sp(EQ(SizeOf(Coll(T.Long, [TS])), int(1))), 0x00, '00d193b1830105db6903db6503fe0402')
     expectParsed(parseBox(b))
   })
-  it("T4b-coll-any-ownsany-item: ergots parses Coll[Any](CONTEXT.preHeader.timestamp), which the JVM rejects (AssertionError): residual 1", () => {
-    // ergots cannot type 105:3, so the assert cannot see the JVM's Long (the method catalog, residual 1).
+  it('T4b-coll-any-ownsany-item: Coll[Any](CONTEXT.preHeader.timestamp) rejects as SLong != SAny', () => {
     const b = probed('T4b-coll-any-ownsany-item', sp(EQ(SizeOf(Coll(T.Any, [TS])), int(1))), 0x00, '00d193b1830161db6903db6503fe0402')
-    expectParsed(parseBox(b))
+    expectRejected(parseBox(b), ExprParseError, 'collection-item-type-mismatch')
   })
 
   describe('the assert comes before any later byte, so a sized tree rejects and does not degrade', () => {
@@ -300,10 +299,9 @@ describe('ByIndex: before v3 the index is upcast to Int as it is read (ByIndexSe
       expectRejected(parseBox(probed(name, at(index), 0x00, h)), ExprParseError, 'by-index-index-not-int')
     }
   })
-  it("T4-byindex-v0-ownsany-index: ergots parses an index typed as its own SAny, which the JVM rejects (AssertionError): residual 1", () => {
-    // Plus(Int 1, CONTEXT.preHeader.timestamp) is a Long in the JVM; ergots cannot type 105:3.
+  it('T4-byindex-v0-ownsany-index: Plus(Int 1, CONTEXT.preHeader.timestamp) types as Long and rejects at parse', () => {
     const b = probed('T4-byindex-v0-ownsany-index', at(Plus(int(1), TS)), 0x00, '00d193b2100202049a0402db6903db6503fe000402')
-    expectParsed(parseBox(b))
+    expectRejected(parseBox(b), ExprParseError, 'by-index-index-not-int')
   })
   it("T4b-byindex-order-long-index-then-overflow-default: the check comes before the default, whose read crosses the window (the JVM: AssertionError)", () => {
     const b = probed('T4b-byindex-order-long-index-then-overflow-default', at(long(0), OVERFLOW_INT), 0x08,
@@ -398,17 +396,12 @@ describe('SelectField: the tuple cast, then the index (transformers.scala:294-29
       expect(captureEvalError(() => evaluate(tree)).code).toBe('coll-class-cast')
     })
   })
-  describe("over an input typed as ergots' own SAny, the parse passes an index of 1 to 127: residual 1", () => {
-    // 99:6 (SELF.creationInfo) and 101:1 (CONTEXT.dataInputs) are not in ergots' catalog. The JVM knows
-    // their types and rejects both trees at parse; ergots parses them and fails at eval.
-    const box = { value: 1_000_000n, ergoTreeBytes: fromHex('0008d3'), registers: {}, tokens: [], creationHeight: 0, txId: new Uint8Array(32), index: 0 }
-    it('T4c-sf-creationinfo-index-3: SelectField(SELF.creationInfo, 3) (the JVM: ArrayIndexOutOfBoundsException, index 2)', () => {
-      const tree = parseParsedTree(fromHex('00d1938cdb6306a7030400'))
-      expect(captureEvalError(() => evaluate(tree, { selfBox: box })).code).toBe('select-field-index-out-of-range')
+  describe('catalogued property receivers reject invalid SelectField indices and non-tuple casts at parse', () => {
+    it('T4c-sf-creationinfo-index-3: SelectField(SELF.creationInfo, 3) rejects at parse with select-field-out-of-range', () => {
+      expectRejected(parseBox(fromHex('00d1938cdb6306a7030400')), ExprTpeError, 'select-field-out-of-range')
     })
-    it('T4c-sf-datainputs-index-1: SelectField(CONTEXT.dataInputs, 1) (the JVM: ClassCastException, a Coll is no STuple)', () => {
-      const tree = parseParsedTree(fromHex('00d1938cdb6501fe010400'))
-      expect(captureEvalError(() => evaluate(tree, { selfBox: box, dataInputs: [] })).code).toBe('select-field-input-not-tuple')
+    it('T4c-sf-datainputs-index-1: SelectField(CONTEXT.dataInputs, 1) rejects at parse with select-field-input-not-stuple', () => {
+      expectRejected(parseBox(fromHex('00d1938cdb6501fe010400')), ExprTpeError, 'select-field-input-not-stuple')
     })
   })
   describe('the index is a signed byte: over a 200-item tuple, 0x7f is item 127 and 0xc8 is -57', () => {

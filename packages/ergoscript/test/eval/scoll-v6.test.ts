@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest'
 import { evalMethodCall } from '../../src/eval/method-call'
 import { Env } from '../../src/eval/env'
 import { makeContext, EvalError } from '../../src/eval/eval-context'
-import { methodSignature, resolveReturnTpe } from '../../src/mir/method-signatures'
+import {
+  methodSignature,
+  resolveMethodCallType,
+  resolvePropertyCallType,
+} from '../../src/mir/method-signatures'
 import type { MethodCall as MethodCallExpr, SValue, SType } from '../../src/mir/types'
 import { plainColl } from '../_helpers'
 
@@ -48,7 +52,7 @@ describe('SColl.reverse (12:30)', () => {
   })
   it('static return type resolves to Coll[receiver-elem] (P0 generic)', () => {
     const sig = methodSignature(12, 30)!
-    expect(resolveReturnTpe(sig, { tag: 'SColl', elem: SINT }, [], {})).toEqual({ tag: 'SColl', elem: SINT })
+    expect(resolvePropertyCallType(sig, { tag: 'SColl', elem: SINT }, {})).toEqual({ tag: 'SColl', elem: SINT })
   })
 })
 
@@ -83,7 +87,7 @@ describe('SColl.get (12:33)', () => {
   })
   it('static return type resolves to Option[receiver-elem] (P0 generic)', () => {
     const sig = methodSignature(12, 33)!
-    expect(resolveReturnTpe(sig, { tag: 'SColl', elem: SLONG }, [SINT], {})).toEqual({ tag: 'SOption', elem: SLONG })
+    expect(resolveMethodCallType(sig, { tag: 'SColl', elem: SLONG }, [SINT], {})).toEqual({ tag: 'SOption', elem: SLONG })
   })
 })
 
@@ -131,7 +135,7 @@ describe('SColl.startsWith (12:31)', () => {
     expect(threw?.code).toBe('tree-version-too-low')
   })
   it('static return type is Boolean (closed)', () => {
-    expect(resolveReturnTpe(methodSignature(12, 31)!, { tag: 'SColl', elem: SINT }, [{ tag: 'SColl', elem: SINT }], {})).toEqual({ tag: 'SBoolean' })
+    expect(resolveMethodCallType(methodSignature(12, 31)!, { tag: 'SColl', elem: SINT }, [{ tag: 'SColl', elem: SINT }], {})).toEqual({ tag: 'SBoolean' })
   })
   // SANTA Coll.prefix_suffix_runtime_item_type.json, startswith-left-lies-true#0 / startswith-arg-lies-true#2, 889e518.
   it('a generic Long receiver matches an Int prefix by boxed numeric value', () => {

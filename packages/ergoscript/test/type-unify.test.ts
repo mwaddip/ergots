@@ -4,6 +4,7 @@
  * Spec: docs/specs/2026-06-02-ergoscript-v6-p0-typevar-substitution-engine-design.md
  */
 import { describe, it, expect } from 'vitest'
+import { ExprTpeError } from '../src/mir/expr-tpe-error'
 import { unifyTypes, unifyTypeLists, applySubst } from '../src/mir/type-unify'
 import type { STypeSubst } from '../src/mir/type-unify'
 import type { SType } from '../src/mir/types'
@@ -107,6 +108,14 @@ describe('type-unify — applySubst', () => {
     expect(
       applySubst(func([tv('T')], coll(tv('T')), [{ name: 'T' }]), sub([['T', SLONG]]))
     ).toEqual(func([SLONG], coll(SLONG), []))
+  })
+  it('rejects a non-variable replacement for a nested SFunc type parameter', () => {
+    // SANTA 889e518, vectors/eval/v6/authored/MethodCall.static_type_substitution_v6.json,
+    // entry rows1-getReg-T-Int-Int#0 reaches this JVM package.scala:72-81 rewrite shape.
+    const nested = opt(func([SINT], SINT, [{ name: 'T' }]))
+    expect(() => applySubst(nested, sub([['T', SINT]]))).toThrow(
+      expect.objectContaining({ name: ExprTpeError.name, code: 'type-subst-invalid-tpe-param' })
+    )
   })
   it('leaves a primitive unchanged', () => {
     expect(applySubst(SBYTE, sub([['T', SLONG]]))).toEqual(SBYTE)

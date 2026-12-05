@@ -20,7 +20,7 @@ import { evaluateWith } from '../../src/eval/evaluate'
 import { EvalError, makeContext } from '../../src/eval/eval-context'
 import type { EvalContext } from '../../src/eval/eval-context'
 import { substituteConstants, substituteDeserialize } from '../../src/eval/_substitute-deserialize'
-import { ExprTpeError } from '../../src/mir/expr-tpe'
+import { ExprTpeError } from '../../src/mir/expr-tpe-error'
 import type * as M from '../../src/mir/types'
 import { serializeTree } from '../../src/wire/ergo-tree'
 import { parseSValue } from '../../src/wire/parse-svalue'
@@ -446,7 +446,7 @@ describe('the review witnesses', () => {
     const err = rejected(spend(E1), 'deserialize-parse-failed')
     expect(err.cause).toMatchObject({ code: 'type-prefix-invalid' })
   })
-  it("R4-B1: an uncatalogued default typed as ergots' own SAny, in a Coll[SigmaProp] (probe: ArrayStoreException)", () =>
+  it('R4-B1: a CONTEXT.dataInputs (Coll[Box]) default for a declared SigmaProp in a Coll[SigmaProp] (probe: ArrayStoreException)', () =>
     rejected(spend(R4B1), 'deserialize-tpe-mismatch'))
   it("R4-B2: a class-cast lambda default under NEQ: NEQ's type read of its operand rejects (probe: ClassCastException)", () =>
     typeReadAtEval(spend(R4B2)))
@@ -467,7 +467,7 @@ const byte = (n: number): M.Const => ({ tag: 'Const', tpe: T.Byte, value: { kind
 const SHORT: M.SType = { tag: 'SShort' }
 /** A default whose type read is a class cast: the substitution puts it in untyped. */
 const X = (): M.Filter => Filter(BI)
-/** CONTEXT.preHeader.timestamp: ergots' catalog lacks 105:3, so it types as ergots' own SAny; the JVM's type is Long. */
+/** CONTEXT.preHeader.timestamp (105:3): types as Long via the method catalog. */
 const TS = PC(105, 3, PC(101, 3, Ctx))
 const UPCAST = {
   // The witnesses: the DR is the operand the builder wraps.
@@ -497,9 +497,9 @@ const UPCAST = {
   plusNarrow: treeBytes(dead(GT(Plus(DR(4, T.Int, X()), long(1)), long(0))), 0x00),
   byIndexIntV0: treeBytes(dead(EQ(ByIndex(collInt([1, 2]), DR(4, T.Int, X())), int(1))), 0x00),
   byIndexByteV3: treeBytes(dead(EQ(ByIndex(collInt([1, 2]), DR(4, T.Byte, X())), int(1))), 0x0b),
-  // Residual 1: an operand typed as ergots' own SAny, so ergots cannot tell which operand the builder wrapped.
-  ownSAnyNarrowDR: treeBytes(dead(EQ(TS, DR(4, T.Int, X()))), 0x00),
-  ownSAnySameDR: treeBytes(dead(EQ(TS, DR(4, T.Long, X()))), 0x00),
+  // CONTEXT.preHeader.timestamp types as Long via the method catalog.
+  timestampNarrowDR: treeBytes(dead(EQ(TS, DR(4, T.Int, X()))), 0x00),
+  timestampSameDR: treeBytes(dead(EQ(TS, DR(4, T.Long, X()))), 0x00),
 }
 
 describe("the builder's Upcast at a rebuild (spec §5; the final review, C1)", () => {
@@ -524,8 +524,8 @@ describe("the builder's Upcast at a rebuild (spec §5; the final review, C1)", (
       [UPCAST.plusNarrow, '00d1950100919ad5040401b5b2860204000400040000d90101040101050205000101'],
       [UPCAST.byIndexIntV0, '00d195010093b210020204d5040401b5b2860204000400040000d901010401010004020101'],
       [UPCAST.byIndexByteV3, '0b24d195010093b210020204d5040201b5b2860204000400040000d901010401010004020101'],
-      [UPCAST.ownSAnyNarrowDR, '00d195010093db6903db6503fed5040401b5b2860204000400040000d901010401010101'],
-      [UPCAST.ownSAnySameDR, '00d195010093db6903db6503fed5040501b5b2860204000400040000d901010401010101'],
+      [UPCAST.timestampNarrowDR, '00d195010093db6903db6503fed5040401b5b2860204000400040000d901010401010101'],
+      [UPCAST.timestampSameDR, '00d195010093db6903db6503fed5040501b5b2860204000400040000d901010401010101'],
     ]
     for (const [bytes, probed] of trees) expect(hex(bytes)).toBe(probed)
   })
@@ -561,13 +561,12 @@ describe("the builder's Upcast at a rebuild (spec §5; the final review, C1)", (
       rebuildFailed(spend(UPCAST.plusNarrow), 'filter-input-class-cast'))
     it('v0 ByIndex with an Int DR index: no Upcast, so the index is not read', () => accepted(spend(UPCAST.byIndexIntV0)))
     it('v3 ByIndex with a Byte DR index: no Upcast from v3', () => accepted(spend(UPCAST.byIndexByteV3)))
-    it('v0 EQ of ergots\' own SAny (the JVM: Long) and a Long DR: no Upcast in the JVM, and none read in ergots', () =>
-      accepted(spend(UPCAST.ownSAnySameDR)))
-    // Residual 1: ergots cannot tell which operand the JVM's builder wrapped when one is typed as its own SAny, so it
-    // records 'unknown' and a rebuild reads neither. Here the JVM's type is Long, so it wrapped the Int DR, and its rebuild
-    // rejects (probe: InvocationTargetException <- ClassCastException). Pinned so a fix of residual 1 flips it knowingly.
-    it("v0 EQ of ergots' own SAny (the JVM: Long) and an Int DR: ergots accepts where the JVM rejects (residual 1, a known divergence)", () =>
-      accepted(spend(UPCAST.ownSAnyNarrowDR)))
+    it('v0 EQ of CONTEXT.preHeader.timestamp (Long) and a Long DR: no Upcast', () =>
+      accepted(spend(UPCAST.timestampSameDR)))
+    // CONTEXT.preHeader.timestamp types as Long from the method catalog, so v0 EQ wraps the narrower
+    // Int DR in an Upcast and the rebuild reads the substituted default's type, rejecting as on the JVM.
+    it('v0 EQ of CONTEXT.preHeader.timestamp (Long) and an Int DR: rebuild rejects as on the JVM', () =>
+      rebuildFailed(spend(UPCAST.timestampNarrowDR), 'filter-input-class-cast'))
   })
 })
 

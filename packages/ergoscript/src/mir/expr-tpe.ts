@@ -19,17 +19,13 @@
 import type { BinOp, ByIndex, Expr, MethodCall, PropertyCall, SType, STypeVar } from './types'
 import { NOTYPE_JVM, SANY_JVM } from './types'
 import { isJvmNumeric, isOwnSAny, numericTypeIndex } from './jvm-types'
-import { methodSignature, resolveReturnTpe } from './method-signatures'
+import {
+  methodSignature,
+  resolveMethodCallType,
+  resolvePropertyCallType,
+} from './method-signatures'
 
-export class ExprTpeError extends Error {
-  constructor(
-    message: string,
-    public readonly code: string
-  ) {
-    super(message)
-    this.name = 'ExprTpeError'
-  }
-}
+import { ExprTpeError } from './expr-tpe-error'
 
 /**
  * The type a `MethodCall` or `PropertyCall` was built with. The JVM's `MethodCall.tpe` is a `val`
@@ -265,7 +261,7 @@ function computeTpe(e: Expr, v: number): SType {
       // range; a collection (SCollectionType) → its element type; anything else → NoType,
       // NOTYPE_JVM (mir/types.ts): the JVM's SAny or NoType, an STuple (it extends the SCollection
       // trait but is not an SCollectionType, SType.scala:766, 838), and any other type. ergots' own
-      // SAny, an unresolved method's result (residual 1), stays itself.
+      // SAny (caller-built calls outside the 199-pair catalog) stays itself.
       const ft = exprTpe(e.func, v)
       if (ft.tag === 'SFunc') return ft.result
       if (ft.tag === 'SColl') return ft.elem
@@ -279,9 +275,8 @@ function computeTpe(e: Expr, v: number): SType {
       // over a tuple types as the JVM's SAny, SANY_JVM (mir/types.ts), which rule 1001 fails. The
       // JVM's SAny and NoType fail the cast.
       //
-      // ergots' own SAny, an unresolved method's result, passes through as itself, so a tree that
-      // chains `INPUTS(0).<property>(<index>)` over a method ergots cannot type still parses
-      // (residual 1). Every casting arm below does the same.
+      // ergots' own SAny (caller-built calls outside the 199-pair catalog) passes through as itself.
+      // Every casting arm below does the same.
       const it = exprTpe(e.input, v)
       if (it === SANY_JVM || it === NOTYPE_JVM) {
         throw classCast('ByIndex', it, 'by-index-input-class-cast')
@@ -341,26 +336,17 @@ function computeTpe(e: Expr, v: number): SType {
     case 'PropertyCall': {
       // A recorded type (recordCallType) is returned by exprTpe before this arm runs.
       //
-      // Resolve the property's return type via the method-signature catalog
-      // (mir/method-signatures.ts). Unregistered (typeId, methodId) → SAny,
-      // the load-bearing cascade placeholder (reference_sany_type_checks_skip_not_fail):
-      // a tree that only round-trips bytes still passes through. A registered
-      // method with a closed t_range resolves concretely; a type-var t_range is
-      // deferred to SAny (substitution engine not yet built).
-      //
-      // Phase A3 (2026-06-01): getEncoded (7:2) and indices (12:14) now resolve,
-      // so the empty-input flatMap output elem comes from the body's STATIC type
-      // (matching sigma-rust `from_vec_vec(body.tpe(), ...)`) instead of stalling
-      // at Coll[SAny]. See spec
-      // docs/specs/2026-06-01-ergoscript-a3-method-return-tpe-resolver-design.md.
+      // Resolve from the complete JVM method catalog. A pair outside that
+      // catalog can only be caller-built MIR because the wire parser runs
+      // SMethod.fromIds first; it retains ergots' unresolved SAny behavior.
       const sig = methodSignature(e.typeId, e.methodId)
       if (sig === undefined) return { tag: 'SAny' }
-      // The JVM specializes a property for obj.tpe only when it has no explicit type arguments; with
-      // them it substitutes those alone and never reads obj.tpe (PropertyCallSerializer.scala:36-50).
-      // So the object is left untyped here too, since typing it can throw where the JVM does not (a
-      // Filter over the JVM's SAny). The declared receiver type stands in, and unifies with itself.
-      const receiver = Object.keys(e.explicitTypeArgs).length > 0 ? sig.tDom[0]! : exprTpe(e.obj, v)
-      return resolveReturnTpe(sig, receiver, [], e.explicitTypeArgs)
+      // PropertyCallSerializer.scala:36-50 at sigma-state v6.0.7 reads obj.tpe
+      // only for a method without explicit type arguments.
+      const receiver = (sig.explicitTypeArgs?.length ?? 0) > 0
+        ? undefined
+        : exprTpe(e.obj, v)
+      return resolvePropertyCallType(sig, receiver, e.explicitTypeArgs)
     }
     case 'SelectField': {
       // JVM SelectField.tpe = input.tpe.items(fieldIndex - 1), a val (sigma/ast/transformers.scala:294):
@@ -578,15 +564,14 @@ function computeTpe(e: Expr, v: number): SType {
     case 'MethodCall': {
       // A recorded type (recordCallType) is returned by exprTpe before this arm runs.
       //
-      // sigma-rust `mir/method_call.rs::MethodCall::tpe` looks up the method's
-      // (substituted) `t_range`. We mirror it via the same catalog as
-      // PropertyCall (shared (typeId, methodId) namespace). `args` and
-      // `explicitTypeArgs` feed the (deferred) substitution; for the current
-      // closed-t_range methods they're unused. Unregistered → SAny (cascade).
-      // See spec docs/specs/2026-06-01-ergoscript-a3-method-return-tpe-resolver-design.md.
+      // MethodCallSerializer.scala:77-97 at sigma-state v6.0.7 reads argument
+      // types before the receiver, specializes the method, and MethodCall.tpe
+      // applies the explicit substitution a second time (values.scala:1355-1357).
       const sig = methodSignature(e.typeId, e.methodId)
       if (sig === undefined) return { tag: 'SAny' }
-      return resolveReturnTpe(sig, exprTpe(e.obj, v), e.args.map((a) => exprTpe(a, v)), e.explicitTypeArgs)
+      const argTypes = e.args.map((arg) => exprTpe(arg, v))
+      const receiver = exprTpe(e.obj, v)
+      return resolveMethodCallType(sig, receiver, argTypes, e.explicitTypeArgs)
     }
     case 'Downcast':
       // sigma-rust `mir/downcast.rs::Downcast::tpe`: target type stored on
@@ -612,7 +597,7 @@ function computeTpe(e: Expr, v: number): SType {
       // and wrap its result.
       // JVM MapCollection.tpe = SCollection(mapper.tpe.tRange), a val (sigma/ast/transformers.scala:38):
       // built with the node, it casts the mapper's type to SFunc. The JVM's SAny and NoType fail the
-      // cast. ergots' own SAny, a mapper cascading from a PropertyCall placeholder, is returned rather
+      // cast. ergots' own SAny (caller-built calls outside the 199-pair catalog) is returned rather
       // than thrown (the ByIndex arm), so downstream val-def stores accept the binding.
       const mt = exprTpe(e.mapper, v)
       if (mt === SANY_JVM || mt === NOTYPE_JVM) {
