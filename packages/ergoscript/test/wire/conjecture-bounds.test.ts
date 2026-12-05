@@ -48,30 +48,22 @@ describe('CTHRESHOLD k=0: accepted at parse', () => {
 })
 
 describe('serialize-side: conjecture bounds unchanged', () => {
-  it('Cand with empty items throws arity-out-of-range on serialize', () => {
-    try {
-      serializeSigmaBoolean({ tag: 'Cand', items: [] }, new ByteWriter())
-      expect.fail('should have thrown')
-    } catch (e: any) {
-      expect(e.code).toBe('arity-out-of-range')
-    }
+  it('Cand with empty items serializes (JVM serializer accepts empty items)', () => {
+    const w = new ByteWriter()
+    serializeSigmaBoolean({ tag: 'Cand', items: [] }, w)
+    expect(Array.from(w.toBytes())).toEqual([0x96, 0x00])
   })
 
-  it('Cthreshold with empty items throws arity-out-of-range on serialize', () => {
-    try {
-      serializeSigmaBoolean({ tag: 'Cthreshold', k: 0, items: [] }, new ByteWriter())
-      expect.fail('should have thrown')
-    } catch (e: any) {
-      expect(e.code).toBe('arity-out-of-range')
-    }
+  it('Cthreshold with empty items serializes (JVM serializer accepts empty items)', () => {
+    const w = new ByteWriter()
+    serializeSigmaBoolean({ tag: 'Cthreshold', k: 0, items: [] }, w)
+    expect(Array.from(w.toBytes())).toEqual([0x98, 0x00, 0x00])
   })
 
-  it('Cthreshold k=0 throws cthreshold-k-out-of-range on serialize', () => {
-    try {
-      serializeSigmaBoolean({ tag: 'Cthreshold', k: 0, items: [{ tag: 'TrivialProp', value: true }] }, new ByteWriter())
-      expect.fail('should have thrown')
-    } catch (e: any) {
-      expect(e.code).toBe('cthreshold-k-out-of-range')
-    }
+  it('Cthreshold k=0 serializes (JVM serializer does not check k)', () => {
+    const w = new ByteWriter()
+    serializeSigmaBoolean({ tag: 'Cthreshold', k: 0, items: [{ tag: 'TrivialProp', value: true }] }, w)
+    // OP_ATLEAST + k=0 + n=1 + TrivialProp
+    expect(w.toBytes().length).toBeGreaterThan(0)
   })
 })

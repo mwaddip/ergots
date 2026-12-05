@@ -223,7 +223,7 @@ export function serializeSigmaBoolean(sb: SigmaBoolean, w: ByteWriter): void {
       return
     case 'Cand':
     case 'Cor':
-      if (sb.items.length < 1 || sb.items.length > 0xffff) {
+      if (sb.items.length > 0xffff) {
         throw new SigmaBooleanSerializeError(
           `SigmaConjecture items.length=${sb.items.length} out of range`,
           'arity-out-of-range'
@@ -236,13 +236,13 @@ export function serializeSigmaBoolean(sb: SigmaBoolean, w: ByteWriter): void {
     case 'Cthreshold':
       // CTHRESHOLD's require(children.length <= 255) (SigmaBoolean.scala:223): no JVM node has
       // more, and the parse rejects more.
-      if (sb.items.length < 1 || sb.items.length > 255) {
+      if (sb.items.length > 255) {
         throw new SigmaBooleanSerializeError(
           `Cthreshold items.length=${sb.items.length} out of range`,
           'arity-out-of-range'
         )
       }
-      if (sb.k < 1 || sb.k > sb.items.length || sb.k > 0xff) {
+      if (sb.k > 0xff) {
         throw new SigmaBooleanSerializeError(
           `Cthreshold k=${sb.k} out of range`,
           'cthreshold-k-out-of-range'

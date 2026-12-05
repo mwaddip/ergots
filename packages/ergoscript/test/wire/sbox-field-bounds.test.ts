@@ -77,7 +77,7 @@ describe('SBox integer field bounds (audit follow-up)', () => {
   it('parser rejects index above u16', () => {
     const bytes = sboxBytes([0x01], VLQ_65536)
     expect(() => parseSValue({ tag: 'SBox' }, 0, new ByteReader(bytes), new Map())).toThrow(
-      /index.*out of u16 range/,
+      /SBox index.*exceeds 0xFFFF/,
     )
   })
 
