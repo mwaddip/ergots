@@ -159,8 +159,7 @@ export function checkRange(value: bigint, kind: NumericKind, errorCode: string):
  * - Mask to `BIT_WIDTH[kind]` bits (drop anything above).
  * - If the high bit is set, interpret as negative (subtract 2^width).
  *
- * Used by the Negation arm. (BinOp.Bit and BitInversion used it until they became
- * eval rejects; the JVM has no eval for either, spec 2026-09-30 §9.)
+ * Used by the Negation arm and the fixed-width Divide arm.
  *
  * Sigma-rust ref: ergotree-interpreter/src/eval/bin_op.rs (Bit family) and
  *                 ergotree-interpreter/src/eval/bit_inversion.rs.
