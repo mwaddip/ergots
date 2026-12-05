@@ -2,8 +2,8 @@
  * `MethodCall` + `PropertyCall` dispatcher — routes to per-method handlers
  * via a (typeId, methodId) registry.
  *
- * Pattern A: cost 4 charged BEFORE eval-children. Source: method_call.rs:17,
- * property_call.rs:16.
+ * Both call forms charge 4 after the receiver and before the arguments
+ * (values.scala:1361-1399).
  *
  * The registry is module-internal. Handlers are registered inline below the
  * dispatcher definition (in this same file) — keeping co-location simple
@@ -71,6 +71,7 @@ import {
   evalSAvlTreeValueLengthOpt,
 } from './savltree'
 import { evalSCollFlatMap } from './scoll-flat-map'
+import { xorWithCosting } from './xor'
 import { evalCollReverse, evalCollGet, evalCollStartsWith, evalCollEndsWith } from './scoll-v6'
 import {
   byteColl,
@@ -146,22 +147,38 @@ function handlerKey(typeId: number, methodId: number): string {
 
 const HANDLERS = new Map<string, HandlerEntry>()
 
+/** Evaluate receiver, call overhead, and arguments in JVM order (values.scala:1361-1389). */
 export function evalMethodCall(e: MethodCall, env: Env, ctx: EvalContext): SValue {
-  ctx.addCost(4) // Pattern A; source: method_call.rs:17
   const obj = evalExpr(e.obj, env, ctx)
+  ctx.addCost(4)
   const args = e.args.map((a) => evalExpr(a, env, ctx))
   return dispatch(e.typeId, e.methodId, obj, args, ctx, e.explicitTypeArgs, { mc: e, env })
 }
 
+/**
+ * These two catalogued method forms carry a PerItemCost without a reflective
+ * `*_eval` method on the JVM, so `MethodCall.eval` throws at dispatch after
+ * evaluating receiver/arguments and charging the 4-unit call overhead:
+ * - `12:9` (`SColl.append`, methods.scala:931-938)
+ * - `8:1` (`SSigmaProp.propBytes`, methods.scala:703-705)
+ * See values.scala:1381-1391, SMethod.scala:139-161, SigmaDataReflection.scala:239-371.
+ */
+const REFLECTIVE_EVAL_MISS_METHODS: ReadonlySet<string> = new Set([
+  handlerKey(12, 9),
+  handlerKey(8, 1),
+])
+
+/** The JVM uses MethodCall.eval for a zero-argument property (values.scala:1351,1361-1389). */
 export function evalPropertyCall(e: PropertyCall, env: Env, ctx: EvalContext): SValue {
-  ctx.addCost(4) // Pattern A; source: property_call.rs:16
   const obj = evalExpr(e.obj, env, ctx)
+  ctx.addCost(4)
   // v6 P4: forward e.explicitTypeArgs (now a REQUIRED field, always present —
   // `{}` for all pre-v6-P4 PropertyCall nodes; populated for SGlobal.none[T]
   // 106:10, the first PropertyCall-opcode method with a wire type-arg).
   return dispatch(e.typeId, e.methodId, obj, [], ctx, e.explicitTypeArgs, undefined)
 }
 
+/** Dispatch evaluated operands, including reflective lookup refusals (values.scala:1381-1389, SMethod.scala:139-161). */
 function dispatch(
   typeId: number,
   methodId: number,
@@ -171,8 +188,15 @@ function dispatch(
   explicitTypeArgs: Record<string, SType>,
   extra: { mc: MethodCall; env: Env } | undefined
 ): SValue {
-  const entry = HANDLERS.get(handlerKey(typeId, methodId))
+  const key = handlerKey(typeId, methodId)
+  const entry = HANDLERS.get(key)
   if (entry === undefined) {
+    if (REFLECTIVE_EVAL_MISS_METHODS.has(key)) {
+      throw new EvalError(
+        `Cannot find eval method for typeId=${typeId}, methodId=${methodId}`,
+        'unsupported-eval-node',
+      )
+    }
     throw new EvalError(
       `method not implemented: typeId=${typeId}, methodId=${methodId}`,
       'method-not-implemented'
@@ -189,6 +213,7 @@ function dispatch(
 
 // ---------- Handler registration ----------
 
+/** JVM method implementations are resolved by SMethod.scala:90-123,139-161. */
 function registerHandlers(): void {
   // SBox.tokens (PropertyCall, typeId=99, methodId=8)
   // Source: ergotree-interpreter/src/eval/sbox.rs:72-79 — TOKENS_EVAL_FN
@@ -601,6 +626,15 @@ function registerHandlers(): void {
       )
     }
     return { kind: 'GroupElement', value: GROUP_GENERATOR_BYTES }
+  } })
+
+  // Global.xor (106:2) delegates to the opcode's costing implementation
+  // (methods.scala:1876-1881,1917-1920).
+  HANDLERS.set(handlerKey(106, 2), { handler: (obj, args, ctx) => {
+    if (obj.kind !== 'Global' || args.length !== 2) {
+      throw new EvalError('Global.xor expects a Global receiver and two operands', 'method-not-implemented')
+    }
+    return xorWithCosting(args[0]!, args[1]!, ctx)
   } })
 
   // SGlobal.some (MethodCall, typeId=106, methodId=9) — v6 P4.

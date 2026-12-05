@@ -1,9 +1,9 @@
 import { ByteWriter } from '@ergots/scorex'
 
 /**
- * Output byte ceiling for `Global.serialize`, `SubstConstants`, and `SigmaPropBytes`
- * writers, mirroring JVM `sigma.util.MaxArrayLength`
- * (`methods.scala:2005`, `ErgoTreeSerializer.scala:339, 377`, `CSigmaProp.scala:21-30`,
+ * Output byte ceiling for `Global.serialize` and `SubstConstants` writers,
+ * mirroring JVM `sigma.util.MaxArrayLength`
+ * (`methods.scala:2005`, `ErgoTreeSerializer.scala:339, 377`,
  * `SigmaByteWriter.scala:625-639`).
  */
 export const MAX_SERIALIZED_LENGTH = 100_000
