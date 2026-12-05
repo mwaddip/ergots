@@ -196,6 +196,44 @@ describe('SHeader V2-header null-branch coverage', () => {
     }
   }
 
+  // CHeader.scala:59 constructs CBigInt when the accessor runs. These in-memory
+  // headers isolate that check from the Autolykos wire reader (ErgoHeader.scala:77).
+  function headerWithDistance(powDistance: bigint): SValue {
+    const header = makeV2Header()
+    return {
+      kind: 'Header',
+      value: {
+        ...header,
+        version: 1,
+        autolykosSolution: { ...header.autolykosSolution, powDistance, powOnetimePk: GROUP_GENERATOR_BYTES },
+      },
+    }
+  }
+
+  const wideDistance = 1n << 255n
+
+  it('returns a wide in-memory powDistance below tree version 3', () => {
+    const ctx = makeContext({ treeVersion: 2, activatedScriptVersion: 3 })
+
+    expect(evalSHeaderPowDistance(headerWithDistance(wideDistance), [], ctx))
+      .toEqual({ kind: 'BigInt', value: wideDistance })
+  })
+
+  it('checks a wide in-memory powDistance at tree version 3', () => {
+    const ctx = makeContext({ treeVersion: 3, activatedScriptVersion: 3 })
+
+    const error = captureEvalError(() => evalSHeaderPowDistance(headerWithDistance(wideDistance), [], ctx))
+    expect(error.code).toBe('bigint-result-out-of-range')
+  })
+
+  it('accepts the largest signed 256-bit powDistance at tree version 3', () => {
+    const distance = wideDistance - 1n
+    const ctx = makeContext({ treeVersion: 3, activatedScriptVersion: 3 })
+
+    expect(evalSHeaderPowDistance(headerWithDistance(distance), [], ctx))
+      .toEqual({ kind: 'BigInt', value: distance })
+  })
+
   it('evalSHeaderPowOnetimePk (104:12) returns the generator when null (V2 wForV2)', () => {
     const header = makeV2Header()
     const obj: SValue = { kind: 'Header', value: header }

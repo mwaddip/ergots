@@ -315,7 +315,7 @@ type SValue =
   | { kind: 'Short';        value: number }    // i16 range
   | { kind: 'Int';          value: number }    // i32 range
   | { kind: 'Long';         value: bigint }    // i64 range
-  | { kind: 'BigInt';       value: bigint }    // signed-256 range ([-2^255, 2^255-1])
+  | { kind: 'BigInt';       value: bigint }    // signed-256 constants. Evaluation below tree v3 can produce wider values.
   | { kind: 'UnsignedBigInt'; value: bigint }  // v6 P2a — unsigned-256 range [0, 2^256-1]; distinct codec from BigInt
   | { kind: 'GroupElement'; value: Uint8Array }    // 33-byte compressed secp256k1
   | { kind: 'SigmaProp';    value: SigmaBoolean }  // structural 6-variant union
