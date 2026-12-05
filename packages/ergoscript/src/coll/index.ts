@@ -31,6 +31,7 @@ export { byteColl, collOverArray, empty, fromArray, fromData, tupleColl } from '
 export {
   append,
   castArray,
+  collEquals,
   endsWith,
   filtered,
   flatMapped,

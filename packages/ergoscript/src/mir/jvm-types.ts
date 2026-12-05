@@ -118,8 +118,10 @@ const jvmLeaf: LeafRule = (a, b) => {
 }
 
 /**
- * The JVM's `==` on types, for the parse-time checks only (`check2`'s `SameType`,
- * SigmaBuilder.scala:286-295; the collection item assert, ConcreteCollectionSerializer.scala:35-39).
+ * The JVM's `==` on types, used at parse-time checks (`check2`'s `SameType`,
+ * SigmaBuilder.scala:286-295; the collection item assert, ConcreteCollectionSerializer.scala:35-39)
+ * and at evaluation-time `tItem` equality in `DataValueComparer` and `Coll.equals`
+ * (`DataValueComparer.scala:318-329`, `CollsOverArrays.scala:142-154`).
  * Structural, as `sTypeEquals` is, except that a `NOTYPE_JVM` or `SANY_JVM` leaf equals only the same
  * object, and ergots' own `SAny` makes a leaf `'unknown'` (residual 1), which every check passes. A
  * known difference elsewhere in the same type still makes the result `false`.

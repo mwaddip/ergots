@@ -29,9 +29,9 @@
  * it pins that the arm takes the same Boolean and the same cost at each.
  *
  * The arm's cost on a 2-pair `Coll[(Int, Int)]`:
- *   `COLL_MATCH_TYPE_COST(1)` paid up front;
+ *   `MATCH_TYPE_COST(1)` paid up front;
  *   for `elem = STuple`, no COA bulk path (`isCoaCollElem` returns false),
- *   item-wise recursion through `compareSValues`;
+ *   item-wise recursion through `sValueEquals`;
  *   `addPerItemJitCost(EQ_COLL_DEFAULT_PER_ITEM={10,2,1}, compared)` after
  *   the loop;
  *   per pair = `EQ_TUPLE_COST(4)` + 2 * `EQ_PRIM_COST(3)` = 10;
