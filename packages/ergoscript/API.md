@@ -711,7 +711,7 @@ New `SType { tag: 'SUnsignedBigInt' }` and `SValue { kind: 'UnsignedBigInt'; val
 |---|---|---|---|---|
 | `Global.some` | 106:9 | 5 | `Option[T]` | 1-arg MethodCall; `T` from explicit wire type arg |
 | `Global.none` | 106:10 | 5 | `Option[T]` | 0-arg PropertyCall; `T` from explicit wire type arg |
-| `Global.serialize` | 106:3 | DynamicCost | `Coll[Byte]` | T derived from runtime value kind; → `'global-serialize-failed'` for non-serializable kinds |
+| `Global.serialize` | 106:3 | DynamicCost | `Coll[Byte]` | The argument's static type drives serialization. A static Unit slot writes no bytes without inspecting the runtime class; None writes only its option tag. Unresolved ergots-own `SAny` falls back to the runtime value type; non-serializable types produce `'global-serialize-failed'`. |
 | `Global.deserializeTo[T]` | 106:4 | `perItemCost(100, 32, 32, n)` | `T` | Bytes→SValue; MaxTreeDepth(110) enforced; → `'global-deserialize-failed'` |
 | `Global.fromBigEndianBytes[T]` | 106:5 | 10 | `T` (numeric) | Exact-length (Byte=1/Short=2/Int=4/Long=8) or max-32 (BigInt/UBI); → `'global-from-bigendian-bytes-failed'` |
 | `Global.encodeNbits` | 106:6 | 25 | `Long` | `SBigInt` → Bitcoin-compact nBits encoding |
