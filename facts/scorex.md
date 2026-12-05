@@ -273,8 +273,9 @@ export interface Header {
 // applied right after each header point (`minerPk`, and v1's `powOnetimePk`) is read —
 // matching the JVM, which decodes each point via `GroupElementSerializer.parse` as it
 // reads it (`ErgoHeader.scala:73-74, 90`), so a bad point fails before the next read
-// instead of after the whole solution is parsed. Omitted by callers that want the raw
-// wire bytes unvalidated (`@ergots/nipopow`, `@ergots/transaction`'s test fixtures).
+// instead of after the whole solution is parsed. Passed by `@ergots/ergoscript` and
+// `@ergots/nipopow`; omitted by callers that want the raw wire bytes unvalidated
+// (such as `@ergots/transaction`'s test fixtures).
 export function parseHeader(reader: ByteReader, opts?: { validatePoint?: ValidatePointFn }): Header
 
 // Serialize a Header to its canonical wire representation.
@@ -291,8 +292,10 @@ export function serializeHeaderWithoutPow(header: Header): Uint8Array
 // (id = `Blake2b256(_bytes)`, `_bytes` = retained consumed slice;
 // `ErgoHeader.scala:132-140` id, `:167-180` capture) and sigma-rust `ergo-node-integration`.
 // The standalone `deriveHeaderId(header)` export remains a RE-serialization helper for the
-// construct-from-object path; it coincides with the parse-time id for canonical encodings and
-// diverges only on adversarial non-minimal encodings (where the parse-time slice id is canonical).
+// construct-from-object path and the node's `Header.id` path (`Header.scala:62`,
+// `BytesSerializable.scala:12`, used by `@ergots/nipopow`); it coincides with the
+// parse-time slice id for canonical encodings and diverges on non-canonical encodings
+// (where `ErgoHeader` hashes the consumed slice and node `Header` hashes the re-serialized bytes).
 export function deriveHeaderId(header: Header): Uint8Array  // 32 bytes
 
 // Parse / serialize AutolykosSolution (version determines v1 vs v2 wire layout).
@@ -374,7 +377,7 @@ Callers may rely on these without re-checking after any value returned from the 
 
 **`AutolykosSolution`:**
 
-- `minerPk` is exactly 33 bytes (compressed secp256k1 point). `powOnetimePk`, when present (see below), is also exactly 33 bytes. Neither is curve-validated by `parseAutolykosSolution` itself unless the caller passes `validatePoint` — `@ergots/ergoscript`'s SHeader arm does (see `facts/ergoscript-wire.md` "Count bounds inside a tree"); `@ergots/nipopow` and `@ergots/transaction` do not, and receive the raw wire bytes. When `validatePoint` IS given, it runs right after each point is read — before the next field — mirroring the JVM's `GroupElementSerializer.parse` call at each point's read site (`ErgoHeader.scala:73-74, 90`), so a bad point rejects before a subsequent read can trip the enclosing tree's 4096-byte window (rule 1014) first.
+- `minerPk` is exactly 33 bytes (compressed secp256k1 point). `powOnetimePk`, when present (see below), is also exactly 33 bytes. Neither is curve-validated by `parseAutolykosSolution` itself unless the caller passes `validatePoint` — `@ergots/ergoscript`'s SHeader arm (see `facts/ergoscript-wire.md` "Count bounds inside a tree") and `@ergots/nipopow`'s proof-header parser (see `facts/nipopow.md`) both pass `validatePoint`; `@ergots/transaction` omits it and receives the raw wire bytes. When `validatePoint` IS given, it runs right after each point is read — before the next field — mirroring the JVM's `GroupElementSerializer.parse` call at each point's read site (`ErgoHeader.scala:73-74, 90`), so a bad point rejects before a subsequent read can trip the enclosing tree's 4096-byte window (rule 1014) first.
 - `powOnetimePk` is `null` for version >= 2 headers; exactly 33 bytes for version 1 headers.
 - `nonce` is exactly 8 bytes.
 - `powDistance` is `null` for version >= 2 headers; a non-negative `bigint` for version 1 headers (minimal big-endian encoding from the `d_len` + `d_bytes` wire representation). `powDistance === 0n` corresponds to `d_len === 1, d_bytes === [0x00]` on the wire (matching sigma-rust's `BigUint::to_bytes_be()` which returns `[0]` for zero) as well as to `d_len === 0` (empty `d_bytes`), but the writer always emits the `d_len=1` form. The `d_len` byte is followed by an UNCONDITIONAL `readFixed(reader, dLen, 'powDistance')` — even when `dLen === 0` — because the JVM's `sigmaSerializerV1.parse` calls `r.getBytes(dBytesLength)` unconditionally (`ErgoHeader.scala:76-77`); `getBytes`/`readBytes` run the read-window entry check (rule 1014) before looking at the length, so a `dLen === 0` solution sitting exactly at a window boundary still trips the check the way the JVM does — skipping the read for a zero length (the pre-2026-09-28 behaviour) silently skipped that check. Rejected with `ReaderError('value-out-of-range')` when `≥ 2²⁵⁵` (`bitLength > 255`), mirroring the JVM `BigIntegers.fromUnsignedByteArray(...).toSignedBigIntValueExact` / `fitsIn256Bits` (`ErgoHeader.scala:77`, `Extensions.scala:199-223`). This keeps the value within the signed-256 invariant every other BigInt producer enforces.
@@ -483,7 +486,7 @@ Pinned at sigma-rust branch `integration/ergots` at `~/projects/ergots/external/
 | `ergo-chain-types/src/header.rs::Header::scorex_serialize` | `serializeHeader` (`header.ts`) | Full header bytes = `serializeHeaderWithoutPow` + `serializeAutolykosSolution` |
 | `ergo-chain-types/src/header.rs::Header::serialize_without_pow` | `serializeHeaderWithoutPow` (`header.ts`) | Used as Autolykos message input |
 | `ergo-chain-types/src/header.rs::AutolykosSolution::serialize_bytes` | `parseAutolykosSolution`, `serializeAutolykosSolution` (`autolykos-solution.ts`) | version parameter selects v1 (minerPk + powOnetimePk + nonce + d_len + d_bytes) vs v2 (minerPk + nonce) layout |
-| (TS-only) | `deriveHeaderId` (`header.ts`) | RE-serialization helper for the construct-from-object path: `blake2b256(serializeHeader(header))`. Coincides with the parse-time slice id for canonical encodings; diverges on adversarial non-minimal encodings (where the parse-time slice id is canonical). `parseHeader` uses the consumed-slice basis (see `parseHeader` row above); `deriveHeaderId` is the standalone export for object-construction callers |
+| (TS-only) | `deriveHeaderId` (`header.ts`) | RE-serialization helper for the construct-from-object path and the node's `Header.id` basis (`Header.scala:62`, `BytesSerializable.scala:12`, used by `@ergots/nipopow`): `blake2b256(serializeHeader(header))`. Coincides with the parse-time slice id for canonical encodings; diverges on non-canonical encodings, where sigma-state `ErgoHeader` (`parseHeader`) hashes the consumed slice while node `Header` hashes the re-serialized bytes |
 | (TS-only) | `readFixed`, `writeFixed` (`digests.ts`) | Named-field wrappers over `readBytes`/`writeBytes` with length checks; simplify fixed-size digest reads in `header.ts` and `autolykos-solution.ts` |
 | (TS-only) | `BLOCK_ID_LEN`, `DIGEST32_LEN`, `AD_DIGEST_LEN`, `EC_POINT_LEN` (`digests.ts`) | Named length constants for clarity |
 | (TS-only) | `MAX_ARRAY_LENGTH` (`reader.ts`) | DoS cap for `readArray`; 1 << 24 = 16,777,216 |

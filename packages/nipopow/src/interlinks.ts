@@ -9,13 +9,12 @@
 import type { Header } from '@ergots/scorex';
 import { maxLevelOf } from './level.ts';
 import {
-  packInterlinks, buildExtensionTree,
+  packInterlinks, buildExtensionTree, INTERLINK_VECTOR_PREFIX,
   type ExtensionKV, type BatchMerkleProof,
 } from './merkle.ts';
 import type { PoPowHeader } from './popow-header.ts';
 import { ProofBuildError } from './errors.ts';
 
-const INTERLINK_VECTOR_PREFIX = 0x01;
 const INTERLINK_VALUE_LEN = 33; // 1-byte qty + 32-byte block id
 
 /**
@@ -45,6 +44,7 @@ export function updateInterlinks(prevHeader: Header, prevInterlinks: Uint8Array[
 /**
  * Inverse of packInterlinks: expand [qty, blockId] interlink-prefixed fields,
  * in field order. Non-interlink keys are ignored.
+ * Ergo v6.0.8, NipopowAlgos.scala:193-211.
  * @throws ProofBuildError('malformed-interlinks') on a value length !== 33.
  */
 export function unpackInterlinks(fields: ExtensionKV[]): Uint8Array[] {
@@ -68,6 +68,7 @@ export function unpackInterlinks(fields: ExtensionKV[]): Uint8Array[] {
  * BatchMerkleProof over the interlinks-only tree for ALL interlink-prefixed
  * keys, in field order. Zero interlink fields → empty proof (JVM
  * BatchMerkleProof(Seq.empty, Seq.empty)).
+ * Ergo v6.0.8, NipopowAlgos.scala:217-225.
  */
 export function proofForInterlinkVector(fields: ExtensionKV[]): BatchMerkleProof {
   const interlinkFields = fields.filter(f => f.key.length > 0 && f.key[0] === INTERLINK_VECTOR_PREFIX);

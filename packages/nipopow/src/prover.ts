@@ -1,9 +1,8 @@
 /**
  * NiPoPoW proof construction — /prover subpath entry.
  *
- * JVM reference (canonical): NipopowAlgos.scala prove (in-memory, this file's
- * prove()) and NipopowProverWithDbAlgs.scala (reader-based walk, Task 8).
- * Clean-room: behavior reference only.
+ * Ergo v6.0.8 references: NipopowAlgos.scala:133-162 for the in-memory
+ * prover and NipopowProverWithDbAlgs.scala:25-112 for the reader-based walk.
  */
 import type { Header } from '@ergots/scorex';
 import type { PoPowHeader } from './popow-header.ts';
@@ -27,7 +26,7 @@ export type PoPowParams = {
 /**
  * Difficulty-recalculation heights the prover must inject into the prefix:
  * heightsForNextRecalculation gated to h < suffixHeadHeight (strict — JVM
- * NipopowProverWithDbAlgs.scala:98). No h > 0 gate: no chain has a header at
+ * NipopowProverWithDbAlgs.scala:97). No h > 0 gate: no chain has a header at
  * height <= 0, so lookup misses and the silent-skip rule applies, matching
  * the JVM's popowHeader(height).foreach.
  */
@@ -89,10 +88,10 @@ export function prove(chain: PoPowHeader[], params: PoPowParams): NipopowProof {
   }
   prefix.sort((a, b) => a.header.height - b.header.height);
 
-  // Continuous mode: inject difficulty-recalculation headers. DELIBERATE
+  // Continuous mode: inject difficulty-recalculation headers. Deliberate
   // divergence from JVM NipopowAlgos.prove, which stamps params.continuous
-  // WITHOUT injecting (NipopowAlgos.scala:158) — its doc comment self-labels
-  // it "Paper-like code used in tests only" (NipopowAlgos.scala:127) — and so
+  // without injecting (NipopowAlgos.scala:161) — its doc comment labels it
+  // "Paper-like code used in tests only" (NipopowAlgos.scala:131) — and so
   // emits proofs its own verifier rejects. Both ergots provers inject the
   // identical set; see facts/nipopow.md.
   if (continuous) {
@@ -116,16 +115,15 @@ export function prove(chain: PoPowHeader[], params: PoPowParams): NipopowProof {
 // backing the GET /nipopow/proof/{m}/{k} REST endpoint) calls
 // NipopowProverWithDbAlgs.prove directly, whereas prove() above ports
 // NipopowAlgos.prove, which the JVM's own source marks "Paper-like code
-// used in tests only" (NipopowAlgos.scala:127). The two are NOT
+// used in tests only" (NipopowAlgos.scala:131). The two are NOT
 // byte-identical in general: on any real chain (roughly half of all blocks
 // are level 0 per KMZ17) they diverge systematically, because this walk has
 // no interlink position representing "level 0" at all. They DO coincide on
 // fake-PoW synthetic chains such as the SANTA fixtures (verified
-// level-0-free). See facts/nipopow.md "proveWithReader" for the full
-// predicate and derivation. Header loads are O(m + k + m·log N), not O(N).
+// level-0-free). See facts/nipopow.md (`proveWithReader`) for the contract.
+// Header loads are O(m + k + m·log N), not O(N).
 //
-// JVM reference (canonical, clean-room behavior reference only):
-// ~/projects/ergo-jvm-pr/src/main/scala/org/ergoplatform/modifiers/history/popow/NipopowProverWithDbAlgs.scala
+// Ergo v6.0.8 reference: NipopowProverWithDbAlgs.scala:25-112.
 
 export interface PopowHeaderReader {
   headersHeight(): Promise<number>;
@@ -240,7 +238,7 @@ export async function proveWithReader(
   const byHeight = new Map<number, PoPowHeader>();
   byHeight.set(1, genesis);
   if (continuous) {
-    // JVM NipopowProverWithDbAlgs.scala:93-105: difficulty headers enter
+    // JVM NipopowProverWithDbAlgs.scala:92-104: difficulty headers enter
     // storedHeights before the walk selection, so they take precedence in
     // the by-height dedupe. A null (reader lacks the height) is silently
     // skipped — Option.foreach semantics; the resulting proof fails
@@ -261,7 +259,10 @@ export async function proveWithReader(
 
 // ── /prover subpath surface ──────────────────────────────────────────────────
 export { updateInterlinks, unpackInterlinks, proofForInterlinkVector, makePopowHeader } from './interlinks.ts';
-export { packInterlinks, MerkleTree, buildExtensionTree, type ExtensionKV, type BatchMerkleProof } from './merkle.ts';
+export {
+  INTERLINK_VECTOR_PREFIX, packInterlinks, MerkleTree, buildExtensionTree,
+  type ExtensionKV, type BatchMerkleProof,
+} from './merkle.ts';
 export { maxLevelOf } from './level.ts';
 export { ProofBuildError } from './errors.ts';
 export type { PoPowHeader } from './popow-header.ts';
