@@ -49,16 +49,20 @@ describe('replayComparison', () => {
 })
 
 describe('keyMatchesLeaf', () => {
-  it('returns true when key === leaf.key', () => {
+  it('matches leaf.key even when nextLeafKey equals it', () => {
     const key = new Uint8Array([1, 2, 3])
-    const leaf = newLeaf(key, new Uint8Array([10]), new Uint8Array([5, 6, 7]))
+    const leaf = newLeaf(key, new Uint8Array([10]), key)
     expect(keyMatchesLeaf(key, leaf)).toEqual({ ok: true, matches: true })
   })
   it('returns false when leaf.key < key < leaf.nextLeafKey', () => {
     const leaf = newLeaf(new Uint8Array([1, 0, 0]), new Uint8Array([10]), new Uint8Array([2, 0, 0]))
     expect(keyMatchesLeaf(new Uint8Array([1, 5, 0]), leaf)).toEqual({ ok: true, matches: false })
   })
-  it('fails when key not in [leaf.key, leaf.nextLeafKey)', () => {
+  it('fails when key equals leaf.nextLeafKey', () => {
+    const leaf = newLeaf(new Uint8Array([1, 0, 0]), new Uint8Array([10]), new Uint8Array([2, 0, 0]))
+    expect(keyMatchesLeaf(new Uint8Array([2, 0, 0]), leaf)).toEqual({ ok: false, reason: 'leaf-key-out-of-order' })
+  })
+  it('fails when key > leaf.nextLeafKey', () => {
     const leaf = newLeaf(new Uint8Array([1, 0, 0]), new Uint8Array([10]), new Uint8Array([2, 0, 0]))
     expect(keyMatchesLeaf(new Uint8Array([5, 0, 0]), leaf)).toEqual({ ok: false, reason: 'leaf-key-out-of-order' })
   })

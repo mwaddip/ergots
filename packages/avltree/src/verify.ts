@@ -232,6 +232,11 @@ export function verifyAvlLookup(
  * batch_avl_verifier.rs::BatchAVLVerifier (new 59-77, perform_one_operation
  * 195-210, the trait's digest authenticated_tree_ops.rs:133-149, all
  * @568e7c3), wrapping the internal VerifierCore.
+ * JVM counterpart: CAvlTreeVerifier.scala:17-41 (SigmaState v6.0.7).
+ *
+ * Assignment to `BatchAVLVerifier` requires private members from that class's
+ * own declarations, including `config`. To accept an independent verifier with
+ * the same public methods, type the parameter by the public methods it calls.
  *
  * - Construction copies `config` (its four fields) and validates the copy,
  *   validates `startingDigest`, and copies `proof` with `new Uint8Array` —
@@ -244,13 +249,10 @@ export function verifyAvlLookup(
  * - Returned values are fresh copies: this verifier's tree outlives the
  *   call, and an aliased leaf buffer mutated by the caller would flow into
  *   later operations.
- * - An engine throw (the recursion residual's RangeError, or an internal
- *   invariant Error) leaves the core's traversal cursors advanced with the
- *   root intact, so every later operation and `digest()` throws: the
- *   instance is indeterminate and must be discarded. Never
- *   `{ success: false }` — an engine throw is not a verification verdict,
- *   and it sets no fail reason: `getLastFailReason()` still answers, with
- *   null unless an earlier operation failed verification.
+ * - An exception escaping the core during an operation leaves the verifier
+ *   indeterminate. Subsequent `performOneOperation()` and `digest()` calls
+ *   throw a plain `Error`. Discard the instance. `getLastFailReason()` still
+ *   returns any previously recorded verification failure, or `null`.
  * - `performOneOperation` returns the prover's ProverOperationResult, so one
  *   interface can drive either side. They agree only while every operation
  *   succeeds: the prover omits a failed operation from its proof and carries

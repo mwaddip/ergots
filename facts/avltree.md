@@ -119,15 +119,15 @@ The step-by-step verifier. It is the public face of `batch_avl_verifier.rs::Batc
   - A key at or beyond a sentinel fails and poisons with `'key-out-of-bounds'`.
 - **`digest()`.** A fresh 33-byte buffer, or `null` once poisoned.
 - **`getLastFailReason()`.**
-  - `null` while healthy.
-  - Once poisoned, the FIRST failure's reason; later operations do not overwrite it.
-  - `AvlVerifyError` throws set no reason.
-  - It is not covered by the fail-stop below: it keeps answering on an indeterminate instance, and a `null` there does not mean the instance is usable, because after an engine throw the instance is indeterminate regardless.
-- **Fail-stop after an engine throw.** A throw that is not an `AvlVerifyError` can escape mid-operation: the recursion residual's `RangeError` (see "No throws on verification failures"), or an internal invariant `Error`. It leaves the core's traversal cursors advanced with the root intact. So the verifier sets a mark around each operation's core call. After such a throw, every later `performOneOperation` and `digest()` throws a plain `Error` saying the instance is indeterminate and must be discarded. It never returns `{ success: false }` for this, because an engine throw is not a rejection.
+  - Returns the first recorded verification failure reason, or `null` if there is none.
+  - Remains callable after an engine throw and returns the same diagnostic as before the throw.
+- **Fail-stop after an engine throw.** `performOneOperation()` marks the verifier indeterminate before its core call and clears the mark when that call returns (see "No throws on verification failures" for the throws that can escape the core). If the core throws during an operation, the mark stays set. Subsequent `performOneOperation()` and `digest()` calls throw a plain `Error`. Discard the instance.
 - **One interface, two asymmetries.** `performOneOperation` returns the prover's `ProverOperationResult`, so one interface can drive either side: a producer's prover or a consumer's verifier. The two agree step for step only while every operation succeeds.
   1. The prover rolls a failed operation back, omits it from the proof, and carries on. The verifier fails and poisons on the same operation. A `{ success: false }` must therefore be fatal to the enclosing batch or block on both sides.
   2. A sentinel key throws `'operation-key-out-of-bounds'` on the prover, but fails and poisons on the verifier.
 - **Invariant.** The same determinism as the functions: no I/O, no clock, no PRNG. Driven step by step over the 50-fixture corpus and the partial fixture, it reproduces every expected result, digest and failure index.
+
+Assignment to `BatchAVLVerifier` requires private members from that class's own declarations, including `config`. To accept an independent verifier with the same public methods, type the parameter by the public methods it calls.
 
 #### Type definitions
 
@@ -216,7 +216,7 @@ type ProverOperationResult =
 
 - **`new BatchAVLProver(keyLength, valueLengthOpt)`** — constructs an empty AVL+ tree holding one −inf sentinel leaf, whose `nextLeafKey` is the +inf key. `keyLength` must be > 0; `valueLengthOpt` is `null` for variable-length values or a positive integer for fixed-length.
 - **`performOneOperation(op)`** — applies a single operation (Insert, Update, Remove, etc.) to the in-memory tree, recording traversal directions for proof generation. Shape-invalid ops (±inf key, wrong key/value length, out-of-range delta) **throw** `AvlVerifyError`; engine-level op failure (e.g. Insert on an existing key) returns `{ success: false }`. On success, returns `{ success: true, value }` (`value` is the old value or `null` if the key was absent). An internal node without a key on the operation's descent throws a plain `Error`, in found mode too. The reference reads the key only in search mode (`batch_avl_prover.rs:441-444` @568e7c3). This is the same deliberate widening as `removedNodes()`' descent, reachable only through an invariant-violating `restoreRoot` tree.
-- **`generateProof()`** — serializes the proof covering all operations since the last call to `generateProof()` (or since construction). Uses the same packed proof format as `ergo_avltree_rust`'s `BatchAVLProver`. Resets direction-tracking state after generation.
+- **`generateProof()`** emits the packed proof for the successful operations recorded in the current proof cycle, then starts a fresh cycle. The proof contains the cycle-start tree in post-order, each unvisited subtree as its label, then the end-of-tree marker and the direction bytes (`BatchAVLProver.scala:250-320`, scrypto 3.1.1, used by SigmaState v6.0.7).
 - **`unauthenticatedLookup(key)`** — walks the tree without modifying it. Returns the value at `key`, or `null` if absent. Does not record directions or touch modified-nodes tracking.
   - It writes no prover state (no directions, no visits, no proof-cycle effect) and reads only the root.
   - It validates the key with `performOneOperation`'s three gates, in the same order and with the same codes. `unauthenticatedLookup` validates nothing and returns `null` instead.
@@ -364,7 +364,7 @@ type AvlVerifyFailReason =               // exported since v0.5.0
   | 'proof-malformed'                    // invalid token byte, stack underflow, balance byte invalid, leaf value length > 4 MiB or > remaining proof (scrypto PR #117)
   | 'digest-mismatch'                    // reconstructed root.label !== startingDigest[0..32]
   | 'directions-exhausted'               // direction/replay bit read ran past proof.length
-  | 'leaf-key-out-of-order'              // key below leaf.key, or unequal to it and not below leaf.nextLeafKey (a key equal to leaf.key is not checked against nextLeafKey)
+  | 'leaf-key-out-of-order'              // key below leaf.key, or above leaf.key and at or above leaf.nextLeafKey
   | 'max-nodes-exceeded'                 // node count crossed the KMZ17 DoS bound
   | 'operation-precondition-failed'      // updateFn rejected (Insert on existing, Update on absent, etc.)
   | 'key-out-of-bounds'                  // op key not STRICTLY inside the ±inf sentinels (0x00×kl / 0xFF×kl) — 6g
@@ -724,4 +724,4 @@ leaf:     0x01 || key(keyLength) || [valueLen(u32) iff valueLengthOpt === null] 
 - `facts/ergoscript-eval.md` — upstream consumer; `SAvlTree.*` method handlers call into this package
 - `CLAUDE.md` — TDD discipline, browser-first rules, confidence-escalation list
 - `~/projects/ergo_avltree_rust/src/` — Rust reference implementation at pin `568e7c3` (verifier + prover; see "History" in "Source mapping")
-- KMZ16 paper: <https://eprint.iacr.org/2016/994> — AVL+ authenticated dictionary; KMZ17 Appendix B documents the `keyMatchesLeaf` range semantics
+- KMZ16 paper: <https://eprint.iacr.org/2016/994> — AVL+ authenticated dictionary; KMZ17 Appendix B documents leaf matching and absent-key successor bounds (`keyMatchesLeaf`)
