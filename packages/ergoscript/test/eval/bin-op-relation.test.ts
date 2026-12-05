@@ -3,8 +3,7 @@
  *
  * Covers all six relational ops:
  *   - Ordering (Lt/Le/Gt/Ge): numeric types only; Fixed(20) envelope cost.
- *   - Equality (Eq/NEq): all SValue kinds; no envelope cost (cost charged
- *     inside sValueEquals, mirroring sigma-rust's eq_with_cost).
+ *   - Equality (Eq/NEq): dynamic cost from DataValueComparer.scala:310-413.
  *
  * Ordering cost per sigma-rust bin_op.rs:205-211:
  *   BinOpKind::Relation(op) => match op {
@@ -13,12 +12,12 @@
  *   }
  * Total for Const+Const ordering: 20 (envelope) + 5 (left) + 5 (right) = 30.
  *
- * Equality cost (data_value_comparer.rs):
+ * Equality cost (DataValueComparer.scala:27-45,310-329,343-346,409-410):
  *   Primitives (Boolean/Byte/Short/Int/Long): EQ_PRIM_COST=3 → total = 5+5+3 = 13.
  *   BigInt: EQ_BIGINT_COST=5 → total = 5+5+5 = 15.
  *   GroupElement: EQ_GROUP_ELEMENT_COST=172 → total = 5+5+172 = 182.
- *   Unit/SigmaProp/cross-type: catch-all → EQ_PRIM_COST=3 → total = 13.
- *   Coll: COLL_MATCH_TYPE_COST=1 + (if same length) per-item bulk cost.
+ *   Unit: zero comparison cost → total = 10.
+ *   Coll: MatchType(1) plus the sequence cost for matching lengths and item types.
  *
  * Error cases:
  *   - 'bin-op-not-numeric': non-numeric operand for ordering op (e.g. Boolean).
@@ -41,7 +40,8 @@ import { ExprParseError } from '../../src/wire/errors'
 import { evaluateWith } from '../../src/eval/evaluate'
 import { makeContext } from '../../src/eval/eval-context'
 import { captureEvalError, hexToBytes, hydrateSValue } from '../_helpers'
-import { sValueEquals, sTypeEquals } from '../../src/eval/bin-op/relation'
+import { sValueEquals } from '../../src/eval/bin-op/relation'
+import { sTypeEquals } from '../../src/mir/stype-helpers'
 
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
@@ -106,7 +106,7 @@ describe('BinOp.Relation family — fixture-driven', () => {
 // ---------------------------------------------------------------------------
 // These directly call sValueEquals to verify Option equality semantics without
 // going through the serialize/parse/evaluate pipeline.
-// EQ_OPTION_COST = 4 per data_value_comparer.rs:19; total for None/None or
+// EQ_OPTION_COST = 4 per DataValueComparer.scala:61; total for None/None or
 // None/Some: 4 (no inner recurse on mismatch). For Some/Some: 4 + EQ_PRIM_COST(3) = 7.
 
 describe('sValueEquals — Option[Int] (unit tests, no fixture)', () => {

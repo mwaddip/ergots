@@ -875,14 +875,14 @@ export type EvalErrorCode =
   // F3 — conformance run, EQ-of-SigmaProp costed walk (1 code; 79 → 80)
   // -------------------------------------------------------------------------
   /**
-   * `compareSValues` SigmaProp arm: the LEFT SigmaBoolean is a conjecture
+   * `sValueEquals` SigmaProp arm: the LEFT SigmaBoolean is a conjecture
    * (Cand / Cor / Cthreshold) and the RIGHT is a DIFFERENT variant (or a leaf
    * when the left is a conjecture). Mirrors JVM `DataValueComparer.scala`
    * `equalSigmaBoolean` `:278-281`:
    *   `case _ => sys.error("Unknown SigmaBoolean type ...")`.
    * The node MatchType(1) is charged BEFORE the throw (cost-then-throw).
    * ASYMMETRY: leaf-left vs conjecture-right → plain `false`; conjecture-left
-   * vs different-right → throw. Applies only to the costed path (ctx present).
+   * vs different-right → throw in the costed comparer.
    * The cost-free structural twin (`sValueStructuralEq` / `primitiveValueEqual`)
    * uses plain `false` for all tag mismatches — no throw.
    *

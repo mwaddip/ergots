@@ -306,12 +306,6 @@
     ]
   },
   "v6/Coll.generic_producers_v6.json": {
-    "comparer": [
-      "pre-endsWith-B.preHeader.votes-Iidx1-v3-a3#301",
-      "pre-endsWith-B.preHeader.votes-Iidx1.direct-v3-a3#397",
-      "pre-startsWith-B.preHeader.votes-Iidx1-v3-a3#300",
-      "pre-startsWith-B.preHeader.votes-Iidx1.direct-v3-a3#396"
-    ],
     "expression-register": [
       "rv-itemd-byIndex.in-B.R4.cc-itemI.direct-v0-a3#1355",
       "rv-itemd-byIndex.in-B.R4.cc-itemL.direct-v0-a3#1362",

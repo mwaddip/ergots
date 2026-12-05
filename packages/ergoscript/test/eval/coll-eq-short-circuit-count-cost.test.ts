@@ -62,9 +62,9 @@ describe('Coll equality — composite path charges per-item on compared count (h
     expect(sValueEquals(a, b, ctx)).toBe(false)
 
     // Expected (JVM, charge-after-loop on compared count):
-    //   outer COLL_MATCH_TYPE_COST          = 1
+    //   outer MATCH_TYPE_COST               = 1
     //   recurse element 0 (inner Coll[Byte], differ at byte 0):
-    //     inner COLL_MATCH_TYPE_COST        = 1
+    //     inner MATCH_TYPE_COST             = 1
     //     inner COA byte cost(compared=1)   = 15 + 2*((1-1)/128+1) = 17
     //   outer per-item DEFAULT cost(compared=1) = 10 + 2*((1-1)/1+1) = 12
     //   total                               = 1 + 1 + 17 + 12 = 31

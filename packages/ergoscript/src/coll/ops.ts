@@ -416,6 +416,76 @@ export function endsWith(
 }
 
 /**
+ * Uncosted `Coll.equals` (`CollsOverArrays.scala:142-154`, `:162-176`,
+ * `:276-288`), reached from `startsWith` / `endsWith` when a collection
+ * item is itself a `Coll`.
+ *
+ * After equal-length and runtime item-type checks:
+ *   - `'array'` vs `'array'` (`:143-144`): `java.util.Objects.deepEquals`
+ *     on the backing arrays — primitive arrays require the same primitive
+ *     array class; elements compare pairwise via `deepEq`.
+ *   - `'pairs'` vs `'pairs'` (`:277-278`): `ls == that.ls && rs == that.rs`,
+ *     recursing on each side under its own class.
+ *   - `'pairs'` vs `'array'` in either order (`:145-152`, `:162-176`,
+ *     `:279-286`): `false` below ErgoTree v3; from v3 requires the array's
+ *     class to be `'Tuple2'` and compares each pair component against
+ *     `ls(i)` / `rs(i)` via `deepEq` (strict Java `Objects.deepEquals`,
+ *     NOT Scala cross-width `==`).
+ */
+export function collEquals(
+  a: CollValue,
+  b: CollValue,
+  deepEq: (x: SValue, y: SValue) => boolean,
+  sameItemType: (x: CollValue, y: CollValue) => boolean,
+  treeVersion: number,
+): boolean {
+  if (a.items.length !== b.items.length) return false
+  if (!sameItemType(a, b)) return false
+  const aCls = classOf(a)
+  const bCls = classOf(b)
+  if (aCls.shape === 'unknown' || bCls.shape === 'unknown') {
+    // An unknown-class collection is always empty (`coll/build.ts` `empty`),
+    // and lengths are already equal here.
+    return true
+  }
+  if (aCls.shape === 'array' && bCls.shape === 'array') {
+    if (
+      (isPrimitiveArrayClass(aCls.array) || isPrimitiveArrayClass(bCls.array)) &&
+      aCls.array !== bCls.array
+    ) {
+      return false
+    }
+    for (let i = 0; i < a.items.length; i++) {
+      if (!deepEq(a.items[i]!, b.items[i]!)) return false
+    }
+    return true
+  }
+  if (aCls.shape === 'pairs' && bCls.shape === 'pairs') {
+    const aSides = splitSides(a, aCls)
+    const bSides = splitSides(b, bCls)
+    return (
+      collEquals(aSides.ls, bSides.ls, deepEq, sameItemType, treeVersion) &&
+      collEquals(aSides.rs, bSides.rs, deepEq, sameItemType, treeVersion)
+    )
+  }
+  if (treeVersion < 3) return false
+  const [pc, pcCls, coa, coaCls] =
+    aCls.shape === 'pairs'
+      ? [a, aCls, b, bCls as Extract<CollClass, { shape: 'array' }>]
+      : [b, bCls as Extract<CollClass, { shape: 'pairs' }>, a, aCls as Extract<CollClass, { shape: 'array' }>]
+  if (coaCls.array !== 'Tuple2') return false
+  const { ls, rs } = splitSides(pc, pcCls)
+  for (let i = 0; i < coa.items.length; i++) {
+    const pairItem = coa.items[i]!
+    if (pairItem.kind !== 'Tuple' || pairItem.items.length !== 2) return false
+    if (!deepEq(pairItem.items[0]!, ls.items[i]!) || !deepEq(pairItem.items[1]!, rs.items[i]!)) {
+      return false
+    }
+  }
+  return true
+}
+
+/**
  * `CollOverArray.patch(from, patch, replaced)` (`CollsOverArrays.scala:94-98`):
  *     val res = toArray.patch(from, patch.toArray, replaced).toArray
  *     builder.fromArray(res)

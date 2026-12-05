@@ -24,10 +24,6 @@ const RED_TABLE_PATH = path.join(__dirname, '../fixtures/conformance/red-table.j
 export const RED_REASONS: Record<string, string> = {
   'collection-length-limit':
     'ergots builds a collection of more than 100,000 items at evaluation; the JVM refuses it in the collection class\'s constructor (core/shared/src/main/scala/sigma/data/CollsOverArrays.scala:13-14, MaxArrayLength in core/shared/src/main/scala/sigma/util/package.scala:7).',
-  comparer:
-    'An item comparison across integer widths or over boxed values on a plain receiver.',
-  'comparer-item-type':
-    "ergots' comparer compares two collections item by item and does not first compare their item types, so where the JVM's `equalDataValues` (data/shared/src/main/scala/sigma/data/DataValueComparer.scala:310, the `Coll` case at `:323` on the test `coll1.tItem != coll2.tItem`) short-circuits to `false` on a `tItem` mismatch ergots either answers the item-by-item result or refuses at an item compare.",
   'method-not-implemented':
     "ergots throws its 'method-not-implemented' code: a method id with no handler, or an argument guard that reuses the code.",
   'method-call-type':

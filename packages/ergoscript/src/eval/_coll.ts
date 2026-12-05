@@ -31,6 +31,7 @@ import {
   byteColl as _byteColl,
   castArray as _castArray,
   classOf as _classOf,
+  collEquals as _collEquals,
   collOverArray as _collOverArray,
   dataItemType as _dataItemType,
   empty as _empty,
@@ -201,6 +202,17 @@ export function endsWith(
   itemEq: (a: SValue, b: SValue) => boolean,
 ): boolean {
   return guard(() => _endsWith(c, ys, itemEq))
+}
+
+/** Uncosted `Coll.equals` (`CollsOverArrays.scala:142-154`, `:162-176`, `:276-288`). */
+export function collEquals(
+  a: CollValue,
+  b: CollValue,
+  deepEq: (x: SValue, y: SValue) => boolean,
+  sameItemType: (x: CollValue, y: CollValue) => boolean,
+  treeVersion: number,
+): boolean {
+  return guard(() => _collEquals(a, b, deepEq, sameItemType, treeVersion))
 }
 
 /** `Coll.updated` (`CollsOverArrays.scala:100-104`, `:430-434`). */

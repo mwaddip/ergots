@@ -176,15 +176,15 @@ describe('BinOp.Relation equality mismatched-numeric coercion (pre-V3)', () => {
   })
 })
 
-describe('BinOp.Relation equality mismatched-numeric — V3+ eval arm (NOT coerced)', () => {
-  it('EQ(Int 5, Long 5) at treeVersion 3 → Boolean false, cost 13 (current behavior, NOT coerced)', () => {
-    // V3+ JVM rejects this at deserialize (SameType check), and since 2026-09-30 so
-    // does ergots' parse (wire/check-build.ts; test/eval/bin-op-sametype-strictness.test.ts).
-    // The eval arm's cross-kind false remains for a node that check never saw.
-    // 5 + 5 + 3 (EQ_PRIM cross-kind) = 13.
+describe('BinOp.Relation equality over boxed values in API-built v3 MIR', () => {
+  it('EQ(Int 5, Long 5) compares by value and charges 13', () => {
+    // The API-built MIR enters DataValueComparer directly (DataValueComparer.scala:313-316).
+    // Cross-width boxed equality is pinned by SANTA EQ.comparer_dispatch.json,
+    // pair-long-item-left-accept#0, 889e518 and Coll.indexOf_comparer_dispatch.json,
+    // long-item-int-arg-accept#0, 889e518.
     const ctx = makeContext({ treeVersion: 3 })
     const value = evalExpr(rel('Eq', intConst(5), longConst(5n)), Env.empty(), ctx) as SValue
-    expect(value).toEqual({ kind: 'Boolean', value: false })
+    expect(value).toEqual({ kind: 'Boolean', value: true })
     expect(ctx.jitCost).toBe(13)
   })
 })

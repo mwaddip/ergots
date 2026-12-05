@@ -162,9 +162,6 @@
     ]
   },
   "v6/authored/Coll.pair_shape_restored.json": {
-    "comparer": [
-      "filter_node_loses_specialised_side-accept#5"
-    ],
     "method-not-implemented": [
       "flatmap_into_pairs_bool_default-errored#2",
       "map_into_pairs_bool_default-errored#0",
@@ -215,10 +212,6 @@
     ]
   },
   "v6/authored/Coll.reference_store_ops.json": {
-    "comparer": [
-      "flatmap-unit-result-eq-accept#48",
-      "unit-patch-identity-map-eq-accept#56"
-    ],
     "method-call-type": [
       "parse-unit-patch-eq-refused-at-parse#73",
       "unit-patch-eq-refused-at-parse#47"
@@ -228,16 +221,8 @@
     ]
   },
   "v6/authored/Coll.specialisation_pair_prefix.json": {
-    "comparer": [
-      "pair_gen_side_startswith_lie_ls-accept#1"
-    ],
     "method-not-implemented": [
       "mapped_receiver_empty_primitive_arg-accept#15"
-    ]
-  },
-  "v6/authored/Coll.specialisation_prefix_suffix.json": {
-    "comparer": [
-      "startswith_byte_concrete_long_arg-accept#1"
     ]
   },
   "v6/authored/Coll.zip_unequal_sides_v6.json": {
@@ -252,9 +237,6 @@
     ]
   },
   "v6/authored/Tuple.binding_provenance_register.json": {
-    "comparer-item-type": [
-      "register-coll-data-zip-eq-accept#6"
-    ],
     "expression-register": [
       "register-coll-expression-accept#3",
       "register-coll-expression-eq-accept#5",
