@@ -15,9 +15,11 @@
 //! Ordering cost: envelope Fixed(20) + Const eval cost (5 per const operand).
 //! Total for Const+Const operands = 20 + 5 + 5 = 30.
 //!
-//! Eq/NEq cost: no envelope charge; cost delegated entirely to the recursive
-//! `eq_with_cost` function in `data_value_comparer.rs`. Type-specific costs:
-//!   EQ_PRIM_COST = 3  (Boolean/Byte/Short/Int/Long/Unit/SigmaProp/cross-type)
+//! Eq/NEq cost: no envelope charge; cost delegated to `DataValueComparer`
+//! (mostly matching `eq_with_cost` in `data_value_comparer.rs`, except `Unit == Unit`
+//! which overrides sigma-rust's 3 to the JVM's 0). Type-specific costs:
+//!   EQ_PRIM_COST = 3  (Boolean/Byte/Short/Int/Long/SigmaProp/cross-type)
+//!   Unit comparison costs 0 (DataValueComparer.scala:409-410).
 //!   EQ_BIGINT_COST = 5
 //!   EQ_GROUP_ELEMENT_COST = 172
 //!   EQ_TUPLE_COST = 4  (+ recursive element costs)
@@ -307,11 +309,12 @@ pub fn generate() -> anyhow::Result<BinOpRelationFixtureFile> {
     // So total = 5 + 5 + 3 = 13.
     // For BigInt: EQ_BIGINT_COST=5 → total = 5 + 5 + 5 = 15.
     // For GroupElement: EQ_GROUP_ELEMENT_COST=172 → total = 5 + 5 + 172 = 182.
-    // For Unit: falls into the catch-all `_` arm → EQ_PRIM_COST=3 → total = 13.
+    // For Unit: the JVM comparison costs 0 (DataValueComparer.scala:409-410).
     // For SigmaProp: falls into the catch-all `_` arm → EQ_PRIM_COST=3 → total = 13.
     //
-    // We do NOT predict costs ourselves — sigma-rust via try_eval_out is the oracle.
-    // The comments above are just context for the test reader.
+    // sigma-rust via try_eval_out is the oracle for all entries except the two Unit
+    // entries below, which override expected_cost to the JVM value (10) because
+    // sigma-rust charges 3 for Unit == Unit where DataValueComparer.scala:409-410 charges 0.
 
     // --- Boolean ---
     entries.push(success_entry("eq_bool_true_true", RelationOp::Eq,
@@ -360,16 +363,16 @@ pub fn generate() -> anyhow::Result<BinOpRelationFixtureFile> {
         Expr::Const(BigInt256::from(1i64).into()))?);
 
     // --- Unit ---
-    // Unit == Unit is always true. Two Const(Unit) both evaluate; sigma-rust
-    // falls to the catch-all arm → EQ_PRIM_COST = 3.
+    // Each Unit constant costs 5. The comparison costs 0 (DataValueComparer.scala:409-410).
     {
         use ergotree_ir::mir::constant::Constant;
         use ergotree_ir::types::stype::SType;
         let unit_const: Expr = Constant { tpe: SType::SUnit, v: ergotree_ir::mir::constant::Literal::Unit }.into();
-        entries.push(success_entry("eq_unit_unit", RelationOp::Eq,
-            unit_const.clone(), unit_const.clone())?);
-        entries.push(success_entry("neq_unit_unit", RelationOp::NEq,
-            unit_const.clone(), unit_const)?);
+        for (name, op) in [("eq_unit_unit", RelationOp::Eq), ("neq_unit_unit", RelationOp::NEq)] {
+            let mut entry = success_entry(name, op, unit_const.clone(), unit_const.clone())?;
+            entry.expected_cost = 10;
+            entries.push(entry);
+        }
     }
 
     // --- GroupElement (secp256k1 generator point, deterministic) ---

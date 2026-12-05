@@ -5,7 +5,7 @@
  * `Coll[SAvlTree]` of length 3 charged our `EQ_COLL_DEFAULT_PER_ITEM` (10,2,1)
  * = 10 + 2*ceil(3/1) = 16, but sigma-rust's `coll_eq_cost`
  * (data_value_comparer.rs:151) dispatches `SAvlTree => EQ_COLL_AVL_TREE_PER_ITEM`
- * (15,5,2) = 15 + 5*ceil(3/2) = 25. Plus the always-paid COLL_MATCH_TYPE_COST(1):
+ * (15,5,2) = 15 + 5*ceil(3/2) = 25. Plus the always-paid MATCH_TYPE_COST(1):
  * ours 17 vs sigma-rust 26 → under by 9.
  *
  * Our `collEqPerItemCost` was missing the SAvlTree/SBox/SPreHeader/SHeader
@@ -34,7 +34,7 @@ describe('Coll[AvlTree] equality cost (iter-20)', () => {
     const ctx = makeContext()
     const eq = sValueEquals(collOfAvlTrees(3), collOfAvlTrees(3), ctx)
     expect(eq).toBe(true)
-    // COLL_MATCH_TYPE_COST(1) + (15 + 5*ceil(3/2)) = 1 + 25 = 26.
+    // MATCH_TYPE_COST(1) + (15 + 5*ceil(3/2)) = 1 + 25 = 26.
     // Pre-fix (DEFAULT 10,2,1): 1 + (10 + 2*3) = 17.
     expect(ctx.jitCost).toBe(26)
   })

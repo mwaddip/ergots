@@ -651,8 +651,6 @@ export function evalFullContextEntry(e: SantaFullCtxEntry): SantaActual {
  * `row is green; remove it from the red table`.
  */
 export const RED_REASONS: Record<string, string> = {
-  comparer:
-    'An item comparison across integer widths or over boxed values on a plain receiver.',
   'method-not-implemented':
     "ergots throws its 'method-not-implemented' code: a method id with no handler, or an argument guard that reuses the code.",
   'expression-register':

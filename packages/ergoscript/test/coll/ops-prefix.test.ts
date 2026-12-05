@@ -107,9 +107,11 @@ describe('startsWith / endsWith — plain array-shape receiver (CollsOverArrays.
     const plainBytes = plainColl(SBYTE, [byte(1), byte(2), byte(3)])
     // Same-class argument.
     expect(startsWith(plainBytes, plainColl(SBYTE, [byte(1)]), sValueStructuralEq)).toBe(true)
-    // Argument of another primitive class — no cast, strict `itemEq` returns `false`.
-    expect(startsWith(plainBytes, plainColl(SLONG, [long(1n)]), sValueStructuralEq)).toBe(false)
-    expect(startsWith(plainBytes, specColl(SINT, [int(1)]), sValueStructuralEq)).toBe(false)
+    // A plain receiver compares the boxed items by numeric value
+    // (SANTA Coll.specialisation_prefix_suffix.json, startswith_byte_concrete_long_arg-accept#1, 889e518;
+    // Coll.prefix_cross_type_equality.json, startswith_short_recv_int_arg-accept#0, 889e518).
+    expect(startsWith(plainBytes, plainColl(SLONG, [long(1n)]), sValueStructuralEq)).toBe(true)
+    expect(startsWith(plainBytes, specColl(SINT, [int(1)]), sValueStructuralEq)).toBe(true)
     // An empty argument matches trivially.
     expect(startsWith(plainBytes, plainColl(SLONG, []), sValueStructuralEq)).toBe(true)
     expect(endsWith(plainBytes, specColl(SINT, []), sValueStructuralEq)).toBe(true)

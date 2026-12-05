@@ -8,7 +8,7 @@ const L = (v: number): SValue => ({ kind: 'Long', value: BigInt(v) })
 const coll = (items: SValue[], elem: SType = SLONG): SValue => ({ kind: 'Coll', elem, items })
 
 describe('sValueStructuralEq — cost-free structural equality', () => {
-  it('matches sValueEquals booleans across kinds (corpus agreement)', () => {
+  it('agrees with costed equality on ordinary data values and boxed integrals', () => {
     const pairs: [SValue, SValue][] = [
       [L(1), L(1)], [L(1), L(2)],
       [{ kind: 'Int', value: 5 }, { kind: 'Int', value: 5 }],
@@ -20,7 +20,7 @@ describe('sValueStructuralEq — cost-free structural equality', () => {
       [{ kind: 'Tuple', items: [L(1), { kind: 'Int', value: 2 }] }, { kind: 'Tuple', items: [L(1), { kind: 'Int', value: 2 }] }],
       [{ kind: 'Option', elem: SLONG, value: L(1) }, { kind: 'Option', elem: SLONG, value: L(1) }],
       [{ kind: 'Option', elem: SLONG, value: null }, { kind: 'Option', elem: SLONG, value: null }],
-      [L(1), { kind: 'Int', value: 1 }], // cross-kind → false
+      [L(1), { kind: 'Int', value: 1 }],
       [coll([coll([L(1)])], { tag: 'SColl', elem: SLONG }), coll([coll([L(1)])], { tag: 'SColl', elem: SLONG })], // nested
       // coa-path (recurseElems=false): Coll[SByte] — the common startsWith/endsWith element type.
       [coll([{ kind: 'Byte', value: 1 }, { kind: 'Byte', value: 2 }], { tag: 'SByte' }), coll([{ kind: 'Byte', value: 1 }, { kind: 'Byte', value: 2 }], { tag: 'SByte' })],
