@@ -8,9 +8,10 @@
  * is enforced by `test/svalue.test.ts`.
  *
  * Error model: a `SValueSerializeError` is thrown for any mismatch between
- * `t` and `v` (e.g. `t.tag === 'SBoolean'` but `v.kind === 'Int'`) and for
- * argument-bounds violations (GroupElement length ≠ 33, STuple arity
- * mismatch, SColl length > 65535). The asymmetry with reader errors is
+ * `t` and `v` (e.g. `t.tag === 'SBoolean'` but `v.kind === 'Int'`), except
+ * at `SUnit` (which emits no bytes and does not inspect `v`, matching
+ * `CoreDataSerializer.scala:23`), and for argument-bounds violations
+ * (GroupElement length ≠ 33, STuple arity mismatch, SColl length > 65535). The asymmetry with reader errors is
  * intentional and matches the rest of the package — serialize-time inputs
  * are programmer-controlled, so a mismatch is a contract violation, not
  * untrusted-data handling.
@@ -174,11 +175,11 @@ export function writeBoxRef(box: ErgoBox, w: ByteWriter): void {
  * violation. Byte output is byte-identical to sigma-rust's
  * `DataSerializer::sigma_serialize` for every well-formed (t, v) pair.
  *
- * Implemented as a single exhaustive switch on `t.tag`. Each arm
- * additionally narrows on `v.kind` and throws if the value variant doesn't
- * match the type — this catches programmer errors at the producer rather
- * than emitting corrupt bytes that would fail downstream parsing or
- * (worse) silently round-trip incorrectly.
+ * Implemented as a single exhaustive switch on `t.tag`. Each arm except
+ * `SUnit` additionally narrows on `v.kind` and throws if the value variant
+ * doesn't match the type. The JVM's zero-width `SUnit` arm returns without
+ * reading the value (`CoreDataSerializer.scala:23` at sigma-state v6.0.7),
+ * so a static Unit slot emits no bytes regardless of the runtime value.
  */
 export function serializeSValue(t: SType, v: SValue, treeVersion: number, w: ByteWriter): void {
   switch (t.tag) {
@@ -306,8 +307,8 @@ export function serializeSValue(t: SType, v: SValue, treeVersion: number, w: Byt
     }
 
     case 'SUnit':
-      assertKind(t, v, 'Unit')
-      // 0 bytes — nothing to emit.
+      // CoreDataSerializer.scala:23 at sigma-state v6.0.7: the SUnit arm
+      // does not cast or otherwise inspect `v`; it emits no bytes.
       return
 
     case 'SColl': {
