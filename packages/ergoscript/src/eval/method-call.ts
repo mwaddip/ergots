@@ -49,6 +49,7 @@ import { evalExpr } from './eval'
 import { SCOLL_BYTE, creationInfoTupleSValue } from './_box-synthesis'
 import { boxBytesOf, boxIdOf } from './_box-id'
 import { serializeBoxBytesWithoutRef } from '../wire/ergo-box-bytes'
+import { STypeSerializeError } from '../wire/serialize-stype'
 import { sValueEquals } from './bin-op/relation'
 import { decodePoint, pointAdd, pointNegate, encodePoint, expPoint } from '../crypto/secp256k1'
 import {
@@ -264,7 +265,14 @@ function registerHandlers(): void {
     }
     // ALWAYS canonical re-serialization (no retained candidate slice JVM-side).
     // Specialised — `CBox.scala:26` `Colls.fromArray(ebox.bytesWithNoRef)` under `Byte`.
-    return byteColl(serializeBoxBytesWithoutRef(obj.value), true)
+    try {
+      return byteColl(serializeBoxBytesWithoutRef(obj.value), true)
+    } catch (e) {
+      if (e instanceof STypeSerializeError) {
+        throw new EvalError(`SBox.bytesWithoutRef serialization failed: ${e.message}`, 'serialize-failed', { cause: e })
+      }
+      throw e
+    }
   } })
 
   // SBox.id (99:5) — op-form ExtractId (extract-id.ts), cost 12.
