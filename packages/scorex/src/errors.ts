@@ -33,7 +33,7 @@
  *                           negative size).
  */
 export class ReaderError extends Error {
-  constructor(message: string, public readonly code: 'truncated' | 'vlq-overflow' | 'slice-out-of-bounds' | 'array-too-large' | 'max-tree-depth-exceeded' | 'position-limit-exceeded' | 'value-out-of-range' | 'position-out-of-range') {
+   constructor(message: string, public readonly code: 'truncated' | 'vlq-overflow' | 'slice-out-of-bounds' | 'array-too-large' | 'max-tree-depth-exceeded' | 'position-limit-exceeded' | 'value-out-of-range' | 'position-out-of-range' | 'arity-out-of-range') {
     super(message);
     this.name = 'ReaderError';
   }
