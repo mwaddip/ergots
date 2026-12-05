@@ -46,11 +46,15 @@ import { EvalError } from './eval-context'
 import { evalExpr } from './eval'
 import { byteColl } from './_coll'
 
+/** Evaluate the opcode's operands (trees.scala:1008-1011). */
 export function evalXor(e: Xor, env: Env, ctx: EvalContext): SValue {
-  // Eval both operands, then guard, then charge the per-pair cost on the
-  // shorter length, then iterate min(l,r) pairs with per-byte unbox.
   const leftV = evalExpr(e.left, env, ctx)
   const rightV = evalExpr(e.right, env, ctx)
+  return xorWithCosting(leftV, rightV, ctx)
+}
+
+/** Shared by the Xor opcode and Global.xor (trees.scala:1021-1025, methods.scala:1917-1920). */
+export function xorWithCosting(leftV: SValue, rightV: SValue, ctx: EvalContext): SValue {
   if (leftV.kind !== 'Coll') {
     throw new EvalError(
       `Xor: expected Coll[Byte] left, got kind='${leftV.kind}'`,

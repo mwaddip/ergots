@@ -9,7 +9,7 @@
  *     `code: string` for ergonomic construction in each arm without needing to
  *     import this type).
  *
- * The union below holds 90 codes, grouped by area and documented one by one;
+ * The union below holds 92 codes, grouped by area and documented one by one;
  * `facts/ergoscript-eval.md` carries the same taxonomy as a contract.
  *
  * `'tree-version-above-activated'` is raised by `dispatchTreeBody` (the entry
@@ -262,11 +262,13 @@ export type EvalErrorCode =
   // -------------------------------------------------------------------------
   /**
    * `MethodCall` / `PropertyCall` dispatcher: the `(typeId, methodId)` pair
-   * has no registered handler in the HANDLERS registry. Also reused for
-   * defensive shape mismatches inside registered handlers (e.g., obj.kind
-   * doesn't match what the handler expects). Option 1 of the error-taxonomy
-   * decision in the design spec (compact taxonomy; revisit if any defensive
-   * throw becomes externally-meaningful).
+   * has no registered handler in the HANDLERS registry (except the catalogued
+   * reflective-eval misses `Coll.append` (12:9) and `SigmaProp.propBytes`
+   * (8:1), which raise `'unsupported-eval-node'`). Also reused for defensive
+   * shape mismatches inside registered handlers (e.g., obj.kind doesn't match
+   * what the handler expects). Option 1 of the error-taxonomy decision in the
+   * design spec (compact taxonomy; revisit if any defensive throw becomes
+   * externally-meaningful).
    *
    * Source: ergotree-interpreter/src/eval/method_call.rs:17,
    *         ergotree-interpreter/src/eval/property_call.rs:16
@@ -962,10 +964,14 @@ export type EvalErrorCode =
    * ⚠ Grading coupling (load-bearing — do NOT rename to a not-impl code):
    * SANTA's dasher maps ONLY 'method-not-implemented' to its
    * not-implemented category (santa ts-runner/src/runner.ts:152); every
-   * other EvalError grades as errored. These vectors EXPECT errored — a
-   * distinct code is what makes the reject visible as a reject. The 4
-   * unit/mutation suites (TreeLookup, CreateAvlTree) and
-   * test/eval/jvm-no-eval-nodes.test.ts pin the exact code as a local
+   * `EvalError` grades as errored. Also raised at method dispatch for the
+   * catalogued reflective-eval misses `Coll.append` (12:9) and
+   * `SigmaProp.propBytes` (8:1) after evaluating receiver/arguments and
+   * charging the 4-unit call overhead (`values.scala:1381-1391`,
+   * `SMethod.scala:139-161`). These vectors EXPECT errored — a distinct code
+   * is what makes the reject visible as a reject. The 4 unit/mutation suites
+   * (TreeLookup, CreateAvlTree), test/eval/jvm-no-eval-nodes.test.ts, and
+   * test/eval/collection-length-limit.test.ts pin the exact code as a local
    * tripwire.
    */
   | 'unsupported-eval-node'
@@ -1224,3 +1230,15 @@ export type EvalErrorCode =
    * `'global-deserialize-failed'`, `'subst-constants-error'`.
    */
   | 'tree-version-above-activated'
+
+  // -------------------------------------------------------------------------
+  // Collection length limit (100,000 items)
+  // -------------------------------------------------------------------------
+  /**
+   * Array-backed collection construction exceeded `MAX_ARRAY_LENGTH` (100,000),
+   * mirroring JVM `CollOverArray`'s `require(toArray.length <= MaxArrayLength)`
+   * (`CollsOverArrays.scala:11-17`, `package.scala:7` at sigma-state v6.0.7).
+   * Raised by the `eval/_coll.ts` facade translating `CollLengthLimit` and by
+   * `SigmaPropBytes` when serialized proposition bytes exceed 100,000.
+   */
+  | 'coll-length-limit-exceeded'

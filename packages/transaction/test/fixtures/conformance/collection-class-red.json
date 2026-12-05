@@ -218,11 +218,5 @@
       "generic-producers-spend-row-rv-regs-startsWith-B.SELF.R3._2-Iconst0-v3-a3#111",
       "generic-producers-spend-row-rv-regs-startsWith-B.SELF.getReg1-Iconst0-v3-a3#106"
     ]
-  },
-  "patch-array-class.json": {
-    "method-not-implemented": [
-      "patch-array-class-spend-coll5-patch-B.globalxor-ctl0-v0-a3#100",
-      "patch-array-class-spend-coll5-patch-B.globalxor-ctl0-v3-a3#101"
-    ]
   }
 }
