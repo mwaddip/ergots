@@ -148,13 +148,7 @@ function parseSigmaBooleanBody(r: ByteReader): SigmaBoolean {
     case OP_AND:
     case OP_OR: {
       // sigma-rust cand.rs:67-69 / cor.rs:67-69: put_u16(items_count as u16), VLQ on wire.
-      const count = r.readVlqU()
-      if (count > 0xffff) {
-        throw new SigmaBooleanParseError(
-          `SigmaConjecture items_count ${count} exceeds u16 bound`,
-          'arity-out-of-range'
-        )
-      }
+      const count = r.readUShortVLQ('SigmaConjecture items_count', 'arity-out-of-range')
       if (count < 1) {
         throw new SigmaBooleanParseError(
           `SigmaConjecture must have at least 1 item, got ${count}`,
@@ -171,17 +165,8 @@ function parseSigmaBooleanBody(r: ByteReader): SigmaBoolean {
       // writes the same pair as put_u16, VLQ on wire. Only then does the JVM read the n children;
       // only after that does CTHRESHOLD(k, children)'s constructor run its require (:223),
       // `k >= 0 && k <= children.length && children.length <= 255`.
-      const k = r.readVlqU()
-      if (k > 0xffff) {
-        throw new SigmaBooleanParseError(`Cthreshold k=${k} exceeds u16 bound`, 'cthreshold-k-out-of-range')
-      }
-      const count = r.readVlqU()
-      if (count > 0xffff) {
-        throw new SigmaBooleanParseError(
-          `Cthreshold items_count ${count} exceeds u16 bound`,
-          'arity-out-of-range'
-        )
-      }
+      const k = r.readUShortVLQ('Cthreshold k', 'cthreshold-k-out-of-range')
+      const count = r.readUShortVLQ('Cthreshold items_count', 'arity-out-of-range')
       // Stricter than the JVM (which accepts n = 0): items.length < 1 has no JVM analogue in the
       // require — it's ergots' own BoundedVec-style lower bound. It stays here, before the children,
       // because with n = 0 there are no children to read, so its position makes no difference.

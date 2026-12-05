@@ -60,4 +60,16 @@ describe('Input codec', () => {
     serializeContextExtension(parseContextExtension(new ByteReader(bytes), 3, new Map()), w1);
     expect(bytesToHex(w1.toBytes())).toBe(bytesToHex(bytes));
   });
+
+  it('proof length 2^32 (wraps to 0) accepts empty proof', () => {
+    // boxId(32) | proofLen VLQ(2^32) | extensionCount VLQ(0)
+    const proofVlq = Uint8Array.from([0x80, 0x80, 0x80, 0x80, 0x00]) // VLQ for 2^32
+    const bytes = Uint8Array.from([
+      ...Array.from({ length: 32 }, () => 0x22),
+      ...proofVlq,
+      0x00
+    ])
+    const parsed = parseInput(new ByteReader(bytes), 3, new Map())
+    expect(parsed.spendingProof.proofBytes.length).toBe(0)
+  });
 });
