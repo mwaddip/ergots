@@ -98,17 +98,13 @@ export function replayComparison(
 }
 
 /**
- * Ports batch_avl_verifier.rs::BatchAVLVerifier::key_matches_leaf (lines 251-265 @568e7c3).
+ * JVM counterpart: BatchAVLVerifier.scala:93-107 (scrypto 3.1.1,
+ * used by SigmaState v6.0.7).
  *
- * The verifier does not store keys in internal nodes, so it must check the
- * key against the leaf's range during operation execution. This function asserts
- * that the key lies in [leaf.key, leaf.nextLeafKey) and returns whether it is
- * exactly equal to leaf.key.
- *
- * Returns:
- *   { ok: true, matches: true }  — key === leaf.key (exact match; found the leaf)
- *   { ok: true, matches: false } — leaf.key < key < leaf.nextLeafKey (not found, but valid position)
- *   { ok: false, reason: 'leaf-key-out-of-order' } — key outside [leaf.key, leaf.nextLeafKey); proof corrupt
+ * An exact match with `leaf.key` returns `{ ok: true, matches: true }`
+ * immediately. A key strictly between `leaf.key` and `leaf.nextLeafKey`
+ * returns `{ ok: true, matches: false }`. The remaining keys fail with
+ * `'leaf-key-out-of-order'`.
  *
  * See https://eprint.iacr.org/2016/994 Appendix B, paragraph "Our Algorithms".
  */

@@ -631,12 +631,17 @@ export class BatchAVLProver {
   // -------------------------------------------------------------------------
 
   /**
-   * Serialize a proof covering all operations since the last call to
-   * generateProof() (or since construction). Uses post-order traversal
-   * of the modified subtree, directions bit-string, and end-of-tree marker.
+   * Emits the packed proof for the successful operations recorded in this
+   * proof cycle. The proof contains the cycle-start tree in post-order, each
+   * unvisited subtree as its label, then the end-of-tree marker and the
+   * direction bytes.
    *
-   * Throws a plain `Error` while the proof cycle is indeterminate — after an
-   * operation threw on an engine inconsistency (P3, 0.5.0); `restoreRoot()` clears that.
+   * JVM counterpart: BatchAVLProver.scala:250-320 (scrypto 3.1.1,
+   * used by SigmaState v6.0.7). See UtxoStateReader.scala:38-40 (Ergo v6.0.8)
+   * for a caller that records lookups before generating the proof.
+   *
+   * Throws a plain `Error` while the proof cycle is indeterminate.
+   * `restoreRoot()` starts a fresh cycle.
    */
   generateProof(): Uint8Array {
     this.assertCycleUsable('generateProof')
@@ -789,8 +794,8 @@ export class BatchAVLProver {
    * descent node — reachable only via an invariant-violating `restoreRoot`
    * tree; see facts/avltree.md's invariant-throws bullet.
    *
-   * Throws a plain `Error` while the proof cycle is indeterminate — after an
-   * operation threw on an engine inconsistency (P3, 0.5.0); `restoreRoot()` clears that.
+   * Throws a plain `Error` while the proof cycle is indeterminate.
+   * `restoreRoot()` starts a fresh cycle.
    */
   removedNodes(): AvlNode[] {
     this.assertCycleUsable('removedNodes')

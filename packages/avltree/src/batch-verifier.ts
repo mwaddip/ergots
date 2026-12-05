@@ -277,8 +277,12 @@ export class VerifierCore {
   }
 
   /**
-   * performOneOperation's body. `onLeaf` observes the leaf the operation
-   * resolves at, and only once keyMatchesLeaf's range check approved it.
+   * performOneOperation's body. `onLeaf` observes a leaf after
+   * `keyMatchesLeaf` accepts an exact match or a key strictly between
+   * the leaf key and its successor.
+   *
+   * JVM `performOneOperation` and leaf matching: BatchAVLVerifier.scala:251-257 and
+   * BatchAVLVerifier.scala:93-107 (scrypto 3.1.1, used by SigmaState v6.0.7).
    *
    * `protected` since 0.7.0: a subclass that owns a recorded entry point of
    * its own (e.g. a downstream neighbor-lookup) calls this to consume the next

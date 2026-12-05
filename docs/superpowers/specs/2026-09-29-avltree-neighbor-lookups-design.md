@@ -84,12 +84,11 @@ tree. All found zero mismatches and zero observer violations.
 
 1. **The leaf a `Lookup` reaches for an absent key is the predecessor, with
    `leaf.key < key < leaf.nextLeafKey`, on both sides.**
-   - **Verifier:** this is enforced, not just observed. `keyMatchesLeaf`
-     (`tree-traversal.ts:115-123`) fails the operation with
-     `'leaf-key-out-of-order'` unless `leaf.key < key < leaf.nextLeafKey` for an
-     absent key, or `key == leaf.key` for a present key (corrected in the
-     whole-branch review: a present key's nextLeafKey is not checked, as in both
-     references).
+   - **Verifier:** `keyMatchesLeaf` accepts a present key as soon as it equals
+     `leaf.key`. For an absent key it requires
+     `leaf.key < key < leaf.nextLeafKey` and returns
+     `'leaf-key-out-of-order'` outside those bounds
+     (`BatchAVLVerifier.scala:93-107`, scrypto 3.1.1, used by SigmaState v6.0.7).
    - **Prover:** the descent (`batch-prover.ts:188-219`) goes right on "key ≥ node
      key" and lands on the largest leaf key ≤ the lookup key. An internal node's
      key is the minimum of its right subtree. Holds on trees built by this API's
@@ -157,8 +156,9 @@ consumer.
 Both `buildCallbacks` implementations take an optional observer,
 `onLeaf?: (leaf: LeafNode, matches: boolean) => void`:
 
-- **Verifier** (`batch-verifier.ts:180-198`): calls `onLeaf` inside its
-  `keyMatchesLeaf` callback, only when the range check returned `ok`.
+- **Verifier:** calls `onLeaf` when `keyMatchesLeaf` accepts an exact match or a
+  key strictly between the leaf key and its successor
+  (`BatchAVLVerifier.scala:93-107`, scrypto 3.1.1, used by SigmaState v6.0.7).
 - **Prover** (`batch-prover.ts:222-226`): calls it with the `found` value its
   callback already returns.
 
@@ -345,9 +345,9 @@ So the wrapper marks itself unusable before each delegation and clears the mark
 after the delegation returns. This is a flag set around the call, not a
 try/catch. If a call throws, the mark stays set, and every later call to
 `performOneOperation`, `performLookupWithNeighbors` or `digest()` throws a plain
-`Error` saying the instance is indeterminate and must be discarded. That result is
-never `{ success: false }`: a thrown engine error is not a rejection. API.md says
-to discard the instance.
+`Error` saying the instance is indeterminate. Discard the instance.
+`getLastFailReason()` still returns the first recorded verification failure
+reason, or `null` if there is none.
 
 **Why returned buffers are copies.** A returned buffer that aliased a live leaf,
 once mutated by the caller, would flow into later operations of the same verifier.
@@ -664,8 +664,8 @@ TDD per `CLAUDE.md`: each item is RED before its code exists. General rules:
      `new Uint8Array` copy against `Buffer`-like callers.
    - **Unusable after an engine throw.** A deep-spine proof with a matching
      digest is built with the builders in `verifier-adversarial-recursion.test.ts`,
-     and an operation descending it throws `RangeError`. Every later call then
-     throws; none returns `{ success: false }`.
+     and an operation descending it throws `RangeError`. Later operation and
+     digest calls throw a plain `Error`. `getLastFailReason()` returns `null`.
 8. **Rust byte-equality for the public verifier.**
    - Every corpus fixture (`test/fixtures/avltree/`, 50 files) is driven step by
      step. Success fixtures reproduce the expected per-operation results and final

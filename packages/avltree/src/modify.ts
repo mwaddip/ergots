@@ -285,7 +285,7 @@ function handleLeafMatch(
 
 /**
  * Ports Rust modify_helper lines 344-367 @568e7c3 — the `else` branch
- * (key falls in the gap [leaf.key, leaf.nextLeafKey)).
+ * (absent key strictly between leaf.key and leaf.nextLeafKey).
  *
  * leaf.key < op.key < leaf.nextLeafKey. Behavior by operation:
  *   - Lookup             — short-circuit; oldValue = null, no change.
