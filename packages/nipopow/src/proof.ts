@@ -1,60 +1,14 @@
 /**
- * NipopowProof parse/serialize.
- *
- * NipopowProof = (m, k, prefix: PoPowHeader[], suffixHead: PoPowHeader, suffixTail: Header[], continuous: boolean)
- *
- * WIRE FORMAT — JVM dialect (canonical: NipopowProof.scala; see "Task 7b"
- * note below). Structurally identical to sigma-rust's ergo-nipopow/src/nipopow_proof.rs
- * NipopowProof::scorex_serialize / scorex_parse EXCEPT for the final byte:
- *
- *   m:                      VLQ u32  (put_u32 = VLQ, plain unsigned — NOT zigzag)
- *   k:                      VLQ u32
- *   prefix_length:          VLQ u32  (number of prefix PoPowHeader entries)
- *   for each prefix entry:
- *     size:                 VLQ u32  (byte length of the PoPowHeader; read & discarded on parse)
- *     PoPowHeader bytes:    (header_size: VLQ u32 + header_bytes + interlinks_count: VLQ u32 +
- *                            interlink_bytes + proof_size: VLQ u32 + proof_bytes)
- *   suffix_head_size:       VLQ u32  (byte length of suffix_head PoPowHeader; read & discarded)
- *   suffix_head:            PoPowHeader
- *   suffix_tail_length:     VLQ u32  (number of tail Header entries)
- *   for each suffix_tail:
- *     size:                 VLQ u32  (byte length of the Header; read & discarded on parse)
- *     Header bytes:         full serialized Header
- *   continuous:             1 byte, REQUIRED   (JVM: `w.put(if (obj.continuous) 1 else 0)`
- *                            on serialize; `val continuous = if (r.getByte() == 1) true else false`
- *                            on parse — unconditional read, always present on the wire)
- *
- * KEY FINDING (STEP 0 inspection of sigma-rust source):
- *   - m and k are plain VLQ u32 (put_u32), NOT zigzag VLQ.
- *   - The facts/nipopow.md "ZigZag VLQ" comment applies to the P2P ENVELOPE's
- *     GetNipopowProof message (code 90), NOT to the inner proof's m/k fields.
- *   - Every size/length/count field uses VLQ u32.
- *   - Each element (both PoPowHeader and Header in suffix_tail) is preceded by
- *     a VLQ u32 size prefix that is written but DISCARDED on parse (the parser
- *     does not use it to bound the read; it just reads the next item inline).
- *   - suffix_tail length is explicit (VLQ u32), NOT implicit from k-1.
- *
- * TASK 7B (2026-08-18/19): the SANTA JVM prover vectors revealed that
- * sigma-rust's dialect — which every fixture in this package was generated
- * through, and which this codec originally spoke — OMITS the trailing
- * `continuous` byte that the JVM's `NipopowProofSerializer` always writes
- * and always reads (unconditional `getByte()`, not a length-gated optional
- * field). This is a sigma-rust divergence from its own JVM reference,
- * deliberately NOT followed here — ergots now speaks the JVM dialect.
- * Reference (canonical): `NipopowProof.scala` in the JVM Ergo node,
- * `~/projects/ergo-jvm-pr/ergo-core/src/main/scala/org/ergoplatform/modifiers/history/popow/NipopowProof.scala`,
- * serialize ~line 208 / parse ~line 226. Note the JVM parser maps ANY byte
- * != 1 to `false` (does not reject 2..255); ergots is deliberately STRICTER
- * — see `parseProof`'s continuous-byte handling below and facts/nipopow.md.
- *
- * Reference: sigma-rust ergo-nipopow/src/nipopow_proof.rs lines 203-261
- * (structural layout only — sigma-rust's own trailing byte is absent; see
- * Task 7b note above for why this codec does not follow it there).
+ * Binary NiPoPoW proof codec (Ergo v6.0.8, NipopowProof.scala:197-234).
+ * The wire starts with unsigned VLQ m, k and prefix count. Each prefix item,
+ * the suffix head, and each suffix-tail header carry a VLQ byte length.
+ * The suffix tail has its own VLQ count. A single continuous byte ends the proof.
  */
 
 import { ByteReader, ByteWriter, ReaderError, readVlqU32 } from '@ergots/scorex';
 import { parsePoPowHeader, serializePoPowHeader, type PoPowHeader } from './popow-header.ts';
-import { parseHeader, serializeHeader, type Header } from '@ergots/scorex';
+import { serializeHeader, type Header } from '@ergots/scorex';
+import { parseProofHeader } from './header.ts';
 import { ProofParseError } from './errors.ts';
 import { writeVlqU32 } from './vlq-write.ts';
 
@@ -64,16 +18,7 @@ export interface NipopowProof {
   prefix: PoPowHeader[];
   suffixHead: PoPowHeader;
   suffixTail: Header[];
-  /**
-   * JVM wire dialect (NIP-12, Task 7b): required trailing byte, strictly
-   * `0` (false) or `1` (true) on parse — see `parseProof`'s continuous-byte
-   * handling for the deliberate strictness delta vs the JVM's lenient
-   * `!= 1 → false`. Since 0.4.0, `verifyParsedProof`/`verifyProof` accept
-   * `continuous === true` proofs too, subject to `hasValidDifficultyHeaders`
-   * (`'missing-difficulty-headers'` on failure) — see "Difficulty functions"
-   * in facts/nipopow.md. A successfully-verified proof's `continuous` can
-   * now be either value.
-   */
+  /** Wire values 0 and 1 map to false and true (Ergo v6.0.8, NipopowProof.scala:215,233). */
   continuous: boolean;
 }
 
@@ -82,7 +27,7 @@ export interface NipopowProof {
 // ─────────────────────────────────────────────────────────────────────────────
 
 const MAX_PROOF_BYTES = 2_000_000;
-/** Upper bound matching sigma-rust MAX_NIPOPOW_PROOF_ELEMENTS = 20_000. */
+/** Package-local upper bound on prefix and suffix-tail element counts. */
 const MAX_ELEMENTS = 20_000;
 /** JVM PoPowParams.isValid signed Int.MaxValue cap for m, k, and m + k. */
 const I32_MAX = 0x7fffffff;
@@ -93,12 +38,9 @@ const I32_MAX = 0x7fffffff;
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Parse a NipopowProof from its ScorexSerializable wire encoding.
- *
- * The returned proof's serialization is byte-identical to the input
- * (round-trip invariant).
- *
- * @throws ProofParseError on empty/oversized input, truncation, or VLQ overflow.
+ * Parse a length-bounded NiPoPoW proof (Ergo v6.0.8, NipopowProof.scala:218-234).
+ * Header points are decoded before proof verification.
+ * @throws ProofParseError on malformed input.
  */
 export function parseProof(bytes: Uint8Array): NipopowProof {
   if (bytes.length === 0) {
@@ -111,16 +53,17 @@ export function parseProof(bytes: Uint8Array): NipopowProof {
   const r = new ByteReader(bytes);
 
   try {
-    // m: VLQ u32 (plain unsigned)
+    // m: VLQ u32 (plain unsigned). Enforces JVM PoPowParams.isValid
+    // (PoPowParams.scala:23-24) eagerly at parse time; the node parses any Int
+    // (NipopowProof.scala:219-220) and checks in isValid (NipopowProof.scala:75).
     const m = readVlqU32(r, 'm');
-    // NIP-03 / JVM PoPowParams.isValid: m must be in [1, Int.MaxValue].
     if (m === 0 || m > I32_MAX) {
       throw new ProofParseError(`m must be in [1, ${I32_MAX}], got ${m}`, 'invalid-m');
     }
 
-    // k: VLQ u32 (plain unsigned)
+    // k: VLQ u32 (plain unsigned). Same eager check for PoPowParams.isValid
+    // (PoPowParams.scala:23-24): k in [1, Int.MaxValue] and m + k <= Int.MaxValue.
     const k = readVlqU32(r, 'k');
-    // NIP-04 / JVM PoPowParams.isValid: k must be in [1, Int.MaxValue] and m + k <= Int.MaxValue.
     if (k === 0 || k > I32_MAX) {
       throw new ProofParseError(`k must be in [1, ${I32_MAX}], got ${k}`, 'invalid-k');
     }
@@ -133,10 +76,7 @@ export function parseProof(bytes: Uint8Array): NipopowProof {
     if (prefixLen > MAX_ELEMENTS) {
       throw new ProofParseError(`prefix_length ${prefixLen} exceeds sanity limit`, 'oversized');
     }
-    // Note (NIP-04 audit re-scope): sigma-rust accepts an empty prefix
-    // (`NipopowProof::scorex_parse` has no lower bound; `is_valid` does not check
-    // `prefix.is_empty()`). We mirror that to stay byte-compatible. The previous
-    // facts claim `prefix.length >= 1` was overstated; see facts/nipopow.md.
+    // An empty prefix is accepted at parse time (NipopowProof.scala:221-225).
 
     // Parse prefix entries: each preceded by a VLQ u32 size prefix bounding the element.
     const prefix: PoPowHeader[] = [];
@@ -191,12 +131,7 @@ export function parseProof(bytes: Uint8Array): NipopowProof {
       );
     }
 
-    // suffix_tail_length: VLQ u32 (explicit count, NOT k-1)
-    // Note (NIP-04 audit re-scope): the wire format stores the tail length
-    // explicitly; sigma-rust does NOT enforce `length == k - 1`. Real proofs
-    // generated in "anchor" mode have `length == 0` even when `k > 1` (see
-    // fixture `chain-64-m2-k2-anchor`). The previous facts claim
-    // `suffixTail.length === k - 1` was overstated; see facts/nipopow.md.
+    // The suffix tail has an explicit VLQ element count.
     const tailLen = readVlqU32(r, 'suffix_tail_length');
     if (tailLen > MAX_ELEMENTS) {
       throw new ProofParseError(`suffix_tail_length ${tailLen} exceeds sanity limit`, 'oversized');
@@ -216,7 +151,7 @@ export function parseProof(bytes: Uint8Array): NipopowProof {
       const stSubR = new ByteReader(stBytes);
       let tailHeader: Header;
       try {
-        tailHeader = parseHeader(stSubR);
+        tailHeader = parseProofHeader(stSubR);
       } catch (e) {
         if (e instanceof ProofParseError) throw e;
         if (e instanceof ReaderError) throw new ProofParseError(`suffix_tail[${i}]: ${e.message}`, e.code);
@@ -231,24 +166,14 @@ export function parseProof(bytes: Uint8Array): NipopowProof {
       suffixTail.push(tailHeader);
     }
 
-    // continuous: 1 byte, REQUIRED (JVM dialect — NIP-12, Task 7b; see the
-    // file-header doc comment). Unconditional read: the JVM parser does not
-    // gate this on any preceding length/presence field, so a proof that ends
-    // exactly at suffix_tail (the pre-Task-7b sigma-rust-dialect shape) is
-    // now truncated, not merely "at end of a valid proof".
+    // The proof ends with a required continuous byte.
     let continuousByte: number;
     try {
       continuousByte = r.readU8();
     } catch {
       throw new ProofParseError('continuous byte: truncated', 'truncated');
     }
-    // Deliberate strictness delta vs the JVM: the JVM parser maps ANY byte
-    // != 1 to `false` (accepts 2..255 silently, then would re-serialize as
-    // 0 — it does not round-trip non-canonical bytes). ergots instead
-    // accepts exactly 0 or 1 and rejects everything else with a typed error,
-    // preserving the byte-exact round-trip invariant for every proof this
-    // parser accepts — the same "documented hardening where the reference is
-    // permissive" precedent as NIP-03/NIP-04 (m=0 / k=0 rejection).
+    // The parser accepts the two wire values emitted by the node serializer.
     let continuous: boolean;
     if (continuousByte === 0) {
       continuous = false;
@@ -280,12 +205,7 @@ export function parseProof(bytes: Uint8Array): NipopowProof {
 // Serialize
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Serialize a NipopowProof to its ScorexSerializable wire encoding.
- *
- * For any proof returned by parseProof(b), serializeProof(parseProof(b)) === b
- * byte-for-byte (round-trip invariant).
- */
+/** Serialize a proof in the node's wire layout (Ergo v6.0.8, NipopowProof.scala:197-215). */
 export function serializeProof(p: NipopowProof): Uint8Array {
   const w = new ByteWriter();
 
@@ -320,7 +240,7 @@ export function serializeProof(p: NipopowProof): Uint8Array {
     w.writeBytes(hBytes);
   }
 
-  // continuous: 1 byte, REQUIRED (JVM dialect — NIP-12, Task 7b)
+  // Continuous flag (0 or 1).
   w.writeU8(p.continuous ? 1 : 0);
 
   return w.toBytes();

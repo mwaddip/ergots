@@ -54,13 +54,12 @@ A registry copy left by an earlier install stays on disk after the pin changes; 
 2. Update transaction's pin to exactly that version and bump transaction itself. A new error code breaks consumers' exhaustive `switch`es, so it is a minor bump.
 3. `npm install` so the workspace link resolves again, then `npm run build`, `npm test`, `npm pack --dry-run --workspace @ergots/transaction`, and publish.
 
-The same holds between ergoscript and scorex: ergoscript pins `@ergots/scorex` exactly and imports it at module load. The sized-tree work (spec `docs/specs/2026-09-28-sized-tree-declared-size-design.md`) crosses all three packages, so release it in the order **scorex → ergoscript → transaction**:
+The same holds between ergoscript, nipopow, and scorex: both pin `@ergots/scorex` exactly and import it at module load. Release in the order **scorex → ergoscript / nipopow → transaction**:
 
 1. **scorex.** `ByteReader` gains `peekU8`, the `position` setter and the negative `readBytes` guard, `ReaderError` gains `'position-out-of-range'`, `parseHeader` takes the `validatePoint` option, and `parseAutolykosSolution` takes an optional `validatePoint` parameter. The new code makes it a minor bump. Build, test and publish it.
 2. **ergoscript.** Its tree parse calls `peekU8` and the `position` setter, so pin scorex to exactly the version from step 1. It gains exports (`boxTreeOf`, `reencodeTreeBytes`, `seedBoxTree`, `boxBytesOf`, `boxIdOf`, `ExprTpeError`, `MAX_PROPOSITION_SIZE`, the `ParseTreeOptions` type) and error codes, so it is a minor bump. Build, test and publish it.
-3. **transaction.** It imports `boxTreeOf`, `reencodeTreeBytes`, `boxIdOf` and `boxBytesOf` from ergoscript, and its context-extension read calls scorex's `peekU8`, so pin both to exactly the versions from steps 1 and 2. `TxParseError` gains `'output-tree-not-reencodable'`, so it is a minor bump. Then follow step 3 of the list above.
-
-`@ergots/nipopow` pins scorex too. It uses none of the new scorex surface (it calls `parseHeader` without `validatePoint`), but when scorex's version moves, its pin must move with it, as for avltree above.
+3. **nipopow.** Its proof-header parse passes `validatePoint` to scorex's `parseHeader`, so pin scorex to exactly the version from step 1 (publishing against registry `0.3.0` would silently ignore `validatePoint` and fail open on malformed header points). `ProofParseError` gains `'invalid-header-point'`, so it is a minor bump. Build, test and publish it.
+4. **transaction.** It imports `boxTreeOf`, `reencodeTreeBytes`, `boxIdOf` and `boxBytesOf` from ergoscript, and its context-extension read calls scorex's `peekU8`, so pin both to exactly the versions from steps 1 and 2. `TxParseError` gains `'output-tree-not-reencodable'`, so it is a minor bump. Then follow step 3 of the list above.
 
 ## CI gate (future)
 

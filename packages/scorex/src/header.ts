@@ -70,8 +70,9 @@ export interface Header {
  * {@link parseAutolykosSolution} and applied right after each header point
  * (`minerPk`, and v1's `powOnetimePk`) is read — matching the JVM, which
  * decodes each point through `GroupElementSerializer.parse` as it reads it
- * (`ErgoHeader.scala:73-74, 90`). Omitted by callers that want the raw wire
- * bytes unvalidated (e.g. `@ergots/nipopow`).
+ * (`ErgoHeader.scala:73-74, 90`). Passed by `@ergots/ergoscript` and
+ * `@ergots/nipopow`; omitted by callers that want the raw wire bytes
+ * unvalidated.
  */
 export function parseHeader(reader: ByteReader, opts: { validatePoint?: ValidatePointFn } = {}): Header {
   const start = reader.position;
