@@ -4,15 +4,26 @@
  */
 import type { BinOp, SValue, RelationOp, SType, ErgoBox, AvlTreeData, PreHeader } from '../../mir/types'
 import type { Header } from '@ergots/scorex'
-import { jvmTypeEquals } from '../../mir/jvm-types'
-import { collEquals, type CollValue } from '../_coll'
+import { isOwnSAny, jvmTypeEquals } from '../../mir/jvm-types'
 import { boxIdOf } from '../_box-id'
+import { digestCollection, storedDigestCollection } from '../_avltree-adapter'
+import { collEquals, type CollValue } from '../_coll'
 import type { Env } from '../env'
 import type { EvalContext } from '../eval-context'
 import { EvalError } from '../eval-context'
 import { evalExpr } from '../eval'
-import { assertCheckedNode } from '../_check-type'
-import { isNumeric, valueToBigInt, bigIntToValue, widerKind, upcastCost } from './_numeric'
+import { assertCheckedNode, assertCheckedValue } from '../_check-type'
+import { exprTpe } from '../../mir/expr-tpe'
+import {
+  applyImplicitNumericUpcast,
+  isNumeric,
+  planPreV3ImplicitUpcast,
+  staticNumericKind,
+  valueToBigInt,
+  bigIntToValue,
+  widerKind,
+  upcastCost,
+} from './_numeric'
 import { compareUBI } from './_ubi-binop'
 import {
   equalSigmaBooleanCosted,
@@ -59,16 +70,47 @@ function boxEqual(a: ErgoBox, b: ErgoBox): boolean {
 }
 
 /**
- * Structural AvlTreeData equality (sigma-rust `mir/avl_tree_data.rs`
- * derived PartialEq). `valueLengthOpt: number | null` — `null === null`
- * for the None case; numeric `===` otherwise.
+ * `AvlTree` equality compares the fields of `AvlTreeData`, including its
+ * runtime digest collection (DataValueComparer.scala:363-366,
+ * CAvlTree.scala:9, AvlTreeData.scala:51-54, v6.0.7).
  */
-function avlTreeEqual(a: AvlTreeData, b: AvlTreeData): boolean {
-  if (!bytesEq(a.digest, b.digest)) return false
+function avlTreeEqual(a: AvlTreeData, b: AvlTreeData, treeVersion: number): boolean {
+  const leftDigest = storedDigestCollection(a)
+  const rightDigest = storedDigestCollection(b)
+  if (leftDigest || rightDigest) {
+    if (!avlDigestEqual(leftDigest ?? digestCollection(a), rightDigest ?? digestCollection(b), treeVersion)) return false
+  } else if (!bytesEq(a.digest, b.digest)) {
+    return false
+  }
   if ((a.treeFlags & 0x07) !== (b.treeFlags & 0x07)) return false
   if (a.keyLength !== b.keyLength) return false
   if (a.valueLengthOpt !== b.valueLengthOpt) return false
   return true
+}
+
+/** Collection object equality (CollsOverArrays.scala:142-154, 162-176, 276-288, v6.0.7). */
+function avlDigestEqual(a: CollValue, b: CollValue, treeVersion: number): boolean {
+  if (a === b) return true
+  return collEquals(
+    a,
+    b,
+    (x, y) => primitiveValueEqual(x, y, treeVersion),
+    sameCollectionItemType,
+    treeVersion,
+  )
+}
+
+/**
+ * Scala boxed `==` (`BoxesRunTime.equals`), used inside `Tuple2` / `Some`
+ * components of a stored digest and for plain-receiver `Coll.startsWith` /
+ * `endsWith` (`CollsOverArrays.scala:44,46`). Equates `Byte`/`Short`/`Int`/
+ * `Long` numerically across widths, delegates nested `Coll` to `Coll.equals`,
+ * and stays kind-strict on all other reference kinds.
+ */
+export function scalaBoxedEqual(a: SValue, b: SValue, treeVersion: number): boolean {
+  if (a === b) return true
+  if (a.kind === b.kind) return primitiveValueEqual(a, b, treeVersion)
+  return isBoxedIntegral(a) && isBoxedIntegral(b) && BigInt(a.value) === BigInt(b.value)
 }
 
 /**
@@ -281,26 +323,26 @@ export function sValueEquals(a: SValue, b: SValue, ctx: EvalContext): boolean {
     case 'Int':
     case 'Long':
       ctx.addCost(EQ_PRIM_COST)
-      return sValueStructuralEq(a, b)
+      return scalaBoxedEqual(a, b, ctx.treeVersion ?? 0)
     case 'BigInt':
     case 'UnsignedBigInt':
       ctx.addCost(EQ_BIGINT_COST)
-      return primitiveValueEqual(a, b)
+      return primitiveValueEqual(a, b, ctx.treeVersion ?? 0)
     case 'GroupElement':
       ctx.addCost(EQ_GROUP_ELEMENT_COST)
-      return primitiveValueEqual(a, b)
+      return primitiveValueEqual(a, b, ctx.treeVersion ?? 0)
     case 'Box':
       ctx.addCost(EQ_BOX_COST)
-      return primitiveValueEqual(a, b)
+      return primitiveValueEqual(a, b, ctx.treeVersion ?? 0)
     case 'AvlTree':
       ctx.addCost(EQ_AVL_TREE_COST)
-      return primitiveValueEqual(a, b)
+      return b.kind === 'AvlTree' && avlTreeEqual(a.value, b.value, ctx.treeVersion ?? 0)
     case 'PreHeader':
       ctx.addCost(EQ_PREHEADER_COST)
-      return primitiveValueEqual(a, b)
+      return primitiveValueEqual(a, b, ctx.treeVersion ?? 0)
     case 'Header':
       ctx.addCost(EQ_HEADER_COST)
-      return primitiveValueEqual(a, b)
+      return primitiveValueEqual(a, b, ctx.treeVersion ?? 0)
     case 'Tuple':
       ctx.addCost(EQ_TUPLE_COST)
       if (b.kind !== 'Tuple' || a.items.length !== b.items.length) return false
@@ -313,18 +355,24 @@ export function sValueEquals(a: SValue, b: SValue, ctx: EvalContext): boolean {
     case 'Coll': {
       ctx.addCost(MATCH_TYPE_COST)
       if (b.kind !== 'Coll' || !sameCollectionItems(a, b)) return false
-      const bulkCompare = isCoaCollElem(a.elem)
+      // When the left operand's elem is ergots' own unresolved SAny and the
+      // right operand's elem is concrete, pick cost kind and dispatch mode from
+      // the concrete side so empty-collection and COA costs match the JVM's
+      // static-range tItem regardless of operand order (DataValueComparer.scala:201-237).
+      const costElem = isOwnSAny(a.elem) && !isOwnSAny(b.elem) ? b.elem : a.elem
+      const bulkCompare = isCoaCollElem(costElem)
+      const tv = ctx.treeVersion ?? 0
       let equal = true
       let compared = 0
       while (compared < a.items.length && equal) {
         const leftItem = a.items[compared]!
         const rightItem = b.items[compared]!
         equal = bulkCompare
-          ? primitiveValueEqual(leftItem, rightItem)
+          ? primitiveValueEqual(leftItem, rightItem, tv)
           : sValueEquals(leftItem, rightItem, ctx)
         compared++
       }
-      ctx.addCost(addPerItemJitCost(collEqPerItemCost(a.elem), compared))
+      ctx.addCost(addPerItemJitCost(collEqPerItemCost(costElem), compared))
       return equal
     }
     case 'SigmaProp':
@@ -348,14 +396,12 @@ export function sValueEquals(a: SValue, b: SValue, ctx: EvalContext): boolean {
 }
 
 /**
- * Uncosted Scala `==` for collection prefix and suffix items
- * (CollsOverArrays.scala:44-46,398-406). Scala BoxesRunTime.equalsNumNum
- * compares JVM integral boxes by value. Composite items use their own equality
- * under ErgoTree v3+ rules (where `startsWith` / `endsWith` exist).
+ * Uncosted Scala `==` for storage-rent register equality (`ErgoInterpreter.scala:47-51`),
+ * using tree v3 collection-equality rules (verdict-identical for registers read from bytes,
+ * which never hold stored non-byte digests).
  */
 export function sValueStructuralEq(a: SValue, b: SValue): boolean {
-  if (a.kind === b.kind) return primitiveValueEqual(a, b)
-  return isBoxedIntegral(a) && isBoxedIntegral(b) && BigInt(a.value) === BigInt(b.value)
+  return scalaBoxedEqual(a, b, 3)
 }
 
 /**
@@ -364,10 +410,11 @@ export function sValueStructuralEq(a: SValue, b: SValue): boolean {
  * :162-176, :276-288). `Coll` dispatches by collection shape (`array` vs `array`
  * pairwise with `primitiveValueEqual`, `pairs` vs `pairs` side by side, `pairs` vs
  * `array` at tree v3+ via `Tuple2[]` component-wise `primitiveValueEqual` and `false`
- * below v3; callers here assume tree v3+). `Tuple2` and `Some` compare components
- * using Scala `==` (`sValueStructuralEq`).
+ * below v3). `Tuple2` and `Some` compare components using Scala `==`
+ * (`scalaBoxedEqual`), and `Lambda` compares by object identity (`a === b`).
  */
-export function primitiveValueEqual(a: SValue, b: SValue): boolean {
+export function primitiveValueEqual(a: SValue, b: SValue, treeVersion: number): boolean {
+  if (a === b) return true
   if (a.kind !== b.kind) return false
   switch (a.kind) {
     case 'Boolean': return a.value === (b as typeof a).value
@@ -381,22 +428,28 @@ export function primitiveValueEqual(a: SValue, b: SValue): boolean {
     case 'GroupElement': return ecPointEqual(a.value, (b as typeof a).value)
     case 'SigmaProp': return sigmaBooleanStructuralEq(a.value, (b as typeof a).value)
     case 'Box': return boxEqual(a.value, (b as typeof a).value)
-    case 'AvlTree': return avlTreeEqual(a.value, (b as typeof a).value)
+    case 'AvlTree': return avlTreeEqual(a.value, (b as typeof a).value, treeVersion)
     case 'PreHeader': return preHeaderEqual(a.value, (b as typeof a).value)
     case 'Header': return headerEqual(a.value, (b as typeof a).value)
     case 'Coll': {
       const other = b as typeof a
-      return collEquals(a, other, primitiveValueEqual, sameCollectionItemType, 3)
+      return collEquals(
+        a,
+        other,
+        (x, y) => primitiveValueEqual(x, y, treeVersion),
+        sameCollectionItemType,
+        treeVersion,
+      )
     }
     case 'Tuple': {
       const other = b as typeof a
       return a.items.length === other.items.length &&
-        a.items.every((item, i) => sValueStructuralEq(item, other.items[i]!))
+        a.items.every((item, i) => scalaBoxedEqual(item, other.items[i]!, treeVersion))
     }
     case 'Option': {
       const right = (b as typeof a).value
       if (a.value === null || right === null) return a.value === right
-      return sValueStructuralEq(a.value, right)
+      return scalaBoxedEqual(a.value, right, treeVersion)
     }
     case 'Unit':
     case 'Context':
@@ -412,16 +465,32 @@ export function evalRelationOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
   if (e.op.kind !== 'Relation') throw new Error('evalRelationOp: wrong kind')
   const op: RelationOp = e.op.op
 
+  const tv = ctx.treeVersion ?? 0
+  const upcastPlan = planPreV3ImplicitUpcast(e, tv)
+
   if (op === 'Eq' || op === 'NEq') {
-    // EQ and NEQ check each evaluated operand before comparing (trees.scala:1204-1229).
+    // EQ.eval / NEQ.eval (trees.scala:1206-1210, 1226-1230): each operand is evaluated, then
+    // Value.checkType reads its declared type and the value's class, the left one's before the
+    // right one is evaluated. When pre-v3 DeserializationSigmaBuilder.applyUpcast wrapped the
+    // narrower static numeric operand in an Upcast node (`SigmaBuilder.scala:674-693,757-763`),
+    // apply that Upcast (always charging its cost and rejecting narrowing runtime kinds) and
+    // run checkType against the Upcast node's wider static type.
     let left = evalExpr(e.left, env, ctx)
-    assertCheckedNode(e.left, left, ctx)
+    if (upcastPlan.kind === 'upcast-left') {
+      left = applyImplicitNumericUpcast(left, upcastPlan.target, ctx)
+      assertCheckedValue(upcastPlan.targetType, left, tv)
+    } else {
+      assertCheckedNode(e.left, left, ctx)
+    }
     let right = evalExpr(e.right, env, ctx)
-    assertCheckedNode(e.right, right, ctx)
-    // The pre-V3 builder widens the operands (SigmaBuilder.scala:674-693,750-756).
-    // For V3 and later it checks that the two declared types match.
+    if (upcastPlan.kind === 'upcast-right') {
+      right = applyImplicitNumericUpcast(right, upcastPlan.target, ctx)
+      assertCheckedValue(upcastPlan.targetType, right, tv)
+    } else {
+      assertCheckedNode(e.right, right, ctx)
+    }
     if (
-      (ctx.treeVersion ?? 0) < 3 &&
+      upcastPlan.kind === 'own-sany-fallback' &&
       isNumeric(left.kind) &&
       isNumeric(right.kind) &&
       left.kind !== right.kind
@@ -435,15 +504,26 @@ export function evalRelationOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
     return { kind: 'Boolean', value: op === 'Eq' ? eq : !eq }
   }
 
-  // Step 1: eval left operand first (sigma-rust bin_op.rs:190).
-  const left = evalExpr(e.left, env, ctx)
+  // Step 1: eval left operand first (applying pre-v3 implicit Upcast when wrapped).
+  let left = evalExpr(e.left, env, ctx)
+  if (upcastPlan.kind === 'upcast-left') {
+    left = applyImplicitNumericUpcast(left, upcastPlan.target, ctx)
+  }
+
+  const expectedLeft =
+    upcastPlan.kind === 'upcast-left' || upcastPlan.kind === 'upcast-right'
+      ? upcastPlan.target
+      : staticNumericKind(exprTpe(e.left, tv))
 
   // UBI ordering — routed locally, before the isNumeric guard (P2b Critical 1).
   // Both operands must be UBI; ordering cost is the flat 20 (spec §3).
   if (left.kind === 'UnsignedBigInt') {
     ctx.addCost(RELATION_ORDERING_COST)
     const right = evalExpr(e.right, env, ctx)
-    if (right.kind !== 'UnsignedBigInt') {
+    if (
+      right.kind !== 'UnsignedBigInt' ||
+      (expectedLeft !== null && expectedLeft !== 'UnsignedBigInt')
+    ) {
       throw new EvalError(
         `BinOp.Relation.${op}: UnsignedBigInt operand requires an UnsignedBigInt other operand, got '${right.kind}'`,
         'bin-op-kind-mismatch',
@@ -459,34 +539,40 @@ export function evalRelationOp(e: BinOp, env: Env, ctx: EvalContext): SValue {
     )
   }
 
-  // Step 2: charge envelope cost AFTER left-eval (sigma-rust bin_op.rs:205-211).
+  // Step 2: charge envelope cost AFTER left-eval.
   ctx.addCost(RELATION_ORDERING_COST)
 
-  // Step 3: eval right operand.
-  const right = evalExpr(e.right, env, ctx)
+  // Step 3: eval right operand (applying pre-v3 implicit Upcast when wrapped).
+  let right = evalExpr(e.right, env, ctx)
+  if (upcastPlan.kind === 'upcast-right') {
+    right = applyImplicitNumericUpcast(right, upcastPlan.target, ctx)
+  }
   if (!isNumeric(right.kind)) {
     throw new EvalError(
       `BinOp.Relation.${op}: non-numeric right operand kind ${right.kind}`,
       'bin-op-not-numeric'
     )
   }
-  if (left.kind !== right.kind) {
-    // Mismatched-numeric ordering. The JVM deserializer auto-upcasts the
-    // narrower operand to the wider — but ONLY for pre-V3 ErgoTree versions
-    // (DeserializationSigmaBuilder.applyUpcast, SigmaBuilder.scala:750-756,
-    // gated by ergoTreeVersion < 3; comparisonOp also runs a SameType check
-    // that rejects the raw mismatch at deserialize-time for V3+). Both operands
-    // are already known numeric here. For V3+ keep rejecting.
-    if ((ctx.treeVersion ?? 0) >= 3) {
+  // JVM LT/LE/GT/GE (`trees.scala:1117-1180`, `SigmaBuilder.scala:696-704`) unbox
+  // both operands to the effective static type (wider type after pre-v3 applyUpcast,
+  // or `left.tpe` when no Upcast was inserted). Only ergots' own uncatalogued SAny
+  // stand-in below v3 falls back to runtime-kind coercion.
+  if (upcastPlan.kind === 'own-sany-fallback') {
+    if (left.kind !== right.kind) {
+      ctx.addCost(upcastCost(widerKind(left.kind, right.kind)))
+    }
+  } else if (expectedLeft !== null) {
+    if (left.kind !== expectedLeft || right.kind !== expectedLeft) {
       throw new EvalError(
-        `BinOp.Relation.${op}: kind mismatch ${left.kind} vs ${right.kind}`,
+        `BinOp.Relation.${op}: runtime kinds (${left.kind}, ${right.kind}) do not match static type ${expectedLeft}`,
         'bin-op-kind-mismatch'
       )
     }
-    // pre-V3: charge the one inserted Upcast (10/30 by target). The comparison
-    // itself is width-independent (computed via bigint below), so the result is
-    // unchanged and RELATION_ORDERING_COST (fixed 20) does not vary with kind.
-    ctx.addCost(upcastCost(widerKind(left.kind, right.kind)))
+  } else if (left.kind !== right.kind) {
+    throw new EvalError(
+      `BinOp.Relation.${op}: kind mismatch ${left.kind} vs ${right.kind}`,
+      'bin-op-kind-mismatch'
+    )
   }
 
   const a = valueToBigInt(left)

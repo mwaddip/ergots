@@ -17,17 +17,18 @@
  *   line 31: ctx.add_jit_cost(5)?;   // per-iter, inside closure
  *   line 61: ctx.add_per_item_jit_cost(20, 1, 10, n)?;  // outer
  *
- * Key difference from Map (Task 6):
+ * Key difference from Map:
  *   - TS Filter MIR has no `elemTpe` field (phase 2a port omission; sigma-rust's
  *     Filter struct carries `elem_tpe`). Elem-type check derives the declared type
  *     from `condition.args[0].tpe` when condition is a FuncValue node — equivalent
  *     to sigma-rust comparing against `self.elem_tpe`. Compares `inputColl.elem`
  *     against this derived type; throws 'coll-elem-tpe-mismatch' on mismatch.
- *   - Body MUST return Boolean (predicate), not any type. Mismatch throws
- *     'lambda-result-type-mismatch'.
+ *   - Body MUST return Boolean (predicate): a concrete static body type checks
+ *     through `Value.checkType` ('checked-value-class'); an own-`SAny` body
+ *     falls back to `'lambda-result-type-mismatch'`.
  *   - No short-circuit — all items visited even when some fail (cost determinism).
  *
- * Env-extend pattern (same as Map — established convention for Tasks 7-10):
+ * Env-extend pattern (same as Map):
  *   - Env is immutable in TS (per phase 2b design).
  *   - For each item, extend env with (closure.argIds[0], item) and eval body.
  *   - Mirrors sigma-rust's mutable env.insert + env.remove dance
@@ -44,7 +45,7 @@
  *   7. coll_filter_cost_limit          — cost-limit-exceeded
  *   8. coll_filter_elem_tpe_mismatch   — declared elem_tpe=SLong vs runtime SInt → 'coll-elem-tpe-mismatch'
  *   9. coll_filter_lambda_not_callable — condition is Const(Boolean) → 'lambda-not-callable'
- *  10. coll_filter_lambda_result_type_mismatch — body returns Int → 'lambda-result-type-mismatch'
+ *  10. coll_filter_lambda_result_int_for_boolean — body returns Int → 'checked-value-class'
  *
  * Smoking-gun test (live-eval):
  *   Compare entries 1 (n=5) and 5 (n=12) extracted costs to verify outer cost changes

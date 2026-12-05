@@ -139,8 +139,8 @@ describe('cost-free structural twin (Scala case-class ==): no costs, no throws',
     expect(sValueStructuralEq(sp(dlog(ID_A)), sp(dlog(ID_B)))).toBe(true)
   })
   it('primitiveValueEqual (box-register / Coll-bulk path): structural compare, k respected on Cthreshold', () => {
-    expect(primitiveValueEqual(sp(cthreshold(1, [dlog(P1)])), sp(cthreshold(1, [dlog(P1)])))).toBe(true)
-    expect(primitiveValueEqual(sp(cthreshold(1, [dlog(P1)])), sp(cthreshold(1, [dlog(P2)])))).toBe(false)
+    expect(primitiveValueEqual(sp(cthreshold(1, [dlog(P1)])), sp(cthreshold(1, [dlog(P1)])), 3)).toBe(true)
+    expect(primitiveValueEqual(sp(cthreshold(1, [dlog(P1)])), sp(cthreshold(1, [dlog(P2)])), 3)).toBe(false)
   })
 })
 
@@ -173,7 +173,7 @@ describe('bare GroupElement EQ — identity ECPoint class (review fix)', () => {
     expect(geCosted(ge(ID_A), ge(P1))).toEqual([false, 172])
   })
   it('primitiveValueEqual GE(ID_A) == GE(ID_B): identity class → true (Coll bulk / register path)', () => {
-    expect(primitiveValueEqual(ge(ID_A), ge(ID_B))).toBe(true)
+    expect(primitiveValueEqual(ge(ID_A), ge(ID_B), 3)).toBe(true)
   })
   it('Coll[GE]([ID_A]) == Coll[GE]([ID_B]): identity elements equal → true, cost 21', () => {
     // MATCH_TYPE_COST(1) + addPerItemJitCost({base:15,perChunk:5,chunkSize:1}, n=1)

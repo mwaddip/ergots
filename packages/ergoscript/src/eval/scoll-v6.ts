@@ -11,7 +11,7 @@
 import type { SValue } from '../mir/types'
 import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
-import { sValueStructuralEq } from './bin-op/relation'
+import { scalaBoxedEqual } from './bin-op/relation'
 import { endsWith, reversed, startsWith } from './_coll'
 
 // reverse (12:30) — Append.costKind PerItemCost(20,2,100) on receiver length.
@@ -44,7 +44,7 @@ export function evalCollStartsWith(obj: SValue, args: SValue[], ctx: EvalContext
   if (args.length !== 1 || prefix === undefined || prefix.kind !== 'Coll') {
     throw new EvalError(`SColl.startsWith expects 1 Coll arg; got ${args.map((a) => a.kind).join(',')}`, 'method-not-implemented')
   }
-  return { kind: 'Boolean', value: startsWith(obj, prefix, sValueStructuralEq) }
+  return { kind: 'Boolean', value: startsWith(obj, prefix, (a, b) => scalaBoxedEqual(a, b, ctx.treeVersion ?? 0)) }
 }
 
 // endsWith (12:32) — Zip_CostKind PerItemCost(10,1,10) on RECEIVER length.
@@ -59,7 +59,7 @@ export function evalCollEndsWith(obj: SValue, args: SValue[], ctx: EvalContext):
   if (args.length !== 1 || suffix === undefined || suffix.kind !== 'Coll') {
     throw new EvalError(`SColl.endsWith expects 1 Coll arg; got ${args.map((a) => a.kind).join(',')}`, 'method-not-implemented')
   }
-  return { kind: 'Boolean', value: endsWith(obj, suffix, sValueStructuralEq) }
+  return { kind: 'Boolean', value: endsWith(obj, suffix, (a, b) => scalaBoxedEqual(a, b, ctx.treeVersion ?? 0)) }
 }
 
 // get (12:33) — ByIndex.costKind FixedCost(30). Total: 0<=i<len ? Some : None.

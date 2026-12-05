@@ -276,12 +276,10 @@ describe('SColl.flatMap — direct edge cases (R3 + reachability gaps)', () => {
     expect(ctx.jitCost).toBe(70)
   })
 
-  it('lambda-result-type-mismatch when itemRes is not a Coll (per-element binding charged; outer structural NOT charged on body error)', () => {
+  it('checked-value-class when itemRes is not a Coll (per-element binding charged; outer structural NOT charged on body error)', () => {
     // Synthesize a closure whose body, despite static type claim SColl(SLong),
-    // returns a non-Coll SValue at runtime. We do this by lying about the
-    // body's static tpe (passing a Const whose runtime kind doesn't match its
-    // declared tpe). exprTpe(closure.body, v) returns SColl(SLong) (concrete);
-    // the runtime itemRes.kind !== 'Coll' triggers the per-iter type-check throw.
+    // returns a non-Coll SValue at runtime. FuncValue.eval's Value.checkType
+    // (values.scala:1080) rejects the non-Coll before flatMap's outer loop.
     const ctx = makeContext({})
     const items: SValue[] = [{ kind: 'Long', value: 1n }]
     const obj: SValue = { kind: 'Coll', elem: SLONG, items }
@@ -303,7 +301,7 @@ describe('SColl.flatMap — direct edge cases (R3 + reachability gaps)', () => {
       throw new Error('expected throw')
     } catch (e) {
       expect(e).toBeInstanceOf(EvalError)
-      expect((e as EvalError).code).toBe('lambda-result-type-mismatch')
+      expect((e as EvalError).code).toBe('checked-value-class')
     }
     // JVM charges the flatMap structural cost (PerItemCost on res.length) AFTER
     // the body evals (methods.scala:1004-1008), so a body error never reaches it.

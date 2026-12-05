@@ -92,7 +92,7 @@ export function evalApply(e: Apply, env: Env, ctx: EvalContext): SValue {
     // FuncValue.eval (values.scala:1074): Value.checkType reads the arg's declared type and the
     // value's class against the applied value, before the AddToEnvironmentDesc fixed 5 is charged
     // and before the body is evaluated. The arg's type is stored on the closure. See eval/_check-type.ts.
-    assertCheckedValue(closure.argTpes[i]!, argValues[i]!)
+    assertCheckedValue(closure.argTpes[i]!, argValues[i]!, ctx.treeVersion ?? 0)
     ctx.addCost(5) // ADD_TO_ENV_COST per sigma-rust apply.rs (mirrors block.rs:30 / block-value.ts:31)
     bodyEnv = bodyEnv.extend(closure.argIds[i]!, argValues[i]!)
   }

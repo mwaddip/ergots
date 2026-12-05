@@ -26,6 +26,6 @@ export function evalValUse(e: ValUse, env: Env, ctx: EvalContext): SValue {
   // ValUse.eval (values.scala:991): Value.checkType reads the node's declared type and the
   // value's class after the env lookup. The declared type is the node's own `tpe`, stored, so
   // there is no `exprTpe` read. See eval/_check-type.ts.
-  assertCheckedValue(e.tpe, v)
+  assertCheckedValue(e.tpe, v, ctx.treeVersion ?? 0)
   return v
 }

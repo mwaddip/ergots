@@ -24,15 +24,8 @@
  *      a successor `AvlTreeData` with a replaced digest on successful
  *      modification.
  *
- * An outer kind check (the value is not a `Coll`) throws
- * `'method-call-type-mismatch'` in `extractBytes` and
- * `'method-not-implemented'` in `extractByteArrayList` / `extractEntries`;
- * an array of another class (the JVM's `toArray` cast on the key, value,
- * proof or digest) routes through `castArray` and surfaces as
- * `'coll-class-cast'`; an entries item that is no pair takes the JVM's
- * failed `Tuple2` pattern-match cast as `'coll-class-cast'`. Wire-format
- * invariants make the shape checks unreachable for parser-produced trees;
- * the guards exist for hand-crafted MIR / `ConstantPlaceholder` injection.
+ * Item binding and backing-array casts use `'coll-class-cast'`. The
+ * evaluator places each check at the corresponding JVM binding or cast.
  *
  * Convention: leading-underscore filename follows existing project pattern
  * (`_byte-coll.ts`, `_box-synthesis.ts`, `_coll-helpers.ts`, `_numeric.ts`).
@@ -41,7 +34,7 @@
 import type { SValue, AvlTreeData } from '../mir/types'
 import type { Operation, AvlTreeConfig } from '@ergots/avltree'
 import { EvalError } from './eval-context'
-import { castArray } from './_coll'
+import { byteColl, castArray, type CollValue } from './_coll'
 
 // ---------------------------------------------------------------------------
 // Tree-data projection helpers.
@@ -61,71 +54,51 @@ export function avlTreeDataToConfig(d: AvlTreeData): AvlTreeConfig {
   }
 }
 
-/**
- * Per-AvlTreeData digest Coll specialisation flag (ES-15).
- *
- * JVM `CAvlTree.updateDigest(newDigest)` stores the passed `Coll[Byte]` directly
- * and `CAvlTree.digest` returns it (`CAvlTree.scala:29-34`). Wire-parsed trees
- * and Tier-2 modification results (`Colls.fromArray(d)`) carry a specialised
- * `Coll[Byte]` (`true`, the default when absent from this WeakMap); passing a
- * plain `Coll[Byte]` to `updateDigest` records `false`, which `updateOperations`
- * also propagates (`treeData.copy(treeFlags = ...)`).
- *
- * Stored in a WeakMap rather than an enumerable field on `AvlTreeData` so
- * structural equality checks against plain `AvlTreeData` objects remain intact.
- */
-const digestSpecialisedMap = new WeakMap<AvlTreeData, boolean>()
+const digestCollections = new WeakMap<AvlTreeData, CollValue>()
 
-/** Whether `tree.digest` is backed by a specialised `Coll[Byte]` (default `true`). */
-export function isDigestSpecialised(tree: AvlTreeData): boolean {
-  return digestSpecialisedMap.get(tree) ?? true
+/** Runtime collection supplied to `updateDigest` (CAvlTree.scala:31-34, v6.0.7). */
+export function storedDigestCollection(tree: AvlTreeData): CollValue | undefined {
+  return digestCollections.get(tree)
+}
+
+/** `CAvlTree.digest` returns the stored collection (CAvlTree.scala:29-34, v6.0.7). */
+export function digestCollection(tree: AvlTreeData): CollValue {
+  return storedDigestCollection(tree) ?? byteColl(tree.digest, true)
 }
 
 /**
- * Immutable: produce a new `AvlTreeData` with the digest replaced;
- * `treeFlags`, `keyLength`, `valueLengthOpt` carry forward unchanged.
- *
- * `digestSpecialised` defaults to `true` (JVM `Colls.fromArray(d)` for Tier-2
- * ops); `SAvlTree.updateDigest` passes the input `Coll[Byte]`'s actual
- * specialisation flag so a plain `Coll[Byte]` round-trips as plain through
- * `.digest`.
+ * Copy the tree with the given digest (CAvlTree.scala:31-34, v6.0.7).
+ * The byte view binds lazily for verification and serialization
+ * (CAvlTreeVerifier.scala:55-59, AvlTreeData.scala:73-78).
  */
 export function withUpdatedDigest(
   tree: AvlTreeData,
-  newDigest: Uint8Array,
-  digestSpecialised = true
+  digest: Uint8Array | CollValue,
 ): AvlTreeData {
-  const out: AvlTreeData = {
-    digest: newDigest,
-    treeFlags: tree.treeFlags,
-    keyLength: tree.keyLength,
-    valueLengthOpt: tree.valueLengthOpt,
-  }
-  if (!digestSpecialised) {
-    digestSpecialisedMap.set(out, false)
-  }
-  return out
+  return copyTree(tree, tree.treeFlags, digest)
 }
 
 /**
- * Immutable: produce a new `AvlTreeData` with `treeFlags` replaced; `digest`
- * (including its specialisation flag), `keyLength`, `valueLengthOpt` carry
- * forward unchanged.
- *
- * Used by `SAvlTree.updateOperations` (100:8). JVM `AvlTreeFlags(newOperations)`
- * (`AvlTreeData.scala:21-35`) extracts only bits 0..2 (`insert`, `update`,
- * `remove`), so high bits 3..7 are cleared (`flags & 0x07`).
+ * Copy the tree with the supplied operation bits and the same digest
+ * (CAvlTree.scala:22-24, AvlTreeData.scala:21-35, v6.0.7).
  */
 export function withUpdatedFlags(tree: AvlTreeData, flags: number): AvlTreeData {
+  return copyTree(tree, flags & 0x07, storedDigestCollection(tree) ?? tree.digest)
+}
+
+/** Preserve the collection in `AvlTreeData.copy` (CAvlTree.scala:22-34, v6.0.7). */
+function copyTree(tree: AvlTreeData, treeFlags: number, digest: Uint8Array | CollValue): AvlTreeData {
+  const { keyLength, valueLengthOpt } = tree
+  if (digest instanceof Uint8Array) return { digest, treeFlags, keyLength, valueLengthOpt }
+
+  let bytes: Uint8Array | undefined
   const out: AvlTreeData = {
-    digest: tree.digest,
-    treeFlags: flags & 0x07,
-    keyLength: tree.keyLength,
-    valueLengthOpt: tree.valueLengthOpt,
+    get digest() { return bytes ??= extractBytes(digest) },
+    treeFlags,
+    keyLength,
+    valueLengthOpt,
   }
-  if (!isDigestSpecialised(tree)) {
-    digestSpecialisedMap.set(out, false)
-  }
+  digestCollections.set(out, digest)
   return out
 }
 
@@ -157,9 +130,8 @@ export function buildLookupOps(keys: Uint8Array[]): Operation[] {
  * Used by `insert` — each tuple's first element becomes the key, second
  * becomes the value.
  *
- * @throws EvalError `'method-not-implemented'` on a non-Coll input,
- *   `'coll-class-cast'` on an item that is no pair or whose component's
- *   array is of another class (see `extractEntries`).
+ * @throws EvalError `'coll-class-cast'` for a collection, pair or backing
+ *   array of another class (see `extractEntries`).
  */
 export function buildInsertOps(entries: SValue): Operation[] {
   const pairs = extractEntries(entries)
@@ -209,35 +181,32 @@ export function buildRemoveOps(keys: Uint8Array[]): Operation[] {
  * (`wire/parse-svalue.ts:96-97`); we recover the u8 wire byte via
  * `value & 0xff`.
  *
- * Used by Tier-2 handlers for top-level digest/proof arguments (`100:15` etc.)
- * and nested key/value items (`100:11–14`, `100:16`). A non-`Coll` input raises
- * `'method-call-type-mismatch'`. A `Coll` whose array is of another class —
- * `Object[]` from a tuple's `Coll[Any]`, for one — routes through the module's
- * `castArray` (`coll/ops.ts`) to `'coll-class-cast'`, the JVM's
- * `ClassCastException` on the array cast.
+ * Backing arrays and their items carry the JVM byte class
+ * (CErgoTreeEvaluator.scala:84, 101, 121, 144, 182, 216, 242,
+ * CAvlTreeVerifier.scala:55-59, v6.0.7).
  */
 export function extractBytes(v: SValue): Uint8Array {
-  if (v.kind !== 'Coll') {
-    throw new EvalError(
-      `expected Coll[Byte] SValue, got '${v.kind}'`,
-      'method-call-type-mismatch'
-    )
-  }
-  const items = castArray(v, 'byte', 'AvlTree byte argument')
+  const items = castArray(bindCollItem(v), 'byte', 'AvlTree byte argument')
   const out = new Uint8Array(items.length)
   for (let i = 0; i < items.length; i++) {
     const item = items[i]!
     if (item.kind !== 'Byte') {
-      // Defensive: an array of class `'byte'` holds `Byte` items. Fall back
-      // to the taxonomy's shape code for a mislabelled value.
       throw new EvalError(
         `expected Byte item at index ${i}, got '${item.kind}'`,
-        'method-not-implemented'
+        'coll-class-cast'
       )
     }
     out[i] = item.value & 0xff
   }
   return out
+}
+
+/** Binds an erased `Coll` item (CErgoTreeEvaluator.scala:118, 140, 178, 209, 242, v6.0.7). */
+export function bindCollItem(value: SValue): CollValue {
+  if (value.kind !== 'Coll') {
+    throw new EvalError(`expected AvlTree collection item, got '${value.kind}'`, 'coll-class-cast')
+  }
+  return value
 }
 
 /**
@@ -250,15 +219,7 @@ export function extractBytes(v: SValue): Uint8Array {
  * Used by `getMany` (input keys) and `remove` (input keys).
  */
 export function extractByteArrayList(v: SValue): Uint8Array[] {
-  if (v.kind !== 'Coll') {
-    throw new EvalError(
-      `expected Coll[Coll[Byte]] SValue, got '${v.kind}'`,
-      'method-not-implemented'
-    )
-  }
-  // The outer read walks `v.items` through the Coll interface; each inner
-  // item goes through the byte-array cast.
-  return v.items.map(item => extractBytes(item))
+  return bindCollItem(v).items.map(extractBytes)
 }
 
 /**
@@ -274,32 +235,21 @@ export function extractByteArrayList(v: SValue): Uint8Array[] {
  * Used by `buildInsertOps` / `buildUpdateOps` / `buildInsertOrUpdateOps`.
  */
 /**
- * Extract the `(key, value)` pair bytes from a single entries item.
- * Mirrors one iteration of JVM `entries.forall { case (key, value) => ... }`:
- * pair check precedes byte-array casts so callers can charge per-op cost
- * between the tuple match and `key.toArray` / `value.toArray` and short-circuit
- * on failure without touching subsequent entries.
+ * Bind the pair and its two collections before the per-operation charge
+ * (CErgoTreeEvaluator.scala:140-144, 178-182, 209-216, v6.0.7).
  */
-export function expectEntryPair(item: SValue, i: number): [SValue, SValue] {
+export function expectEntryPair(item: SValue, i: number): [CollValue, CollValue] {
   if (item.kind !== 'Tuple' || item.items.length !== 2) {
-    // The JVM's `case (k, v) =>` pattern match on an item that is no
-    // `Tuple2` fails the cast; mirror that as the array-cast code.
     throw new EvalError(
       `AvlTree entries: item at index ${i} is not a pair (got kind '${item.kind}')`,
       'coll-class-cast'
     )
   }
-  return [item.items[0]!, item.items[1]!]
+  return [bindCollItem(item.items[0]!), bindCollItem(item.items[1]!)]
 }
 
 export function extractEntries(v: SValue): { key: Uint8Array; value: Uint8Array }[] {
-  if (v.kind !== 'Coll') {
-    throw new EvalError(
-      `expected Coll[Tuple[Coll[Byte], Coll[Byte]]] SValue, got '${v.kind}'`,
-      'method-not-implemented'
-    )
-  }
-  return v.items.map((item, i) => {
+  return bindCollItem(v).items.map((item, i) => {
     const [k, val] = expectEntryPair(item, i)
     return {
       key: extractBytes(k),

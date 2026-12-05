@@ -51,46 +51,24 @@
  * happen at that point if a third user materializes.
  */
 
-import type { SType, SValue, Upcast } from '../mir/types'
+import type { SValue, Upcast } from '../mir/types'
 import type { Env } from './env'
 import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { evalExpr } from './eval'
 import { upcastUBI } from './_cast-ubi'
 import {
-  bigIntToValue,
   isNumeric,
-  valueToBigInt,
-  NUMERIC_WIDTH,
+  staticSignedNumericKind,
+  upcastSignedNumeric,
   UPCAST_COST_BIGINT_TARGET,
   UPCAST_COST_OTHER_TARGET,
-  type NumericKind,
 } from './bin-op/_numeric'
 
 // Cost source: sigma-rust eval/upcast.rs:80 — inline literal
 //   ctx.add_jit_cost(if self.tpe == SType::SBigInt { 30 } else { 10 })?;
 // Constants now live in _numeric.ts (single source, shared with the
 // mismatched-numeric coercion arms).
-
-function sTypeToNumericKind(t: SType): NumericKind {
-  switch (t.tag) {
-    case 'SByte':
-      return 'Byte'
-    case 'SShort':
-      return 'Short'
-    case 'SInt':
-      return 'Int'
-    case 'SLong':
-      return 'Long'
-    case 'SBigInt':
-      return 'BigInt'
-    default:
-      throw new EvalError(
-        `Upcast: target type ${t.tag} is not numeric`,
-        'bin-op-not-numeric'
-      )
-  }
-}
 
 export function evalUpcast(e: Upcast, env: Env, ctx: EvalContext): SValue {
   const input = evalExpr(e.input, env, ctx)
@@ -113,23 +91,12 @@ export function evalUpcast(e: Upcast, env: Env, ctx: EvalContext): SValue {
       'bin-op-not-numeric'
     )
   }
-  const targetKind = sTypeToNumericKind(e.tpe)
-  // JVM SType.scala:402-514 — every SNumericType.upcast only accepts values of
-  // equal or smaller numeric width (Byte <= Short <= Int <= Long <= BigInt).
-  // Reject narrowing upcasts (e.g. Int -> Short, Long -> Byte).
-  if (NUMERIC_WIDTH[targetKind] < NUMERIC_WIDTH[input.kind]) {
+  const targetKind = staticSignedNumericKind(e.tpe)
+  if (targetKind === null) {
     throw new EvalError(
-      `Upcast: cannot upcast ${input.kind} to narrower type ${targetKind}`,
+      `Upcast: target type ${e.tpe.tag} is not numeric`,
       'bin-op-not-numeric'
     )
   }
-  // V3 gate: sigma-rust eval/upcast.rs:18 — BigInt → BigInt no-op only.
-  // Non-BigInt sources widening to BigInt are unconditional at any version.
-  if (input.kind === 'BigInt' && targetKind === 'BigInt' && (ctx.treeVersion ?? 0) < 3) {
-    throw new EvalError(
-      `Upcast: BigInt → BigInt no-op requires tree version >= V3, got ${ctx.treeVersion ?? 0}`,
-      'tree-version-too-low'
-    )
-  }
-  return bigIntToValue(targetKind, valueToBigInt(input))
+  return upcastSignedNumeric(input, targetKind, ctx)
 }

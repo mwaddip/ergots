@@ -33,7 +33,7 @@
  *   6. coll_map_cost_limit — cost-limit-exceeded
  *   7. coll_map_elem_tpe_mismatch        — Coll[Int] × lambda t_dom: SLong → 'coll-elem-tpe-mismatch'
  *   8. coll_map_lambda_not_callable      — mapper is Const(SInt,42) → 'lambda-not-callable'
- *   9. coll_map_lambda_result_type_mismatch — If body t=SInt but false-branch=Boolean → 'lambda-result-type-mismatch'
+ *   9. coll_map_lambda_result_boolean_into_int_array — If body t=SInt but false-branch=Boolean → 'checked-value-class'
  *
  * Smoking-gun test (live-eval):
  *   Compare entries 3 and 4 extracted costs to verify outer cost changes

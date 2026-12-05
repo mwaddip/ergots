@@ -83,9 +83,9 @@ describe('SAvlTree.updateDigest (100:15) — fixture-driven', () => {
 //
 // Mirrors `test/eval/savltree-update-operations.test.ts` (T4) — same hand-
 // crafted `MethodCall` pattern via `evalMethodCall` to drive the dispatcher's
-// full cost path. Pattern A Fixed(40) means `addCost(40)` fires BEFORE the
-// AvlTree shape check, BEFORE `expectOneArg`, and BEFORE `extractBytes`,
-// so defensive throws observe jitCost = 4 (dispatcher) + 5 (Const obj) +
+// full cost path. Pattern A Fixed(40) means `addCost(40)` fires BEFORE
+// `expectAvlTree`, `expectArgCount`, and `expectCollArg`,
+// so defensive throws observe jitCost = 5 (Const obj) + 4 (dispatcher) +
 // 5 (Const arg) + 40 (handler) = 54 at error time.
 //
 // Since the 33-byte length gate is removed (F4 epilogue, JVM any-length),
@@ -93,7 +93,7 @@ describe('SAvlTree.updateDigest (100:15) — fixture-driven', () => {
 //
 // Five cases:
 //   1. non-AvlTree receiver      → 'avl-tree-obj-not-avl-tree'
-//   2. non-Coll arg              → 'method-not-implemented' (via extractBytes)
+//   2. non-Coll arg              → 'method-call-type-mismatch'
 //   3. 0-byte Coll[Byte] arg     → Some(AvlTree with 0-byte digest) @ cost 54
 //   4. 34-byte Coll[Byte] arg    → Some(AvlTree with 34-byte digest) @ cost 54
 //   5. cost-limit < 54           → 'cost-limit-exceeded' (addCost(40) trips first)
@@ -160,10 +160,7 @@ describe('SAvlTree.updateDigest — edge cases', () => {
     expect(ctx.jitCost).toBe(54)
   })
 
-  it("throws 'method-call-type-mismatch' when arg is not a Coll (extractBytes defensive)", () => {
-    // args[0] is a Long Const — evalExpr yields { kind: 'Long' }, which fails
-    // extractBytes's `v.kind !== 'Coll'` check (_avltree-adapter.ts)
-    // → 'method-call-type-mismatch'.
+  it('refuses a Long during reflective collection binding', () => {
     const e: MethodCall = {
       tag: 'MethodCall',
       typeId: 100,
@@ -182,8 +179,8 @@ describe('SAvlTree.updateDigest — edge cases', () => {
     const err = captureEvalError(() => evalMethodCall(e, Env.empty(), ctx))
     expect(err).toBeInstanceOf(EvalError)
     expect(err.code).toBe('method-call-type-mismatch')
-    expect(err.message).toContain("Coll[Byte]")
-    // 5 (obj Const) + 4 (call overhead) + 5 (arg Const) + 40 (updateDigest) = 54.
+    expect(err.message).toContain('Coll')
+    // 5 + 4 + 5 + 40 = 54. Fixed cost precedes reflective binding.
     expect(ctx.jitCost).toBe(54)
   })
 
@@ -297,8 +294,8 @@ describe('SAvlTree.updateDigest — edge cases', () => {
 //   - offsets 5..37 inclusive (33 bytes — the RECEIVER's digest inside the
 //     SAvlTree const). This is the LOAD-BEARING TOLERANCE: updateDigest's
 //     job is to REPLACE the receiver's digest with args[0]. The handler
-//     calls `withUpdatedDigest(obj.value, newDigest)` which substitutes
-//     args[0] verbatim and ignores the input receiver digest entirely. Any
+//     calls `withUpdatedDigest(obj.value, newDigest)` which stores the
+//     argument collection unread and ignores the input receiver digest entirely. Any
 //     single-byte mutation to those 33 bytes is by design semantically
 //     invisible — the output AvlTree has identical bytes regardless. This is
 //     not a bug in the test or a missing kill in the handler; it is the

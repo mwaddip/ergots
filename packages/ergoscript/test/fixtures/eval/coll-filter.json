@@ -181,12 +181,12 @@
       "expected_error_code": "lambda-not-callable"
     },
     {
-      "name": "coll_filter_lambda_result_type_mismatch",
+      "name": "coll_filter_lambda_result_int_for_boolean",
       "tree_bytes_hex": "00b510020204d901010495937201040201017201",
       "opts_json": {},
       "expected_value_json": null,
       "expected_cost": 0,
-      "expected_error_code": "lambda-result-type-mismatch"
+      "expected_error_code": "checked-value-class"
     }
   ]
 }

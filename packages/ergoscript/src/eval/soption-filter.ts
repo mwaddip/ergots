@@ -53,7 +53,7 @@ export function evalSOptionFilter(
 
   const argId = closure.argIds[0]!
   assertArgTypeResolved(closure.argTpes[0]!)
-  assertCheckedValue(closure.argTpes[0]!, obj.value)
+  assertCheckedValue(closure.argTpes[0]!, obj.value, ctx.treeVersion ?? 0)
   ctx.addCost(5)
   const bodyEnv = closure.capturedEnv.extend(argId, obj.value)
   const pred = evalExpr(closure.body, bodyEnv, ctx)

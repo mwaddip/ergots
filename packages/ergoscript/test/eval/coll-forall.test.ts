@@ -50,7 +50,7 @@
  *   5. coll_forall_sg_n12                    — n=12, all true → Boolean(true) (outer chunking proof)
  *   6. coll_forall_elem_tpe_mismatch         — declared elem_tpe=SLong vs runtime SInt → 'coll-elem-tpe-mismatch'
  *   7. coll_forall_lambda_not_callable       — condition is Const(Boolean) → 'lambda-not-callable'
- *   8. coll_forall_lambda_result_type_mismatch — body returns Int → 'lambda-result-type-mismatch'
+ *   8. coll_forall_lambda_result_int_for_boolean — body returns Int → 'checked-value-class'
  *   9. coll_forall_not_coll                  — input is SInt → 'coll-input-not-coll'
  *  10. coll_forall_cost_limit               — jitCostLimit too low → 'cost-limit-exceeded'
  */

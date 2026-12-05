@@ -456,8 +456,9 @@ export function getOrElse(c: CollValue, i: number, d: SValue): SValue {
  * A plain `CollOverArray[Tuple2]` (the class of `Box.tokens` and of a `map`
  * over a pair collection) is an `'array'` shape: the plain rule applies.
  *
- * The caller (an evaluator arm) passes `sValueStructuralEq` as `itemEq`; this
- * module decides which items meet, in what order, and when to throw.
+ * The caller (an evaluator arm) passes `scalaBoxedEqual` (`eval/bin-op/relation.ts`)
+ * as `itemEq` for Scala `Array` element `==`; this module decides which items
+ * meet, in what order, and when to throw.
  *
  * @throws CollClassCast when a specialised receiver's array differs from the
  *   argument's, and when a pairs receiver's fallback meets a primitive
@@ -483,9 +484,13 @@ export function endsWith(
 /**
  * Uncosted `Coll.equals` (`CollsOverArrays.scala:142-154`, `:162-176`,
  * `:276-288`), reached from `startsWith` / `endsWith` when a collection
- * item is itself a `Coll`.
+ * item is itself a `Coll`, and from stored-digest `AvlTree` equality
+ * (`eval/bin-op/relation.ts:avlDigestEqual`).
  *
  * After equal-length and runtime item-type checks:
+ *   - `'unknown'` shape on either side (`coll/build.ts`, only reachable for
+ *     an empty collection whose item type is unknown): returns `true` (zero
+ *     items to compare).
  *   - `'array'` vs `'array'` (`:143-144`): `java.util.Objects.deepEquals`
  *     on the backing arrays — primitive arrays require the same primitive
  *     array class; elements compare pairwise via `deepEq`.
@@ -504,6 +509,7 @@ export function collEquals(
   sameItemType: (x: CollValue, y: CollValue) => boolean,
   treeVersion: number,
 ): boolean {
+  if (a === b) return true
   if (a.items.length !== b.items.length) return false
   if (!sameItemType(a, b)) return false
   const aCls = classOf(a)
@@ -1165,9 +1171,10 @@ function unzipForPatch(p: CollValue): { ls: CollValue; rs: CollValue } {
  * toArray)`), which is not the stored array a reader is after. A consumer
  * that needs the single stored array therefore refuses on a `'pairs'`
  * receiver with `CollClassCast`. The byte-reading consumers above all need
- * a primitive array, and a pair-shape collection has no one. This arm is
- * unmeasured against the JVM, and no caller casts a `'pairs'` collection
- * to `'Tuple2'`.
+ * a primitive array, and a pair-shape collection has no one. A pair-shaped
+ * digest stored by `AvlTree.updateDigest` reaches this refusal when a
+ * verifier or serializer reads `AvlTreeData.digest`; no caller casts a
+ * `'pairs'` collection to `'Tuple2'`.
  *
  * On an `'unknown'`-shape receiver the items pass through unchecked. The
  * class is carried only by an empty result of a `map` / `flatMap` whose

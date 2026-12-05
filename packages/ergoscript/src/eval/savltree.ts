@@ -7,8 +7,8 @@
  * Handlers: digest / enabledOperations / keyLength / valueLengthOpt /
  * isInsertAllowed / isUpdateAllowed / isRemoveAllowed / updateOperations /
  * updateDigest. Each projects a field of `AvlTreeData` and never reaches into
- * `@ergots/avltree`. All follow Pattern A: `ctx.addCost(N)` BEFORE shape check,
- * mirroring sigma-rust's `add_jit_cost` at the top of every Tier-1 `EvalFn`.
+ * `@ergots/avltree`. The fixed cost precedes reflective binding
+ * (values.scala:1365-1379, sigma-state v6.0.7).
  *
  * ## Tier 2 — lookup family (contains / get / getMany, F4)
  *
@@ -65,10 +65,8 @@
  *         CErgoTreeEvaluator.scala:67-254, methods.scala:1498-1516,
  *         docs/specs/2026-06-07-ergoscript-f4-avltree-tier2-cost-design.md.
  *
- * Defensive-throw `'avl-tree-obj-not-avl-tree'` on non-AvlTree receiver.
- * Wire-format invariants (PropertyCall construction; SAvlTree-typed Const)
- * make this unreachable for parser-produced trees — guard against
- * hand-crafted MIR or future `ConstantPlaceholder` injection.
+ * The JVM's erased parameter binding accepts a collection at the call.
+ * The method body binds items and casts their arrays where it reads them.
  *
  * facts/ergoscript-eval.md: Method-handler registry rows 9-21 + 40-42
  * (updateOperations / updateDigest / insertOrUpdate).
@@ -77,33 +75,28 @@
 import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import type { AvlTreeData, SType, SValue } from '../mir/types'
-import { byteColl, classOf, fromArray, type CollValue } from './_coll'
+import { byteColl, fromArray, type CollValue } from './_coll'
 import { BatchAVLVerifier } from '@ergots/avltree'
 import type { AvlTreeConfig, Operation, VerifyAvlBatchPartialResult } from '@ergots/avltree'
 import {
   avlTreeDataToConfig,
+  bindCollItem,
   buildSingleLookupOp,
+  digestCollection,
   expectEntryPair,
   extractBytes,
-  isDigestSpecialised,
   withUpdatedDigest,
   withUpdatedFlags,
 } from './_avltree-adapter'
 
-/** Cost charged Pattern A by every SAvlTree accessor; source: savltree.rs:29..75. */
+/** Cost charged Pattern A by every SAvlTree accessor (methods.scala:1401-1434, v6.0.7). */
 const ACCESSOR_COST = 15
 
 /** Module-level `Option[Int]` element type, reused by `valueLengthOpt`. */
 const SINT_TYPE: SType = { tag: 'SInt' }
 
 /**
- * Common Pattern A entry — narrow `SValue` to AvlTree. All Tier-1 accessors
- * call this, so any future receiver-shape divergence (e.g. wrapping AvlTreeData
- * in a synthetic context) needs to be edited in one place.
- *
- * Mirrors `obj.try_extract_into::<AvlTreeData>()` in sigma-rust — that call
- * is infallible for parser-produced trees because the Const arm yields the
- * exact `Value::AvlTree(...)` variant the eval function expects.
+ * Reflective AvlTree receiver binding (SMethod.scala:119-152, v6.0.7).
  */
 function expectAvlTree(
   handlerName: string,
@@ -136,12 +129,13 @@ function expectAvlTree(
  */
 export function evalSAvlTreeDigest(
   obj: SValue,
-  _args: SValue[],
+  args: SValue[],
   ctx: EvalContext
 ): SValue {
   ctx.addCost(ACCESSOR_COST)
   expectAvlTree('SAvlTree.digest', obj)
-  return byteColl(obj.value.digest, isDigestSpecialised(obj.value))
+  expectArgCount('SAvlTree.digest', args, 0)
+  return digestCollection(obj.value)
 }
 
 /**
@@ -153,29 +147,27 @@ export function evalSAvlTreeDigest(
  */
 export function evalSAvlTreeEnabledOperations(
   obj: SValue,
-  _args: SValue[],
+  args: SValue[],
   ctx: EvalContext
 ): SValue {
   ctx.addCost(ACCESSOR_COST)
   expectAvlTree('SAvlTree.enabledOperations', obj)
+  expectArgCount('SAvlTree.enabledOperations', args, 0)
   return { kind: 'Byte', value: obj.value.treeFlags & 0x07 }
 }
 
 /**
  * `SAvlTree.keyLength` (100:3) — common key length as Int.
- * Source: savltree.rs:42-46.
- *
- * Rust: `Value::Int(avl_tree_data.key_length as i32)`. Stored as u32 in
- * sigma-rust; in TS as a non-negative `number` (VLQ-decoded at parse time).
- * Values > i32::MAX cannot appear from a parser-produced tree.
+ * Source: CAvlTree.scala:12 and AvlTreeData.scala:84-89, v6.0.7.
  */
 export function evalSAvlTreeKeyLength(
   obj: SValue,
-  _args: SValue[],
+  args: SValue[],
   ctx: EvalContext
 ): SValue {
   ctx.addCost(ACCESSOR_COST)
   expectAvlTree('SAvlTree.keyLength', obj)
+  expectArgCount('SAvlTree.keyLength', args, 0)
   // JVM AvlTreeData.scala:84-88: keyLength is parsed via `getUInt().toInt` —
   // wire values in [2^31, 2^32) wrap NEGATIVE and the accessor surfaces the
   // negative Int (deserialize-only asymmetry: the JVM serializer requires
@@ -188,23 +180,17 @@ export function evalSAvlTreeKeyLength(
 
 /**
  * `SAvlTree.valueLengthOpt` (100:4) — `Option[Int]` of common value length.
- * Source: savltree.rs:48-57.
- *
- * Rust: maps `Option<Box<u32>>` to `Option<Box<Value::Int>>`. In TS,
- * `valueLengthOpt === null` → None; otherwise wrap as `Some(Int)`.
- *
- * JVM AvlTreeData.scala:85: valueLengthOpt parsed via `getUInt().toInt` —
- * same deserialize-only asymmetry as keyLength (see above). The Some payload
- * receives the same `| 0` i32 reinterpretation. Source-backed by the same JVM
- * parse line; vector-unblessed (queued for future SANTA bless).
+ * `valueLengthOpt` is read as `getUInt().toInt` (CAvlTree.scala:27,
+ * AvlTreeData.scala:85-89, v6.0.7).
  */
 export function evalSAvlTreeValueLengthOpt(
   obj: SValue,
-  _args: SValue[],
+  args: SValue[],
   ctx: EvalContext
 ): SValue {
   ctx.addCost(ACCESSOR_COST)
   expectAvlTree('SAvlTree.valueLengthOpt', obj)
+  expectArgCount('SAvlTree.valueLengthOpt', args, 0)
   const v = obj.value.valueLengthOpt
   return {
     kind: 'Option',
@@ -215,43 +201,46 @@ export function evalSAvlTreeValueLengthOpt(
 
 /**
  * `SAvlTree.isInsertAllowed` (100:5) — bit 0 (0x01) of `treeFlags`.
- * Source: savltree.rs:59-63; bit definition in avl_tree_data.rs:16-25.
+ * Source: CAvlTree.scala:16 and AvlTreeData.scala:21-25, v6.0.7.
  */
 export function evalSAvlTreeIsInsertAllowed(
   obj: SValue,
-  _args: SValue[],
+  args: SValue[],
   ctx: EvalContext
 ): SValue {
   ctx.addCost(ACCESSOR_COST)
   expectAvlTree('SAvlTree.isInsertAllowed', obj)
+  expectArgCount('SAvlTree.isInsertAllowed', args, 0)
   return { kind: 'Boolean', value: (obj.value.treeFlags & 0x01) !== 0 }
 }
 
 /**
  * `SAvlTree.isUpdateAllowed` (100:6) — bit 1 (0x02) of `treeFlags`.
- * Source: savltree.rs:65-69.
+ * Source: CAvlTree.scala:18 and AvlTreeData.scala:21-25, v6.0.7.
  */
 export function evalSAvlTreeIsUpdateAllowed(
   obj: SValue,
-  _args: SValue[],
+  args: SValue[],
   ctx: EvalContext
 ): SValue {
   ctx.addCost(ACCESSOR_COST)
   expectAvlTree('SAvlTree.isUpdateAllowed', obj)
+  expectArgCount('SAvlTree.isUpdateAllowed', args, 0)
   return { kind: 'Boolean', value: (obj.value.treeFlags & 0x02) !== 0 }
 }
 
 /**
  * `SAvlTree.isRemoveAllowed` (100:7) — bit 2 (0x04) of `treeFlags`.
- * Source: savltree.rs:71-75.
+ * Source: CAvlTree.scala:20 and AvlTreeData.scala:21-25, v6.0.7.
  */
 export function evalSAvlTreeIsRemoveAllowed(
   obj: SValue,
-  _args: SValue[],
+  args: SValue[],
   ctx: EvalContext
 ): SValue {
   ctx.addCost(ACCESSOR_COST)
   expectAvlTree('SAvlTree.isRemoveAllowed', obj)
+  expectArgCount('SAvlTree.isRemoveAllowed', args, 0)
   return { kind: 'Boolean', value: (obj.value.treeFlags & 0x04) !== 0 }
 }
 
@@ -340,9 +329,9 @@ function treeHeight(data: AvlTreeData): number {
  */
 function constructShapeBad(data: AvlTreeData): boolean {
   return (
+    data.digest.length !== 33 ||
     (data.keyLength | 0) <= 0 ||
-    (data.valueLengthOpt !== null && (data.valueLengthOpt | 0) < 0) ||
-    data.digest.length !== 33
+    (data.valueLengthOpt !== null && (data.valueLengthOpt | 0) < 0)
   )
 }
 
@@ -532,53 +521,30 @@ function noneAvlTree(): SValue {
 }
 
 /**
- * Defensive 2-arg arity check; all 6 Tier-2 handlers take exactly
- * `(key/keys/entries, proof)`. Reuses `'method-not-implemented'` per the
- * compact-taxonomy decision (option 1 in the 2g.5 spec).
+ * Reflective call arity (values.scala:1365-1392, JavaImpl.scala:135-138, v6.0.7).
  */
-function expectTwoArgs(handlerName: string, args: SValue[]): void {
-  if (args.length !== 2) {
+function expectArgCount(handlerName: string, args: SValue[], count: number): void {
+  if (args.length !== count) {
     throw new EvalError(
-      `${handlerName} expects 2 args; got ${args.length}`,
-      'method-not-implemented'
+      `${handlerName} expects ${count} args; got ${args.length}`,
+      'method-call-type-mismatch'
     )
   }
 }
 
 /**
- * Defensive 1-arg arity check; updateOperations (Byte) and updateDigest
- * (Coll[Byte]) both take exactly 1 arg. Reuses `'method-not-implemented'`
- * per the compact-taxonomy decision.
- */
-function expectOneArg(handlerName: string, args: SValue[]): void {
-  if (args.length !== 1) {
-    throw new EvalError(
-      `${handlerName} expects 1 arg; got ${args.length}`,
-      'method-not-implemented'
-    )
-  }
-}
-
-/**
- * Outer-kind check for a collection argument, before the first cost charge.
- * A non-Coll argument gives `'method-not-implemented'` (as `extractByteArrayList`
- * and `extractEntries` do, while `extractBytes` raises `'method-call-type-mismatch'`);
- * the JVM's `Coll[_]` parameter type is erased at the call and the array-cast runs
- * inside an `addSeqCost` envelope, so this check models the JVM's pre-dispatch type
- * coercion and fires before the arm's first charge.
- *
- * Returns the narrowed Coll-kind value so a subsequent `.items.length`
- * read for the cost charge type-checks.
+ * Reflective binding of an erased `Coll` parameter
+ * (SMethod.scala:138-153, JavaImpl.scala:135-138, v6.0.7).
  */
 function expectCollArg(
   handlerName: string,
   arg: SValue,
   name: string,
-): SValue & { kind: 'Coll' } {
+): CollValue {
   if (arg.kind !== 'Coll') {
     throw new EvalError(
       `${handlerName}: expected ${name} to be a Coll, got kind='${arg.kind}'`,
-      'method-not-implemented'
+      'method-call-type-mismatch'
     )
   }
   return arg
@@ -603,8 +569,8 @@ function expectCollArg(
  * Note: eni savltree.rs:361 still has the sigma-rust `?`-on-construct fork —
  * ergots leads here per JVM. Route divergence to sigma-rust via SANTA post-F4.
  *
- * Defensive: `expectAvlTree` for non-AvlTree receiver (unreachable for
- * parser-produced trees; ConstantPlaceholder hardening).
+ * Receiver binding: `expectAvlTree` rejects a non-AvlTree receiver with
+ * `EvalError('avl-tree-obj-not-avl-tree')` (`SMethod.scala:119-152`, v6.0.7).
  */
 export function evalSAvlTreeContains(
   ctx: EvalContext,
@@ -612,10 +578,8 @@ export function evalSAvlTreeContains(
   args: SValue[]
 ): SValue {
   expectAvlTree('SAvlTree.contains', obj)
-  expectTwoArgs('SAvlTree.contains', args)
-  // Outer shape checks before the cost charges — a non-Coll argument gives
-  // `'method-not-implemented'` (unreachable from parser-produced trees).
-  expectCollArg('SAvlTree.contains', args[0]!, 'key')
+  expectArgCount('SAvlTree.contains', args, 2)
+  const keyArg = expectCollArg('SAvlTree.contains', args[0]!, 'key')
   const proofArg = expectCollArg('SAvlTree.contains', args[1]!, 'proof')
   // CreateAvlVerifier `addSeqCost(CreateAvlVerifier_Info, proof.length)` wraps
   // `CAvlTreeVerifier.apply`'s `proof.toArray` cast
@@ -631,7 +595,7 @@ export function evalSAvlTreeContains(
   // wraps `performLookup(ADKey @@ key.toArray)`'s key cast: charge fires
   // before the key's array is read.
   chargePerOp(ctx, 40, 10, h, 1)
-  const key = extractBytes(args[0]!)
+  const key = extractBytes(keyArg)
   const config = avlTreeDataToConfig(obj.value)
   const partial = verifyWithShapeRouting(
     obj.value, proof, config, buildSingleLookupOp(key)
@@ -670,8 +634,8 @@ export function evalSAvlTreeGet(
   args: SValue[]
 ): SValue {
   expectAvlTree('SAvlTree.get', obj)
-  expectTwoArgs('SAvlTree.get', args)
-  expectCollArg('SAvlTree.get', args[0]!, 'key')
+  expectArgCount('SAvlTree.get', args, 2)
+  const keyArg = expectCollArg('SAvlTree.get', args[0]!, 'key')
   const proofArg = expectCollArg('SAvlTree.get', args[1]!, 'proof')
   // CreateAvlVerifier `addSeqCost(CreateAvlVerifier_Info, proof.length)`
   // wraps the proof cast at `CAvlTreeVerifier.scala:55-60`.
@@ -683,7 +647,7 @@ export function evalSAvlTreeGet(
   // `addSeqCost(LookupAvlTree_Info, nItems)` at `CErgoTreeEvaluator.scala:97`
   // wraps the key cast inside `performLookup`.
   chargePerOp(ctx, 40, 10, h, 1)
-  const key = extractBytes(args[0]!)
+  const key = extractBytes(keyArg)
   const config = avlTreeDataToConfig(obj.value)
   const partial = verifyWithShapeRouting(
     obj.value, proof, config, buildSingleLookupOp(key)
@@ -706,22 +670,9 @@ export function evalSAvlTreeGet(
 
 /**
  * `SAvlTree.getMany` (100:11) — multi-key Option lookup.
- * Source: CErgoTreeEvaluator.scala:112-130 (JVM-canonical, F4).
- *
- * JVM cost model (F4):
- *   1. CreateAvlVerifier PerItem(110,20,64) on proof.length — BEFORE construction.
- *   2. LookupAvlTree PerItem(40,10,1) × chargedOps on RAW digest[32] height.
- *      - Full success: k charges (one per key).
- *      - Construct-fail: 1 charge (first op fails immediately on broken verifier).
- *      - Per-op-fail at key i: opsCompleted+1 charges (JVM throws out of map at
- *        first Failure — CErgoTreeEvaluator.scala:126).
- *
- * Charging after verifyAvlBatchPartial but before the throw keeps the cost-limit
- * boundary: if a charge crosses the limit, addPerItemCost throws
- * 'cost-limit-exceeded' before the proof-failed throw — same observable as the
- * JVM's charge-then-attempt ordering at whole-call granularity.
- *
- * Returns a Coll of `Option[Coll[Byte]]` with one entry per input key.
+ * `keys.map` binds each key to `Coll` before entering the lambda. The lookup
+ * charge precedes the byte-array cast and proof step (CErgoTreeEvaluator.scala:111-130,
+ * CollsOverArrays.scala:28-31, v6.0.7).
  */
 export function evalSAvlTreeGetMany(
   ctx: EvalContext,
@@ -729,7 +680,7 @@ export function evalSAvlTreeGetMany(
   args: SValue[]
 ): SValue {
   expectAvlTree('SAvlTree.getMany', obj)
-  expectTwoArgs('SAvlTree.getMany', args)
+  expectArgCount('SAvlTree.getMany', args, 2)
   const keysArg = expectCollArg('SAvlTree.getMany', args[0]!, 'keys')
   const proofArg = expectCollArg('SAvlTree.getMany', args[1]!, 'proof')
   // CreateAvlVerifier `addSeqCost(CreateAvlVerifier_Info, proof.length)`
@@ -741,12 +692,10 @@ export function evalSAvlTreeGetMany(
   const h = badConstruct ? 0 : treeHeight(obj.value)
   const verifier = badConstruct ? null : new BatchAVLVerifier(obj.value.digest, proof, config)
   const items: SValue[] = []
-  // JVM `CErgoTreeEvaluator.getMany_eval` (:120-132): step-by-step map over
-  // keys; each iteration charges LookupAvlTree, casts `key.toArray`, and
-  // throws on the first failure without inspecting later keys.
   for (let i = 0; i < keysArg.items.length; i++) {
+    const keyArg = bindCollItem(keysArg.items[i]!)
     ctx.addPerItemCost(40, 10, 1, h)
-    const key = extractBytes(keysArg.items[i]!)
+    const key = extractBytes(keyArg)
     if (verifier === null || keyShapeBad(key, config.keyLength)) {
       throw new EvalError(
         'SAvlTree.getMany: tree proof is incorrect',
@@ -770,7 +719,7 @@ export function evalSAvlTreeGetMany(
  * `insertOrUpdate` (`CErgoTreeEvaluator.scala:143-228`).
  *
  * Extracts each entry lazily so a failed op short-circuits the `forall` loop
- * without casting or inspecting subsequent entries (ES-16).
+ * without casting or inspecting subsequent entries.
  */
 function runForAllModifyOps(
   ctx: EvalContext,
@@ -789,7 +738,7 @@ function runForAllModifyOps(
   const verifier = badConstruct ? null : new BatchAVLVerifier(data.digest, proof, config)
   let failed = false
   for (let i = 0; i < entriesArg.items.length; i++) {
-    // Pattern match `case (key, value) =>` runs before `addSeqCost` in Scala.
+    // The pair pattern binds both Coll fields before `addSeqCost`.
     const [keyVal, valueVal] = expectEntryPair(entriesArg.items[i]!, i)
     ctx.addPerItemCost(opBase, opPerChunk, 1, nItems)
     const key = extractBytes(keyVal)
@@ -827,13 +776,14 @@ function runForAllModifyOps(
   return someAvlTree(withUpdatedDigest(data, newDigest))
 }
 
+/** Reflective collection binding and insert (CErgoTreeEvaluator.scala:132-164, v6.0.7). */
 export function evalSAvlTreeInsert(
   ctx: EvalContext,
   obj: SValue,
   args: SValue[]
 ): SValue {
   expectAvlTree('SAvlTree.insert', obj)
-  expectTwoArgs('SAvlTree.insert', args)
+  expectArgCount('SAvlTree.insert', args, 2)
   const entriesArg = expectCollArg('SAvlTree.insert', args[0]!, 'entries')
   const proofArg = expectCollArg('SAvlTree.insert', args[1]!, 'proof')
   // isInsertAllowed_Info Fixed(15) — charge-then-check (CErgoTreeEvaluator.scala:133).
@@ -848,13 +798,14 @@ export function evalSAvlTreeInsert(
   return runForAllModifyOps(ctx, obj.value, entriesArg, proof, 'Insert', 40, 10, true)
 }
 
+/** Reflective collection binding and update (CErgoTreeEvaluator.scala:166-194, v6.0.7). */
 export function evalSAvlTreeUpdate(
   ctx: EvalContext,
   obj: SValue,
   args: SValue[]
 ): SValue {
   expectAvlTree('SAvlTree.update', obj)
-  expectTwoArgs('SAvlTree.update', args)
+  expectArgCount('SAvlTree.update', args, 2)
   const entriesArg = expectCollArg('SAvlTree.update', args[0]!, 'entries')
   const proofArg = expectCollArg('SAvlTree.update', args[1]!, 'proof')
   // isUpdateAllowed_Info Fixed(15) — charge-then-check (CErgoTreeEvaluator.scala:169).
@@ -869,13 +820,14 @@ export function evalSAvlTreeUpdate(
   return runForAllModifyOps(ctx, obj.value, entriesArg, proof, 'Update', 120, 20, false)
 }
 
+/** Reflective collection binding and removal (CErgoTreeEvaluator.scala:230-254, v6.0.7). */
 export function evalSAvlTreeRemove(
   ctx: EvalContext,
   obj: SValue,
   args: SValue[]
 ): SValue {
   expectAvlTree('SAvlTree.remove', obj)
-  expectTwoArgs('SAvlTree.remove', args)
+  expectArgCount('SAvlTree.remove', args, 2)
   const keysArg = expectCollArg('SAvlTree.remove', args[0]!, 'keys')
   const proofArg = expectCollArg('SAvlTree.remove', args[1]!, 'proof')
   // isRemoveAllowed_Info Fixed(15) — charge-then-check (CErgoTreeEvaluator.scala:233).
@@ -907,7 +859,7 @@ export function evalSAvlTreeRemove(
       }
     }
   }
-  // digest_Info Fixed(15) — UNCONDITIONAL (:249), before the digest inspect.
+  // digest_Info Fixed(15) precedes the digest read (CErgoTreeEvaluator.scala:246-247).
   ctx.addCost(15)
   if (failed || verifier === null) {
     return noneAvlTree()
@@ -916,10 +868,11 @@ export function evalSAvlTreeRemove(
   if (newDigest === null) {
     return noneAvlTree()
   }
-  ctx.addCost(40) // updateDigest_Info on success (:252)
+  ctx.addCost(40) // updateDigest_Info on success (CErgoTreeEvaluator.scala:248-250)
   return someAvlTree(withUpdatedDigest(obj.value, newDigest))
 }
 
+/** Fixed-cost reflective Byte binding (methods.scala:1469-1475, CAvlTree.scala:22-24, v6.0.7). */
 export function evalSAvlTreeUpdateOperations(
   ctx: EvalContext,
   obj: SValue,
@@ -927,7 +880,7 @@ export function evalSAvlTreeUpdateOperations(
 ): SValue {
   ctx.addCost(45)
   expectAvlTree('SAvlTree.updateOperations', obj)
-  expectOneArg('SAvlTree.updateOperations', args)
+  expectArgCount('SAvlTree.updateOperations', args, 1)
   if (args[0]!.kind !== 'Byte') {
     throw new EvalError(
       `SAvlTree.updateOperations expects Byte arg; got '${args[0]!.kind}'`,
@@ -938,6 +891,7 @@ export function evalSAvlTreeUpdateOperations(
   return { kind: 'AvlTree', value: withUpdatedFlags(obj.value, newFlags) }
 }
 
+/** Fixed-cost storage of the bound Coll (methods.scala:1657-1669, CAvlTree.scala:29-34, v6.0.7). */
 export function evalSAvlTreeUpdateDigest(
   ctx: EvalContext,
   obj: SValue,
@@ -945,21 +899,19 @@ export function evalSAvlTreeUpdateDigest(
 ): SValue {
   ctx.addCost(40)
   expectAvlTree('SAvlTree.updateDigest', obj)
-  expectOneArg('SAvlTree.updateDigest', args)
-  const digestArg = args[0]!
-  const newDigest = extractBytes(digestArg)
-  const cls = classOf(digestArg as CollValue)
-  const specialised = cls.shape === 'array' ? cls.specialised : true
-  return { kind: 'AvlTree', value: withUpdatedDigest(obj.value, newDigest, specialised) }
+  expectArgCount('SAvlTree.updateDigest', args, 1)
+  const digest = expectCollArg('SAvlTree.updateDigest', args[0]!, 'digest')
+  return { kind: 'AvlTree', value: withUpdatedDigest(obj.value, digest) }
 }
 
+/** Reflective collection binding and upsert (CErgoTreeEvaluator.scala:196-228, v6.0.7). */
 export function evalSAvlTreeInsertOrUpdate(
   ctx: EvalContext,
   obj: SValue,
   args: SValue[]
 ): SValue {
   expectAvlTree('SAvlTree.insertOrUpdate', obj)
-  expectTwoArgs('SAvlTree.insertOrUpdate', args)
+  expectArgCount('SAvlTree.insertOrUpdate', args, 2)
   const entriesArg = expectCollArg('SAvlTree.insertOrUpdate', args[0]!, 'entries')
   const proofArg = expectCollArg('SAvlTree.insertOrUpdate', args[1]!, 'proof')
   // BOTH flag costs, isUpdateAllowed FIRST (CErgoTreeEvaluator.scala:199-200),

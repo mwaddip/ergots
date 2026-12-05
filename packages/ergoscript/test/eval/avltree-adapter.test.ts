@@ -6,10 +6,11 @@
  * NO `EvalContext` dependency — they're stateless utilities consumed by
  * Phase F's Tier-2 verification op handlers.
  *
- * Defensive shape checks throw EvalError 'method-not-implemented' per the
- * compact-taxonomy decision (Decision #1 from 2g.5).
+ * Collection and item casts in `extractBytes` / `extractEntries` throw
+ * `EvalError('coll-class-cast')`.
  */
 import { describe, expect, test } from 'vitest'
+import { captureEvalError } from '../_helpers'
 import {
   avlTreeDataToConfig,
   buildSingleLookupOp,
@@ -89,12 +90,7 @@ describe('buildInsertOps', () => {
 
   test('throws on non-Coll input', () => {
     const bad: SValue = { kind: 'Boolean', value: true }
-    expect(() => buildInsertOps(bad)).toThrow(EvalError)
-    try {
-      buildInsertOps(bad)
-    } catch (e) {
-      expect((e as EvalError).code).toBe('method-not-implemented')
-    }
+    expect(captureEvalError(() => buildInsertOps(bad)).code).toBe('coll-class-cast')
   })
 
   test('throws on Tuple of wrong arity', () => {

@@ -145,7 +145,7 @@ export function evalFold(e: Fold, env: Env, ctx: EvalContext): SValue {
     // construction, and the type-driven arm catches a declared `SAny`/`NoType`, a non-pair arg
     // type (unreachable from parse, defensive for an API-built node) or a non-unary SFunc.
     // See eval/_check-type.ts.
-    assertCheckedValue(closure.argTpes[0]!, tupArg)
+    assertCheckedValue(closure.argTpes[0]!, tupArg, ctx.treeVersion ?? 0)
     // Per-iter cost: 5 for `AddToEnvironmentDesc` (JVM values.scala:1076).
     ctx.addCost(COLL_FOLD_PER_ITER)
     const itemEnv = closure.capturedEnv.extend(argId, tupArg)

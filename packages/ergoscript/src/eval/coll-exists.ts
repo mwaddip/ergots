@@ -74,7 +74,7 @@ const COLL_EXISTS_PER_ITER = 5
  * @throws EvalError `'lambda-not-callable'` if condition does not eval to a callable Lambda.
  * @throws EvalError `'coll-elem-tpe-mismatch'` if input's elem type doesn't match condition's declared arg type,
  *   when `inputColl.elem !== SANY_JVM` and the condition is a `FuncValue` MIR node.
- * @throws EvalError `'lambda-result-type-mismatch'` if a body result is not Boolean.
+ * @throws EvalError `'checked-value-class'` if a concrete-typed body yields a mismatched runtime value; `'lambda-result-type-mismatch'` if an own-SAny body result is not Boolean.
  * @throws EvalError `'cost-limit-exceeded'` if any cost charge exceeds the limit.
  */
 export function evalExists(e: Exists, env: Env, ctx: EvalContext): SValue {
@@ -148,7 +148,7 @@ export function evalExists(e: Exists, env: Env, ctx: EvalContext): SValue {
     // FuncValue.eval (values.scala:1074): Value.checkType reads the arg's declared type and the
     // value's class against the item, before the AddToEnvironmentDesc 5 is charged and before
     // the body is evaluated. Per-element ⇒ an empty input never checks. See eval/_check-type.ts.
-    assertCheckedValue(closure.argTpes[0]!, item)
+    assertCheckedValue(closure.argTpes[0]!, item, ctx.treeVersion ?? 0)
     // Per-iter cost (sigma-rust coll_exists.rs:29: ctx.add_jit_cost(5)?).
     // Only charged for VISITED items — short-circuit reduces the number of charges.
     ctx.addCost(COLL_EXISTS_PER_ITER)
