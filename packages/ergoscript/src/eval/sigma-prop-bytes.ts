@@ -24,9 +24,10 @@ import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { evalExpr } from './eval'
 import { sigmaPropBytesOf } from '../sigma/prop-bytes'
-import { MAX_SERIALIZED_LENGTH, WriterLimitError } from '../wire/_bounded-writer'
-import { byteColl } from './_coll'
+import { WriterLimitError } from '../wire/_bounded-writer'
+import { byteColl, MAX_ARRAY_LENGTH } from './_coll'
 
+/** Charges for the proposition before building its byte collection (transformers.scala:337-350, CSigmaProp.scala:21-30). */
 export function evalSigmaPropBytes(e: SigmaPropBytes, env: Env, ctx: EvalContext): SValue {
   const inputV = evalExpr(e.input, env, ctx)
   if (inputV.kind !== 'SigmaProp') {
@@ -49,11 +50,11 @@ export function evalSigmaPropBytes(e: SigmaPropBytes, env: Env, ctx: EvalContext
   // concrete `Byte` type — specialised, and bounded by `MaxArrayLength` (100,000).
   let bytes: Uint8Array
   try {
-    bytes = sigmaPropBytesOf(inputV.value, MAX_SERIALIZED_LENGTH)
+    bytes = sigmaPropBytesOf(inputV.value, MAX_ARRAY_LENGTH)
   } catch (err) {
     if (err instanceof WriterLimitError) {
       throw new EvalError(
-        `SigmaPropBytes: serialized propBytes length exceeds MaxArrayLength (${MAX_SERIALIZED_LENGTH})`,
+        `SigmaPropBytes: serialized propBytes length exceeds MaxArrayLength (${MAX_ARRAY_LENGTH})`,
         'coll-length-limit-exceeded',
         { cause: err }
       )

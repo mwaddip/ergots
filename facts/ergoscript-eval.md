@@ -195,7 +195,7 @@ type CollClass =
 | `zip` (`CollsOverArrays.scala:42`, `pairColl` `:183-203`) | a `PairOfCols` of the two operands as they are when their lengths are equal. Otherwise the longer one is cut with `slice`, which keeps its class |
 | `PairOfCols.map` (`CollsOverArrays.scala:317-324`) | a plain `CollOverArray` built directly, so mapping a pair collection, even by the identity, drops the pair shape. `reverse` on the result restores it |
 | `PairOfCols.filter` and `updateMany` (`CollsOverArrays.scala:348`, `:436`) | a `PairOfCols` rebuilt with plain sides |
-| Nodes and methods that return bytes: `CalcBlake2b256`, `ExtractId`, `ExtractScriptBytes`, `ExtractBytes`, `LongToByteArray`, `Xor`, `SigmaPropBytes`, `AvlTree.digest`, `GroupElement.getEncoded`, `BigInt.toBytes`, `UnsignedBigInt.toBytes` | specialised |
+| Nodes and methods that return bytes: `CalcBlake2b256`, `ExtractId`, `ExtractScriptBytes`, `ExtractBytes`, `LongToByteArray`, `Xor`, `Global.xor`, `SigmaPropBytes`, `AvlTree.digest`, `GroupElement.getEncoded`, `BigInt.toBytes`, `UnsignedBigInt.toBytes` | specialised |
 | `<Byte, Short, Int, Long>.toBytes`; `SELF.creationInfo._2` | plain, over `byte[]` |
 | `<numeric>.toBits` | specialised `Coll[Boolean]` |
 | A header's fields, a token id, `propositionBytes`, an output's `id`, `LastBlockUtxoRootHash.digest` | specialised |
@@ -228,6 +228,34 @@ A collection's class decides the verdict of these operations:
 A cast of a value or an array to another class is `EvalError('coll-class-cast')`; a store the array refuses is `EvalError('coll-array-store')`. The JVM throws `ClassCastException`, `ArrayStoreException` and `IllegalArgumentException` on these paths, and each one refuses the spend.
 
 An item type `stypeToRType` has no runtime type for — a top-level `STypeVar`, an `SFunc` of arity other than one or with type parameters, and any `SType` tag `stypeToRType` does not know — is `EvalError('unsupported-value-type')` where it is read in a collection's class. Mirrors the JVM's `sys.error` arm of `stypeToRType` (`core/shared/src/main/scala/sigma/Evaluation.scala:54-55` at 6.0.7), reached from `ConcreteCollection.eval` (`values.scala:890`), `MapCollection.eval` (`transformers.scala:43`) and every other call site that reads a collection's class tag.
+
+## Collection length limit
+
+JVM `CollOverArray` accepts up to 100,000 items at every activation and tree
+version. The evaluator's array-backed builders enforce the same inclusive
+limit (`sigma.util/package.scala:7-12`, `CollsOverArrays.scala:11-17` in
+sigma-state 6.0.7).
+
+- `Append` charges for the sum of its operand lengths before concatenation.
+  An empty array receiver returns its operand directly. A nonempty one
+  checks the sum before copying, following the JVM's activated-version 2
+  path. A pair receiver appends the left and right sides in order
+  (`transformers.scala:64-75`, `CollsOverArrays.scala:48-57,379-382`,
+  `VersionContext.scala:25,51`). The JVM's legacy concat branch applies
+  its size check at construction.
+- `Coll.flatMap` finishes building the collection before charging for its
+  output length. An oversized result raises `'coll-length-limit-exceeded'`
+  before that charge (`methods.scala:1000-1010`,
+  `CollsOverArrays.scala:70-73,205-233,410-411`,
+  `CErgoTreeEvaluator.scala:399-420`).
+- `SigmaPropBytes` charges for the proposition's node count before
+  serialization. Its byte collection has the same inclusive length limit
+  (`transformers.scala:337-350`, `CSigmaProp.scala:21-30`).
+- The `Coll.append` method and the `SigmaProp.propBytes` property reach
+  reflective dispatch after their operands are evaluated and reject with
+  `'unsupported-eval-node'` because their evaluator methods are absent
+  (`methods.scala:703-705,931-938`, `values.scala:1361-1392`,
+  `SMethod.scala:139-161`).
 
 ## Tuples and non-pair tuple values
 
@@ -355,9 +383,9 @@ The residuals of the substitution (numbered as in the spec's "Residuals"):
 - **The reader's flag.** `treeHasDeserialize` traverses the body. The JVM's `hasDeserialize` is its reader's flag, which a Deserialize node read inside a register of a Box constant in the tree's body also sets, whether the register is a Tuple or a collection of nodes: `ErgoTreeSerializer.scala:160-168` restores the flag around the nested tree only. ergots rejects such a register at parse (`'sbox-register-unsupported-expr'`, the register grammar), where the JVM reduces the enclosing tree through the substitution path, with its charges (a local sigma-state 6.0.6 probe; `test/eval/reduce-with.test.ts` pins the witness). A Box among a segregated tree's constants is read before the flag is cleared (`:155`, `:161`): that tree's flag holds what the read of its body sets.
 - **The block version's source.** `reduceWith`'s gate on the activated script version reads it through `activatedScriptVersion(ctx, 'reduce-with')` (`eval/_activated-version.ts`): `ctx.activatedScriptVersion` when the field is set, else `activatedVersionOfBlock(ctx.preHeader.version)`. The three readers below — the tree charge, `SContext.selfBoxIndex` and `BoolToSigmaProp` — read it the same way. The JVM node reads its state context's block version, the voted parameter (ergo `nodeView/state/ErgoStateContext.scala:114`), and checks a header's version against it at an epoch's first block (rule 410, `exBlockVersion`, `:241`). `@ergots/transaction`'s `validateStateful` takes the voted block version as a required input (`stateContext.parameters.blockVersion`), reads it as the JVM's signed byte and passes `activatedVersionOfBlock(blockVersion)` to each input's context, so a reader that passes the chain's voted version agrees with the JVM wherever the JVM would read it. A caller that sets `activatedScriptVersion` directly and a pre-header whose version says otherwise is following the context's field. Of the JVM's header rules (200 to 216, ergo `settings/ValidationRules.scala`), one branches on a header's version: the proof-of-work rule (207) checks version 1 with Autolykos v1 and every other version with v2 (`mining/AutolykosPowScheme.scala:104-110`).
 
-## `EvalError` taxonomy (90 codes)
+## `EvalError` taxonomy (92 codes)
 
-`EvalError` carries a `code: string` distinct from the wire-layer error classes (`ExprParseError`, `SerializeError`), the sigma-verifier classes (`facts/ergoscript-sigma.md`), and the scorex `ReaderError` (`'truncated'`, `'max-tree-depth-exceeded'`) — all of which can surface unwrapped when their layers are called from an eval arm. The 90 live codes follow, grouped by area; they are the `EvalErrorCode` union in `eval/errors.ts`. Internal panics (e.g. a bug in a wire-layer helper called from an arm) bubble up as their typed error class — those are contract violations and bugs, not eval-input issues.
+`EvalError` carries a `code: string` distinct from the wire-layer error classes (`ExprParseError`, `SerializeError`), the sigma-verifier classes (`facts/ergoscript-sigma.md`), and the scorex `ReaderError` (`'truncated'`, `'max-tree-depth-exceeded'`) — all of which can surface unwrapped when their layers are called from an eval arm. The 92 live codes follow, grouped by area; they are the `EvalErrorCode` union in `eval/errors.ts`. Internal panics (e.g. a bug in a wire-layer helper called from an arm) bubble up as their typed error class — those are contract violations and bugs, not eval-input issues.
 
 ### Infrastructure / cross-cutting
 
@@ -456,7 +484,7 @@ The residuals of the substitution (numbered as in the spec's "Residuals"):
 
 ### Collection class
 
-The class every value of kind `Coll` carries is described in "A collection's class" above; the two codes below belong to its builder and its operations.
+The class every value of kind `Coll` carries is described in "A collection's class" above; the three codes below belong to its builder and its operations.
 
 - **`'coll-class-cast'`** — a cast of a value or an array to another class. Mirrors the JVM's `ClassCastException` (and the `IllegalArgumentException` Scala's array code raises in the same places). Thrown by the collection module from `packages/ergoscript/src/coll/` and by the `Xor` arm:
   - `getOrElse` (`coll/ops.ts:285`): a specialised `CollOverArray` reading a default whose runtime class is not the receiver's primitive class, in range and out (`core/shared/src/main/scala/sigma/data/CollsOverArrays.scala:26`); a `PairOfCols` meeting a non-pair default at the method call, in range and out, through the bridge method's cast of `default: Object` to `Tuple2` (`:309-315` reached from the generic `Coll.getOrElse(i: Int, default: A)`).
@@ -476,6 +504,7 @@ The class every value of kind `Coll` carries is described in "A collection's cla
   - `mapped` (`coll/ops.ts:118`): a plain reference result array with an item of another class, the direct aastore of `PairOfCols.map` into `new Array[V]` (`storeOne` on `'astore'`, `CollsOverArrays.scala:317-324`; SANTA row #63 `PairOfCols.map` into `Array[BoxedUnit]`).
   - `flatMapped` (`coll/ops.ts:162`): a reference result array refusing an item of another part (`storeOne` on `'astore'`, the `ArrayBuilder.ofRef.+=` aastore).
   - `fromArray` pair-elem path (`coll/build.ts:44`, via `storeComponent`): an item that is not a Tuple-of-2 (a pair array refusing a non-pair value); a plain reference pair side refusing a component of another class (SANTA `Coll.reference_store_ops` #35 `pair-map-lie-reverse-errored`).
+- **`'coll-length-limit-exceeded'`** — an array-backed collection builder exceeded `MAX_ARRAY_LENGTH` (100,000 items), mirroring JVM `CollOverArray`'s `require(toArray.length <= MaxArrayLength)` (`CollsOverArrays.scala:11-17`, `package.scala:7` at sigma-state v6.0.7), or `SigmaPropBytes` exceeded 100,000 serialized bytes. Raised by `eval/_coll.ts` (translating `CollLengthLimit` from `fromArray` including its pair-side leaves, `collOverArray`, `byteColl`, `flatMapped`, `append`, and `patch`) and by `eval/sigma-prop-bytes.ts`. Unconditional across all tree versions.
 
 ### Sigma-protocol arms
 
@@ -494,7 +523,7 @@ The class every value of kind `Coll` carries is described in "A collection's cla
 
 ### Method-call dispatch
 
-- **`'method-not-implemented'`** — `MethodCall` / `PropertyCall` dispatcher: the `(typeId, methodId)` pair has no registered handler. Also reused for defensive shape mismatches inside registered handlers (compact taxonomy: covers both "dispatch miss" and "handler shape mismatch"). All non-SContext handlers reuse it for obj-kind defensive throws.
+- **`'method-not-implemented'`** — `MethodCall` / `PropertyCall` dispatcher: the `(typeId, methodId)` pair has no registered handler (except catalogued reflective-eval misses `Coll.append` 12:9 and `SigmaProp.propBytes` 8:1, which raise `'unsupported-eval-node'`). Also reused for defensive shape mismatches inside registered handlers (compact taxonomy: covers both "dispatch miss" and "handler shape mismatch"). All non-SContext handlers reuse it for obj-kind defensive throws.
 - **`'context-obj-not-context'`** — `SContext.dataInputs` / `SContext.preHeader` handler: the `obj` argument evaluated to an `SValue` whose `kind !== 'Context'`. Unreachable for parser-produced trees.
 
 ### Nodes the JVM does not evaluate
@@ -508,6 +537,8 @@ The JVM 6.0.6 parses some nodes that have no `eval` of their own, and its defaul
   Also the `ModQ` (`0xe7`), `ModQArith` (`0xe8` `PlusModQ`, `0xe9` `MinusModQ`) and `TaggedVariable` (`0x71`) arms. None of the three JVM classes overrides `eval`: `ModQ` and `ModQArithOp` (`ast/trees.scala:954-970`) and `TaggedVariableNode` (`ast/values.scala:455-460`) inherit the default `Value.eval`, which throws (`ast/values.scala:101-102`). So a spend that evaluates any of the three rejects: nothing is charged and no operand is evaluated. A tree that holds one of them in a branch the evaluator does not take (the untaken side of an `If`, the short-circuited right side of a `||` or `&&`) stays valid. The nodes still PARSE (`facts/ergoscript-wire.md`, `The six opcodes the JVM parses`). `TrueLeaf` (`0x7f`) and `FalseLeaf` (`0x80`) parse as Boolean constants (same file), which the constant arm evaluates at a constant's cost (`costKind = Constant.costKind`, `ast/values.scala:771-790`); they need no arm of their own here.
 
   An `Apply` with other than one argument, and a `FuncValue` with other than one parameter, are eval-time rejects of the same kind, though the JVM gives both nodes an eval: each rejects under the code `'apply-arity-mismatch'`, after the node's own cost, 30 or 5 ("FuncValue / Apply" above; spec §9; `test/eval/apply.test.ts`, `test/eval/func-value.test.ts`).
+
+  Also raised at method dispatch (`eval/method-call.ts`) for these two catalogued method forms whose JVM descriptor carries a `PerItemCost` without a reflective `*_eval` method: `Coll.append` (`12:9`, `methods.scala:931-938`) and `SigmaProp.propBytes` (`8:1`, `methods.scala:703-705`; `values.scala:1381-1391`, `SMethod.scala:139-161`). Unlike the unevaluated node kinds above, these evaluate the receiver, charge the 4-unit call overhead, and evaluate any arguments before refusing at dispatch.
 
 ### AVL-tree
 
@@ -657,7 +688,7 @@ The per-`Expr`-arm cost model (the method-call surface is in the registry table 
 | `Context` | 1 | A | returns the `{ kind: 'Context' }` sentinel |
 | `Global` | 5 | A | returns the `{ kind: 'Global' }` sentinel |
 | `SigmaPropBytes` | `addPerItemCost(35, 6, 1, numNodes)` | A | `numNodes` = SigmaBoolean node count (ProveDlog/TrivialProp 1; ProveDhTuple 4; conjecture = 1 + Σchildren) via `sigma-prop-bytes.ts` `sigmaBooleanNodeCount`; ergots LEADS, sigma-rust hardcodes n=1 (`transformers.scala:337-343`) |
-| `MethodCall` / `PropertyCall` | 4 (dispatcher envelope) | A | routes via the `(typeId, methodId)` registry |
+| `MethodCall` / `PropertyCall` | 4 (dispatcher envelope) | After receiver | Charges before evaluating arguments and dispatches by `(typeId, methodId)` (`values.scala:1361-1392`) |
 | `CalcBlake2b256` | `addPerItemCost(20, 7, 128, n)` | B | `@noble/hashes/blake2.js` blake2b, `dkLen: 32` |
 | `CalcSha256` | `addPerItemCost(80, 8, 64, n)` | B | `@noble/hashes/sha2.js` sha256 |
 | `ByteArrayToLong` | 16 | A | first 8 bytes BE → i64; trailing ignored |
@@ -708,9 +739,9 @@ The method-call dispatcher consults an optional `minVersion?: number` field on e
 
 Entries using `minVersion: 3` (V3-gated): `SHeader.checkPow` (104:16), `SAvlTree.insertOrUpdate` (100:16), all 40 v6 numeric-method handlers (typeIds 2–6, methodIds 6–13), the 8 v6 `UnsignedBigInt` method handlers (typeId 9, methodIds 6–13), the 6 v6 `UnsignedBigInt` modular methods + `BigInt.toUnsignedMod` (9:14–18, 6:15), the 2 v6 bridge methods (`BigInt.toUnsigned` 6:14, `UnsignedBigInt.toSigned` 9:19), the 4 v6 `SColl` methods (12:30–33), the 2 v6 `SGlobal.some`/`none` (106:9/10), the 5 other v6 `SGlobal` methods (`serialize` 106:3, `deserializeTo` 106:4, `fromBigEndianBytes` 106:5, `encodeNbits` 106:6, `decodeNbits` 106:7, `powHit` 106:8), and the 3 per-type methods (`SBox.getReg[T]` 99:19, `SContext.getVarFromInput[T]` 101:12, `SGroupElement.expUnsigned` 7:6).
 
-## Method-handler registry (134 entries)
+## Method-handler registry (145 entries)
 
-The `MethodCall` / `PropertyCall` dispatcher in `eval/method-call.ts` routes through a `(typeId, methodId)` → handler registry (86 top-level `HANDLERS.set` calls plus one call inside a `for (const { typeId, methodId, handler } of numericV6Handlers()) HANDLERS.set(...)` loop that runs 48 times — 6 numeric types from `_numeric-v6.ts` `NUMERIC_V6_TYPES` × 8 bitwise/shift method ids 6–13; 86 + 48 = 134). A raw `rtk proxy grep -cE "HANDLERS\.set\(" packages/ergoscript/src/eval/method-call.ts` returns 87 because it counts the loop's `HANDLERS.set` as one syntactic occurrence. Per the compact-taxonomy decision, all defensive obj-kind throws reuse `'method-not-implemented'` (or `'context-obj-not-context'` for SContext handlers).
+The `MethodCall` and `PropertyCall` dispatcher looks up `(typeId, methodId)` in `eval/method-call.ts`. The registry contains 97 individually registered handlers and 48 generated numeric handlers (eight methods, ids 6 to 13, for each of the six types in `_numeric-v6.ts`). The table below summarizes 135 entries (rows 1–135); the remaining 10 individually registered handlers in `eval/method-call.ts` (`36:2`, `36:3`, `36:8`, `7:3`, `7:4`, `101:4`–`101:7`, `12:10`) mirror dedicated AST nodes and are documented with those arms.
 
 | # | Method | typeId:methodId | Cost | Pattern | Returns | Sigma-rust source |
 |---|---|---|---|---|---|---|
@@ -757,7 +788,7 @@ The `MethodCall` / `PropertyCall` dispatcher in `eval/method-call.ts` routes thr
 | 41 | `SAvlTree.updateDigest` | 100:15 | 40 | A | `AvlTree` — projects new digest VERBATIM at any length (JVM `CAvlTree.scala:31-34` no-require) | `eval/savltree.rs:90-102` |
 | 42 | `SAvlTree.insertOrUpdate` | 100:16 | `isUpdateAllowed Fixed(15)` THEN `isInsertAllowed Fixed(15)` (both ALWAYS, update first); `createVerifier PerItem(110,20,64)`; `UpdateAvlTree PerItem(120,20,1) × charged-ops`; success: `updateDigest Fixed(40)` | A | `Option[AvlTree]` — V3-gated; upsert (insert-absent/update-present); construct-fail → None (never throws); per-op fail → None; flags-deny → None | `eval/savltree.rs:441-498`; descriptor `savltree.rs:377-403` (`min_version: V3`) |
 | 43 | `SGroupElement.getEncoded` | 7:2 | 250 | A | `Coll[Byte]` (33 SEC1-compressed; output canonical by the GE invariant) | `eval/sgroup_elem.rs:15-26` |
-| 44 | `SColl.flatMap` | 12:15 | `addPerItemCost(60,10,8,n)`, n = flattened OUTPUT length (after body evals); + `ADD_TO_ENV_COST(5)` per input element (lambda invocation) | B | `Coll[OV]` (lambda HOF + concat); body-restriction `'lambda-not-callable'` if body is MethodCall with non-empty args; two R3 lambda-static-typing divergences from sigma-rust (see footnote) | `eval/scoll.rs:52-136` |
+| 44 | `SColl.flatMap` | 12:15 | `addPerItemCost(60,10,8,n)` after construction, n = output length. Each lambda invocation charges 5 for binding its argument | B | `Coll[OV]`. Array-backed results are limited to 100,000 items (see "Collection length limit"). | JVM `methods.scala:982-1010`, `CollsOverArrays.scala:70-73,410-411` |
 | 45 | `SContext.minerPubKey` | 101:10 | 20 | A | `Coll[Byte]` (33 SEC1-compressed `ctx.preHeader.minerPk`); throws `'context-field-missing'` if undefined | `eval/scontext.rs:101-115` |
 | 46 | `SPreHeader.minerPk` | 105:6 | 10 | A | `GroupElement` (raw 33-byte `obj.value.minerPk`; NOT sigma-serialized — contrast row 45) | `eval/spreheader.rs:38-42` |
 | 47 | `SContext.selfBoxIndex` | 101:8 | 20 | A | `Int` — 0-based index of `ctx.selfBox` in `ctx.inputs` via reference equality; gated by `activatedScriptVersion(ctx, 'self-box-index')`, the JVM's signed byte — below activated 2 the handler answers -1 (JVM bug #603 compat kept by the user's ruling of 2026-11-27, the Deserialize substitution's "The v4.x readings below activated 2"), and from activated 2 the index. Throws `'context-field-missing'` for missing preHeader/activatedScriptVersion/selfBox/inputs on V2+ or selfBox-not-in-inputs. First exercised at mainnet h=342,964 | `eval/scontext.rs:33-57` |
@@ -802,6 +833,7 @@ The `MethodCall` / `PropertyCall` dispatcher in `eval/method-call.ts` routes thr
 | 132 | `SBox.bytesWithoutRef` | 99:4 | 12 | A | `Coll[Byte]` (`serializeBoxBytesWithoutRef` — canonical, with the re-encoded tree) — method-form of `ExtractBytesWithNoRef`; no version gate | JVM `commonBoxMethods` |
 | 133 | `SBox.id` | 99:5 | 12 | A | `Coll[Byte]` (`boxIdOf` = blake2b256 over `.bytes`) — method-form of `ExtractId`; no version gate | JVM `commonBoxMethods` |
 | 134 | `SBox.creationInfo` | 99:6 | 16 | A | `Tuple[Int, Coll[Byte]]` (creationHeight, txId ++ BE-u16 index) — method-form of `ExtractCreationInfo`; no version gate | JVM `commonBoxMethods` |
+| 135 | `Global.xor` | 106:2 | `addPerItemCost(10,2,128,min(leftLen,rightLen))` | Before XOR | `Coll[Byte]` with the length of the shorter operand at every tree version | JVM `methods.scala:1876-1881,1917-1920`, `trees.scala:1021-1025` |
 
 **Footnotes.**
 
