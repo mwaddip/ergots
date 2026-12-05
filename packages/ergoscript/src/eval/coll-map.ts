@@ -60,18 +60,20 @@
  *   store then runs through `arrayClassOf(outElem)` with that fallback.
  */
 
-import type { Map, SType, SValue } from '../mir/types'
+import type { Closure, Map, SType, SValue } from '../mir/types'
+import { NOTYPE_JVM } from '../mir/types'
 import type { Env } from './env'
 import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { evalExpr } from './eval'
-import { extractCollItems, extractFuncValue } from './_coll-helpers'
+import { extractFuncValue } from './_coll-helpers'
 import { assertArgTypeResolved } from './_lambda'
 import { assertCheckedNode, assertCheckedValue } from './_check-type'
 import { exprTpe } from '../mir/expr-tpe'
 import { sTypeEqualsModuloSAny, hasSAny } from '../mir/stype-helpers'
 import { sValueType } from './svalue-type'
 import { dataItemType, mapped, empty } from './_coll'
+import type { CollValue } from './_coll'
 
 // Outer cost: add_per_item_jit_cost(base=20, per_chunk=1, chunk_size=10, n)
 // Sigma-rust ref: coll_map.rs:72
@@ -96,11 +98,9 @@ export function evalMap(e: Map, env: Env, ctx: EvalContext): SValue {
   // 1. Eval input and mapper — Pattern B ordering (eval children first, outer cost after).
   const inputVal = evalExpr(e.input, env, ctx)
   const mapperVal = evalExpr(e.mapper, env, ctx)
-
-  // 2. Guard: input must be Coll.
-  const inputColl = extractCollItems(inputVal)
-
-  // 3. Guard: mapper must be a callable Lambda with at least one arg.
+  if (inputVal.kind !== 'Coll') {
+    throw new EvalError(`expected Coll SValue, got ${inputVal.kind}`, 'coll-input-not-coll')
+  }
   const closure = extractFuncValue(mapperVal)
 
   // 3b. Elem-type check: input.elem must match `dataItemType(argTpe)` (the
@@ -122,11 +122,11 @@ export function evalMap(e: Map, env: Env, ctx: EvalContext): SValue {
     const mapperInputTpe = e.mapper.args[0]!.tpe
     const dataExpected = dataItemType(mapperInputTpe)
     if (
-      !sTypeEqualsModuloSAny(inputColl.elem, mapperInputTpe)
-      && !sTypeEqualsModuloSAny(inputColl.elem, dataExpected)
+      !sTypeEqualsModuloSAny(inputVal.elem, mapperInputTpe)
+      && !sTypeEqualsModuloSAny(inputVal.elem, dataExpected)
     ) {
       throw new EvalError(
-        `Map: input elem type ${JSON.stringify(inputColl.elem)} does not match mapper declared arg type ${JSON.stringify(mapperInputTpe)} (data reader's item type ${JSON.stringify(dataExpected)})`,
+        `Map: input elem type ${JSON.stringify(inputVal.elem)} does not match mapper declared arg type ${JSON.stringify(mapperInputTpe)} (data reader's item type ${JSON.stringify(dataExpected)})`,
         'coll-elem-tpe-mismatch'
       )
     }
@@ -137,12 +137,58 @@ export function evalMap(e: Map, env: Env, ctx: EvalContext): SValue {
   // shape (`transformers.scala:43`): for an If of two lambdas the type is
   // the true branch's lambda type (`If.tpe = trueBranch.tpe`), so the range
   // is known at every well-typed shape.
-  let outElemTpe: SType | null = null
   const mapperTpe = exprTpe(e.mapper, ctx.treeVersion ?? 0)
-  if (mapperTpe.tag === 'SFunc') {
-    outElemTpe = mapperTpe.result
-  }
+  return evalMappedCollection(inputVal, closure, mapperTpe.tag === 'SFunc' ? mapperTpe.result : null, ctx)
+}
 
+/**
+ * Mirrors `Evaluation.stypeToRType(mapper.tpe.tRange)` (`transformers.scala:40-45`,
+ * `methods.scala:862-866`, `Evaluation.scala:18-56`): recursively rejects any type
+ * variable (`STypeVar`), `NoType` (`NOTYPE_JVM`), or non-unary / polymorphic `SFunc`
+ * before charging `MapCollection`'s per-item cost.
+ */
+function assertMapRangeSupported(tpe: SType): void {
+  if (tpe === NOTYPE_JVM) {
+    throw new EvalError('Map: stypeToRType refuses NoType (Evaluation.scala:54-55)', 'unsupported-value-type')
+  }
+  switch (tpe.tag) {
+    case 'STypeVar':
+      throw new EvalError(
+        `Map: stypeToRType refuses unresolved type variable '${tpe.name}' (Evaluation.scala:54-55)`,
+        'unsupported-value-type',
+      )
+    case 'SColl':
+    case 'SOption':
+      assertMapRangeSupported(tpe.elem)
+      return
+    case 'STuple':
+      for (const item of tpe.items) assertMapRangeSupported(item)
+      return
+    case 'SFunc':
+      if (tpe.args.length !== 1 || (tpe.tpeParams !== undefined && tpe.tpeParams.length > 0)) {
+        throw new EvalError(
+          `Map: stypeToRType refuses non-unary or polymorphic SFunc (Evaluation.scala:54-55)`,
+          'unsupported-value-type',
+        )
+      }
+      assertMapRangeSupported(tpe.args[0]!)
+      assertMapRangeSupported(tpe.result)
+      return
+    default:
+      return
+  }
+}
+
+/** Shared collection map body (methods.scala:862-866, transformers.scala:38-53). */
+export function evalMappedCollection(
+  inputColl: CollValue,
+  closure: Closure,
+  outElemTpe: SType | null,
+  ctx: EvalContext,
+): SValue {
+  if (outElemTpe !== null) {
+    assertMapRangeSupported(outElemTpe)
+  }
   // 4. Outer cost: add_per_item_jit_cost(20, 1, 10, n) — BEFORE the loop.
   // Sigma-rust coll_map.rs:72: ctx.add_per_item_jit_cost(20, 1, 10, normalized_input_vals.len())?;
   ctx.addPerItemCost(
@@ -212,7 +258,6 @@ export function evalMap(e: Map, env: Env, ctx: EvalContext): SValue {
   // receiver's item type is a guess like any other, so this arm takes the
   // one fact that `outElemTpe` encoded (`staticConcrete`) rather than a
   // second test on `outElem`.
-  if (inputVal.kind !== 'Coll') throw new Error('unreachable: extractCollItems would have thrown')
   if (outItems.length === 0 && !staticConcrete) {
     return empty(outElem)
   }
@@ -225,6 +270,6 @@ export function evalMap(e: Map, env: Env, ctx: EvalContext): SValue {
   //   pair routing on a pair range.
   //   pairs-shape receiver → `PairOfCols.map` writes `new Array[V](n);
   //   res(i) = f(..)` directly, a plain `CollOverArray` (`:317-324`).
-  return mapped(inputVal, outElem, outItems)
+  return mapped(inputColl, outElem, outItems)
 }
 

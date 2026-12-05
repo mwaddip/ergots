@@ -278,4 +278,23 @@ describe('runVector — outcome taxonomy (runner-contract §3)', () => {
       cost: 96, error: null,
     })
   })
+
+  it('seeds SELF when boxTreeOf fails on an unsized non-SigmaProp tree (runner-contract §2)', () => {
+    // Unsized non-SigmaProp tree (SANTA vectors/eval/v5/authored/MethodCall.argument_widening.json
+    // r5-accept#49 at 889e518): boxTreeOf throws soft-fork-without-size-bit under rule 1001,
+    // so runEntry seeds the parsed tree and SELF encodes cleanly (cost 69).
+    const unsized = runEntry('santa-eval/v1', {
+      name: 'r5-accept#49',
+      tree_bytes_hex: '00dc0c0a830163a7010200',
+      version: { activated: 2, ergoTree: 0 },
+    })
+    expect(unsized).toEqual({
+      value: {
+        kind: 'Box',
+        bytes_hex: 'c0843d00dc0c0a830163a7010200000000000000000000000000000000000000000000000000000000000000000000000000',
+      },
+      cost: 69,
+      error: null,
+    })
+  })
 })

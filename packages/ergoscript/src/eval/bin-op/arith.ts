@@ -92,6 +92,9 @@ function arithCost(op: ArithOp, isBigInt: boolean): number {
  */
 function assertArithImplForLeftType(e: BinOp, treeVersion: number): void {
   const leftTpe = exprTpe(e.left, treeVersion)
+  if (leftTpe.tag === 'STypeVar') {
+    throw new EvalError(`BinOp.Arith: no implementation for type variable ${leftTpe.name}`, 'bin-op-not-numeric')
+  }
   if (leftTpe === SANY_JVM || leftTpe === NOTYPE_JVM) {
     throw new EvalError(
       `BinOp.Arith: ArithOp.impls (trees.scala:861-869) has no entry for the left operand's static type ${leftTpe === NOTYPE_JVM ? 'NoType (code 0)' : 'SAny (code 97)'}; the lookup refuses before addCost (trees.scala:734-736)`,

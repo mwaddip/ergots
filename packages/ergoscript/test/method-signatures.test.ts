@@ -60,6 +60,7 @@ describe('method-signatures — resolveReturnTpe', () => {
       tDom: [collOf({ tag: 'STypeVar', name: 'T' })],
       tRange: collOf({ tag: 'STypeVar', name: 'T' }),
       tpeParams: [{ name: 'T' }],
+      preserveTypeVars: false,
     }
     expect(resolveReturnTpe(genericSig, collOf(SLONG), [], {})).toEqual(collOf(SLONG))
   })
@@ -71,6 +72,7 @@ describe('method-signatures — resolveReturnTpe', () => {
       tDom: [{ tag: 'SBox' }, SINT],
       tRange: { tag: 'SOption', elem: { tag: 'STypeVar', name: 'T' } },
       tpeParams: [{ name: 'T' }],
+      preserveTypeVars: false,
     }
     expect(resolveReturnTpe(getRegShaped, { tag: 'SBox' }, [SINT], { T: SLONG })).toEqual({
       tag: 'SOption',
@@ -83,6 +85,7 @@ describe('method-signatures — resolveReturnTpe', () => {
       tDom: [collOf({ tag: 'STypeVar', name: 'T' })],
       tRange: collOf({ tag: 'STypeVar', name: 'T' }),
       tpeParams: [{ name: 'T' }],
+      preserveTypeVars: false,
     }
     expect(resolveReturnTpe(genericSig, { tag: 'SAny' }, [], {})).toEqual({ tag: 'SAny' })
   })
@@ -93,6 +96,7 @@ describe('method-signatures — resolveReturnTpe', () => {
       tDom: [collOf({ tag: 'STypeVar', name: 'T' }), { tag: 'STypeVar', name: 'T' }],
       tRange: collOf({ tag: 'STypeVar', name: 'T' }),
       tpeParams: [{ name: 'T' }],
+      preserveTypeVars: false,
     }
     expect(resolveReturnTpe(conflictSig, collOf(SINT), [SLONG], {})).toEqual({ tag: 'SAny' })
   })

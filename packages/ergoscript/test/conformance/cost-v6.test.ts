@@ -111,8 +111,8 @@ describe('v6 HOF gate — composite-function tree rejects below v3', () => {
 // complementary: they catch any future code-rename at the gate.
 describe('Box.getReg_adversarial — gate codes (conformance-arm context)', () => {
   // getRegV5-live-reject#0: { SELF.getRegV5(getVar[Int](1).get) } @ ergoTree v3.
-  // 99:7 is unregistered in the handler map → 'method-not-implemented'.
-  it('getRegV5-live (99:7) rejects with method-not-implemented', () => {
+  // 99:7 has no JVM evaluator binding -> charges ExtractRegisterAs (50) and throws 'unsupported-eval-node'.
+  it('getRegV5-live (99:7) rejects with unsupported-eval-node after charging 50', () => {
     const treeBytesHex = '1b0a00dc6307a701e4e30104'
     const treeBytes = hexToBytes(treeBytesHex)
     const tree = parseTree(treeBytes)
@@ -127,7 +127,9 @@ describe('Box.getReg_adversarial — gate codes (conformance-arm context)', () =
     })
     const err = captureEvalError(() => evaluateWith(tree, ctx))
     expect(err).toBeInstanceOf(EvalError)
-    expect(err.code).toBe('method-not-implemented')
+    expect(err.code).toBe('unsupported-eval-node')
+    // 10 (SELF) + 4 (MethodCall) + 10 (GetVar) + 15 (OptionGet) + 50 (ExtractRegisterAs) = 89.
+    expect(ctx.jitCost).toBe(89)
   })
 
   // getReg-v6-method-in-v2-tree-reject#2: { SELF.getReg[Long](getVar[Int](1).get) }

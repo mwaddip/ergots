@@ -1,53 +1,4 @@
 {
-  "v6/authored/Box.getReg_adversarial.json": {
-    "method-not-implemented": [
-      "getRegV5-live-reject#0"
-    ]
-  },
-  "v6/authored/Coll.pair_shape_map.json": {
-    "method-not-implemented": [
-      "byindex_mapped_pair_bool_default-accept#5",
-      "eq_mapped_vs_mapped-accept#10",
-      "eq_paircols_vs_mapped-accept#9",
-      "mapped_from_concrete_bool_default-accept#6",
-      "mapped_pair_bool_default_in_range-accept#3",
-      "mapped_pair_bool_default_oob-accept#2",
-      "mapped_pair_pair_default_control-accept#8",
-      "mapped_startswith_paircols-accept#11",
-      "paircols_const_bool_default_in_range-errored#1",
-      "paircols_const_bool_default_oob-errored#0",
-      "paircols_const_pair_default_control-accept#7",
-      "paircols_startswith_mapped-accept#12",
-      "self_tokens_bool_default_in_range-accept#13",
-      "self_tokens_bool_default_oob-accept#14",
-      "self_tokens_size-accept#15"
-    ]
-  },
-  "v6/authored/Coll.pair_shape_restored.json": {
-    "method-not-implemented": [
-      "flatmap_into_pairs_bool_default-errored#2",
-      "map_into_pairs_bool_default-errored#0",
-      "map_into_pairs_pair_default-accept#1",
-      "reverse_of_mapped_pair_bool_default-errored#3"
-    ]
-  },
-  "v6/authored/Coll.reference_store_ops.json": {
-    "method-call-type": [
-      "parse-unit-patch-eq-refused-at-parse#73",
-      "unit-patch-eq-refused-at-parse#47"
-    ]
-  },
-  "v6/authored/Coll.specialisation_pair_prefix.json": {
-    "method-not-implemented": [
-      "mapped_receiver_empty_primitive_arg-accept#15"
-    ]
-  },
-  "v6/authored/Coll.zip_unequal_sides_v6.json": {
-    "method-not-implemented": [
-      "zip-ls-longer-map.method-v0-a3#4",
-      "zip-rs-empty-map.method-v0-a3#21"
-    ]
-  },
   "v6/authored/Tuple.binding_provenance_input_var.json": {
     "expression-register": [
       "getvarfrominput-tuple-expression-accept#1"
@@ -69,12 +20,6 @@
       "getvar-pair-expression-serialize-accept#27",
       "getvar-pair-expression-size-accept#15",
       "getvar-tuple-expression-accept#1"
-    ]
-  },
-  "v6/authored/Tuple.non_pair_value_gates.json": {
-    "method-not-implemented": [
-      "min_method_left_any-errored#6",
-      "plus_method_left_any-errored#5"
     ]
   }
 }

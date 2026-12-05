@@ -196,7 +196,9 @@ function keyOf(c: Candidate): string {
  * parse hook changed 22; the mid-parse checks in the arms (the collection item assert, the pre-v3
  * ByIndex index, the ExtractRegisterAs register id) changed 5 more. The method lookup, a soft failure,
  * changed 8 more: six eval fixtures the JVM rejects at parse, and two errored SANTA vectors whose sized
- * trees the JVM degrades. No tree the JVM accepts changes status, mainnet's included.
+ * trees the JVM degrades. Cataloguing `Coll.updated` (12:20) accounts for 1 more: its sized `Coll[Int]`
+ * eval-spec tree fails rule 1001 under `checkType` and degrades. No tree the JVM accepts changes
+ * status, mainnet's included.
  */
 const CHANGED: Record<string, { source: string; before: Status; after: Status; why: string }> = {
   'box@3:cf0bd96a5cf08141a07fdc0a5966085c': {
@@ -432,6 +434,15 @@ const CHANGED: Record<string, { source: string; before: Status; after: Status; w
     before: { box: 'ErgoTreeParseError:soft-fork-without-size-bit<-ExprParseError:opcode-reserved' },
     after: { box: 'parsed' },
     why: 'SANTA box-c3-falseleaf-opcode-accept#3, accepted (jvm:sigma-state-6.0.6): the JVM parses 80 as the Boolean constant false',
+  },
+  // SColl.updated (12:20) is catalogued in METHOD_SIGNATURES, so this Coll[Int]-rooted eval fixture
+  // records Coll[SInt] (methods.scala:1033-1051); under checkType=true the sized tree fails
+  // rule 1001 and degrades, matching the JVM.
+  'tree:62adf9126731ad985e82038cda44eec6': {
+    source: 'packages/ergoscript/test/fixtures/conformance/v5/spec/Coll_updated_method_equivalence.json#/entries/0/tree_bytes_hex',
+    before: { lenient: 'parsed', box: 'parsed', calls: ['SAny(own)'] },
+    after: { lenient: 'parsed', box: 'degraded ErgoTreeParseError:root-not-sigma-prop', calls: ['Coll[SInt]'] },
+    why: 'Coll.updated (12:20) types as Coll[SInt] (methods.scala:1033-1051); under checkType=true the sized non-SigmaProp root fails rule 1001 and degrades (ErgoTreeSerializer.scala:174, 196-203)',
   },
 }
 

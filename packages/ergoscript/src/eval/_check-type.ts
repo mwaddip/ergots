@@ -60,6 +60,7 @@ import { exprTpe } from '../mir/expr-tpe'
 /**
  * Throw `EvalError('unsupported-value-type')` if `isValueOfType` throws for
  * `tpe` whatever the value is (`SType.scala:187-213`):
+ *   - an unresolved `STypeVar` (`:212`, `case _` "Unknown type"),
  *   - a non-pair `STuple` (`items.length !== 2`, `:200-202`),
  *   - a non-unary `SFunc` (`args.length !== 1`, `:203-205`),
  *   - the JVM's `SAny` (`SANY_JVM`) or `NoType` (`NOTYPE_JVM`), told by
@@ -71,6 +72,9 @@ import { exprTpe } from '../mir/expr-tpe'
  * Otherwise a no-op. Non-recursive (top-level check only).
  */
 export function assertCheckedType(tpe: SType): void {
+  if (tpe.tag === 'STypeVar') {
+    throw new EvalError(`isValueOfType cannot check the unresolved type ${tpe.name}`, 'unsupported-value-type')
+  }
   if (tpe === SANY_JVM || tpe === NOTYPE_JVM) {
     throw new EvalError(
       `isValueOfType has no value for the JVM's ${tpe === NOTYPE_JVM ? 'NoType' : 'SAny'} (SType.scala:212)`,

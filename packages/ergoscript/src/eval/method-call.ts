@@ -2,8 +2,9 @@
  * `MethodCall` + `PropertyCall` dispatcher — routes to per-method handlers
  * via a (typeId, methodId) registry.
  *
- * Both call forms charge 4 after the receiver and before the arguments
- * (values.scala:1361-1399).
+ * `evalMethodCall` and `evalPropertyCall` evaluate the receiver before charging
+ * the 4-unit `MethodCall` overhead (`values.scala:1361-1393`), then evaluate
+ * arguments left-to-right before dispatching.
  *
  * The registry is module-internal. Handlers are registered inline below the
  * dispatcher definition (in this same file) — keeping co-location simple
@@ -13,9 +14,12 @@
  * — the wrappers here only forward to those exports.
  *
  * Error codes originated here:
- *   'method-not-implemented'    — dispatcher hit a (typeId, methodId) not in the registry;
- *                                  also reused for defensive shape mismatches in 5+ registered handlers
- *                                  (per the design spec's option-1 error taxonomy).
+ *   'method-not-implemented'    — dispatcher hit a (typeId, methodId) not in the registry and not in
+ *                                  the JVM-unbound set; also used for internal missing-extra guards
+ *                                  and defensive shape guards in several handlers.
+ *   'method-call-type-mismatch' — catalogued MethodCall / PropertyCall receiver, arity, or argument
+ *                                  runtime class disagrees with the reflected JVM parameter type
+ *                                  (SMethod.scala:92-100,119-125; values.scala:1361-1379).
  *   'context-obj-not-context'   — thrown by SContext.dataInputs handler when obj is not Context;
  *                                  also reused by SContext.preHeader (Task 6) for the same shape.
  *   'avl-tree-obj-not-avl-tree' — thrown by the 7 SAvlTree Tier-1 accessor handlers AND the 6
@@ -39,6 +43,7 @@
  */
 
 import type { ErgoBox, MethodCall, PropertyCall, SType, SValue } from '../mir/types'
+import { isOwnSAny } from '../mir/jvm-types'
 import type { Header } from '@ergots/scorex'
 import { GROUP_GENERATOR_BYTES } from './_group-generator'
 import type { Env } from './env'
@@ -46,6 +51,9 @@ import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { activatedScriptVersion } from './_activated-version'
 import { evalExpr } from './eval'
+import { exprTpe } from '../mir/expr-tpe'
+import { evalMappedCollection } from './coll-map'
+import { assertCheckedNode } from './_check-type'
 import { SCOLL_BYTE, creationInfoTupleSValue } from './_box-synthesis'
 import { boxBytesOf, boxIdOf } from './_box-id'
 import { serializeBoxBytesWithoutRef } from '../wire/ergo-box-bytes'
@@ -77,6 +85,7 @@ import {
   byteColl,
   collOverArray,
   fromArray,
+  getOrElse as collGetOrElse,
   indices as collIndices,
   patch as collPatch,
   updateMany as collUpdateMany,
@@ -91,7 +100,7 @@ import { evalGlobalPowHit } from './global-pow-hit'
 import { evalGlobalSerialize } from './global-serialize'
 import { numericV6Handlers } from './_numeric-v6'
 import { getRegisterEntry } from './extract-register-as'
-import { sTypeEquals } from '../mir/stype-helpers'
+import { hasTypeVar, sTypeEquals } from '../mir/stype-helpers'
 import { evalSOptionMap } from './soption-map'
 import { evalSOptionFilter } from './soption-filter'
 import { umod, umodInverse } from './_ubi-modular'
@@ -147,31 +156,50 @@ function handlerKey(typeId: number, methodId: number): string {
 
 const HANDLERS = new Map<string, HandlerEntry>()
 
-/** Evaluate receiver, call overhead, and arguments in JVM order (values.scala:1361-1389). */
+type PrimitiveInteger = 'Byte' | 'Short' | 'Int' | 'Long'
+
+const integerWidth: Record<PrimitiveInteger, number> = { Byte: 8, Short: 16, Int: 32, Long: 64 }
+
+// Primitive parameter positions from the reflective JVM bindings in methods.scala.
+// SMethod.invokeFixed bypasses reflection for userDefinedInvoke, including numeric shifts.
+const reflectedIntegerArgs = new Map<string, ReadonlyArray<readonly [number, PrimitiveInteger]>>([
+  ['12:2', [[0, 'Int']]], // getOrElse_eval (:839)
+  ['12:10', [[0, 'Int']]], // apply (:941)
+  ['12:19', [[0, 'Int'], [2, 'Int']]], // patch_eval (:1024)
+  ['12:20', [[0, 'Int']]], // updated_eval (:1044)
+  ['12:26', [[1, 'Int']]], // indexOf_eval (:1080)
+  ['12:33', [[0, 'Int']]], // get (:1183)
+  ['99:19', [[0, 'Int']]], // getReg (:1338)
+  ['101:12', [[0, 'Short'], [1, 'Byte']]], // getVarFromInput (:1755)
+  ['106:7', [[0, 'Long']]], // decodeNbits (:1943)
+  ['106:8', [[0, 'Int'], [4, 'Int']]], // powHit_eval (:1897)
+])
+
+/** JRMethod.invoke (JavaImpl.scala:136-138) unboxes and widens primitive arguments. */
+function widenReflectiveArguments(key: string, args: SValue[]): void {
+  for (const [index, target] of reflectedIntegerArgs.get(key) ?? []) {
+    const arg = args[index]
+    if (arg?.kind !== 'Byte' && arg?.kind !== 'Short' && arg?.kind !== 'Int') continue
+    if (integerWidth[arg.kind] >= integerWidth[target]) continue
+    if (target === 'Long') {
+      args[index] = { kind: 'Long', value: BigInt(arg.value) }
+    } else if (target === 'Int' || target === 'Short') {
+      args[index] = { kind: target, value: arg.value }
+    }
+  }
+}
+
 export function evalMethodCall(e: MethodCall, env: Env, ctx: EvalContext): SValue {
   const obj = evalExpr(e.obj, env, ctx)
-  ctx.addCost(4)
+  ctx.addCost(4) // sigma-state 6.0.7 values.scala:1361-1363
   const args = e.args.map((a) => evalExpr(a, env, ctx))
   return dispatch(e.typeId, e.methodId, obj, args, ctx, e.explicitTypeArgs, { mc: e, env })
 }
 
-/**
- * These two catalogued method forms carry a PerItemCost without a reflective
- * `*_eval` method on the JVM, so `MethodCall.eval` throws at dispatch after
- * evaluating receiver/arguments and charging the 4-unit call overhead:
- * - `12:9` (`SColl.append`, methods.scala:931-938)
- * - `8:1` (`SSigmaProp.propBytes`, methods.scala:703-705)
- * See values.scala:1381-1391, SMethod.scala:139-161, SigmaDataReflection.scala:239-371.
- */
-const REFLECTIVE_EVAL_MISS_METHODS: ReadonlySet<string> = new Set([
-  handlerKey(12, 9),
-  handlerKey(8, 1),
-])
-
 /** The JVM uses MethodCall.eval for a zero-argument property (values.scala:1351,1361-1389). */
 export function evalPropertyCall(e: PropertyCall, env: Env, ctx: EvalContext): SValue {
   const obj = evalExpr(e.obj, env, ctx)
-  ctx.addCost(4)
+  ctx.addCost(4) // PropertyCallSerializer.scala:51 constructs the same JVM MethodCall node.
   // v6 P4: forward e.explicitTypeArgs (now a REQUIRED field, always present —
   // `{}` for all pre-v6-P4 PropertyCall nodes; populated for SGlobal.none[T]
   // 106:10, the first PropertyCall-opcode method with a wire type-arg).
@@ -191,12 +219,7 @@ function dispatch(
   const key = handlerKey(typeId, methodId)
   const entry = HANDLERS.get(key)
   if (entry === undefined) {
-    if (REFLECTIVE_EVAL_MISS_METHODS.has(key)) {
-      throw new EvalError(
-        `Cannot find eval method for typeId=${typeId}, methodId=${methodId}`,
-        'unsupported-eval-node',
-      )
-    }
+    rejectUnboundJvmMethod(typeId, methodId, ctx)
     throw new EvalError(
       `method not implemented: typeId=${typeId}, methodId=${methodId}`,
       'method-not-implemented'
@@ -208,13 +231,83 @@ function dispatch(
       'tree-version-too-low'
     )
   }
+  widenReflectiveArguments(key, args)
   return entry.handler(obj, args, ctx, explicitTypeArgs, extra)
+}
+
+/** SMethod.scala:92-101,128-162 resolves the fixed method or the companion's `_eval` method. */
+function rejectUnboundJvmMethod(typeId: number, methodId: number, ctx: EvalContext): void {
+  const register = typeId === 99 && (methodId === 7 || (methodId >= 9 && methodId <= 18))
+  const contextVar = typeId === 101 && methodId === 11
+  const optionDefault = typeId === 36 && methodId === 4
+  const collection = typeId === 12 && methodId >= 4 && methodId <= 9
+  const numeric = ((typeId >= 2 && typeId <= 6) || typeId === 9) && methodId >= 1 && methodId <= 5
+  const sigmaProp = typeId === 8 && (methodId === 1 || methodId === 2)
+  if (register || contextVar || optionDefault || collection || numeric || sigmaProp) {
+    // Fixed-cost reflection runs inside addFixedCost (values.scala:1364-1378):
+    // Box.getRegV5 / R0..R9 charge ExtractRegisterAs (50), Context.getVar charges
+    // GetVar (10), and Option.getOrElse charges OptionGetOrElse (20) before failing.
+    // PerItemCost / null-cost unbound methods (12:4-9, 8:1-2, numeric 1-5) fail before costing.
+    if (register) ctx.addCost(50)
+    if (contextVar) ctx.addCost(10)
+    if (optionDefault) ctx.addCost(20)
+    throw new EvalError(`JVM has no evaluator binding for method ${typeId}:${methodId}`, 'unsupported-eval-node')
+  }
 }
 
 // ---------- Handler registration ----------
 
 /** JVM method implementations are resolved by SMethod.scala:90-123,139-161. */
 function registerHandlers(): void {
+  // SCollection methods.scala:821-866. getOrElse and map use companion `_eval` bindings.
+  HANDLERS.set(handlerKey(12, 1), { handler: (obj, args, ctx) => {
+    ctx.addCost(14)
+    if (obj.kind !== 'Coll' || args.length !== 0) {
+      throw new EvalError('Coll.size requires a collection and zero arguments', 'method-call-type-mismatch')
+    }
+    return { kind: 'Int', value: obj.items.length }
+  } })
+  HANDLERS.set(handlerKey(12, 2), { handler: (obj, args, ctx, _typeArgs, extra) => {
+    const [index, fallback] = args
+    if (obj.kind !== 'Coll' || args.length !== 2 || index?.kind !== 'Int' || fallback === undefined) {
+      throw new EvalError('Coll.getOrElse requires a collection, Int index, and default', 'method-call-type-mismatch')
+    }
+    if (extra === undefined) {
+      throw new EvalError('Coll.getOrElse requires extra={mc, env}; got undefined (programming error)', 'method-not-implemented')
+    }
+    ctx.addCost(30)
+    assertCheckedNode(extra.mc.args[1]!, fallback, ctx)
+    return collGetOrElse(obj, index.value, fallback)
+  } })
+  HANDLERS.set(handlerKey(12, 3), { handler: (obj, args, ctx, _typeArgs, extra) => {
+    const mapper = args[0]
+    if (obj.kind !== 'Coll' || args.length !== 1 || mapper?.kind !== 'Lambda' || mapper.closure.argIds.length !== 1) {
+      throw new EvalError('Coll.map requires a collection and unary function', 'method-call-type-mismatch')
+    }
+    if (extra === undefined) {
+      throw new EvalError('Coll.map requires extra={mc, env}; got undefined (programming error)', 'method-not-implemented')
+    }
+    const tv = ctx.treeVersion ?? 0
+    const tpe = exprTpe(extra.mc, tv)
+    let outElemTpe: SType | null
+    if (tpe.tag === 'SColl') {
+      if (hasTypeVar(tpe.elem)) {
+        throw new EvalError('Coll.map requires a resolved collection result type', 'unsupported-value-type')
+      }
+      outElemTpe = tpe.elem
+    } else if (isOwnSAny(tpe)) {
+      // Uncatalogued receiver fell back to ergots' own SAny stand-in; mirror
+      // MapCollection's mapper-range read (`coll-map.ts`) so nested calls keep working.
+      const mapperTpe = exprTpe(extra.mc.args[0]!, tv)
+      if (mapperTpe.tag === 'SFunc' && hasTypeVar(mapperTpe.result)) {
+        throw new EvalError('Coll.map requires a resolved collection result type', 'unsupported-value-type')
+      }
+      outElemTpe = mapperTpe.tag === 'SFunc' ? mapperTpe.result : null
+    } else {
+      throw new EvalError('Coll.map requires a resolved collection result type', 'unsupported-value-type')
+    }
+    return evalMappedCollection(obj, mapper.closure, outElemTpe, ctx)
+  } })
   // SBox.tokens (PropertyCall, typeId=99, methodId=8)
   // Source: ergotree-interpreter/src/eval/sbox.rs:72-79 — TOKENS_EVAL_FN
   // Cost 15 (Pattern A within handler). Returns Coll[(Coll[Byte], Long)].
@@ -574,21 +667,21 @@ function registerHandlers(): void {
     if (obj.kind !== 'Coll') {
       throw new EvalError(
         `SColl.indexOf expects a Coll obj; got '${obj.kind}'`,
-        'method-not-implemented' // reuse per error taxonomy (option 1)
+        'method-call-type-mismatch'
       )
     }
     const n = obj.items.length
     if (args.length !== 2) {
       throw new EvalError(
         `SColl.indexOf expects 2 args; got ${args.length}`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     const [target, fromArg] = args as [SValue, SValue]
     if (fromArg.kind !== 'Int') {
       throw new EvalError(
         `SColl.indexOf expects 'from' to be Int; got '${fromArg.kind}'`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     // JVM `indexOf_eval` (methods.scala:1080-1097): scan from `start`, charging
@@ -615,14 +708,21 @@ function registerHandlers(): void {
   } })
 
   // SGlobal.groupGenerator (PropertyCall, typeId=106, methodId=1)
-  // Source: ergotree-interpreter/src/eval/sglobal.rs:32-41 — GROUP_GENERATOR_EVAL_FN
-  // Pattern A cost 10 (charged before obj check). Returns 33-byte SEC1 of secp256k1 base point.
-  HANDLERS.set(handlerKey(106, 1), { handler: (obj, _args, ctx, _explicitTypeArgs) => {
+  // Source: methods.scala:1871-1874, values.scala:738-741 — FixedCost(10),
+  // zero-parameter SigmaDslBuilder.groupGenerator() (SMethod.scala:92-101,
+  // JavaImpl.scala:136). Charges 10 before receiver and arity checks.
+  HANDLERS.set(handlerKey(106, 1), { handler: (obj, args, ctx, _explicitTypeArgs) => {
     ctx.addCost(10)
     if (obj.kind !== 'Global') {
       throw new EvalError(
         `SGlobal.groupGenerator expects a Global obj; got '${obj.kind}'`,
-        'method-not-implemented' // reuse per error taxonomy option 1
+        'method-call-type-mismatch'
+      )
+    }
+    if (args.length !== 0) {
+      throw new EvalError(
+        `SGlobal.groupGenerator expects 0 args; got ${args.length}`,
+        'method-call-type-mismatch'
       )
     }
     return { kind: 'GroupElement', value: GROUP_GENERATOR_BYTES }
@@ -813,7 +913,7 @@ function registerHandlers(): void {
       if (obj.kind !== 'Box') {
         throw new EvalError(
           `SBox.getReg expects a Box obj; got '${obj.kind}'`,
-          'method-not-implemented' // reuse per error taxonomy option 1
+          'method-call-type-mismatch'
         )
       }
       // arity 1 exact — JVM eval-rejects extra args via reflection arity (JavaImpl.scala:136-138)
@@ -821,7 +921,7 @@ function registerHandlers(): void {
       if (args.length !== 1 || idx === undefined || idx.kind !== 'Int') {
         throw new EvalError(
           `SBox.getReg expects an Int register index; got '${idx?.kind}'`,
-          'method-not-implemented' // reuse per error taxonomy option 1
+          'method-call-type-mismatch'
         )
       }
       const elem = explicitTypeArgs['T']
@@ -948,7 +1048,7 @@ function registerHandlers(): void {
     if (obj.kind !== 'Coll') {
       throw new EvalError(
         `SColl.patch expects a Coll obj; got '${obj.kind}'`,
-        'method-not-implemented' // reuse per error taxonomy option 1
+        'method-call-type-mismatch'
       )
     }
     // Defensive patch-length read: the arg-kind check below rejects before any
@@ -960,26 +1060,26 @@ function registerHandlers(): void {
     if (args.length !== 3) {
       throw new EvalError(
         `SColl.patch expects 3 args; got ${args.length}`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     const [fromArg, patchArg, replacedArg] = args as [SValue, SValue, SValue]
     if (fromArg.kind !== 'Int') {
       throw new EvalError(
         `SColl.patch expects 'from' to be Int; got '${fromArg.kind}'`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     if (replacedArg.kind !== 'Int') {
       throw new EvalError(
         `SColl.patch expects 'replaced' to be Int; got '${replacedArg.kind}'`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     if (patchArg.kind !== 'Coll') {
       throw new EvalError(
         `SColl.patch expects 'patch' to be a Coll; got '${patchArg.kind}'`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     return collPatch(obj, fromArg.value, patchArg, replacedArg.value)
@@ -1006,7 +1106,7 @@ function registerHandlers(): void {
     if (obj.kind !== 'Coll') {
       throw new EvalError(
         `SColl.updated expects a Coll obj; got '${obj.kind}'`,
-        'method-not-implemented' // reuse per error taxonomy option 1
+        'method-call-type-mismatch'
       )
     }
     const n = obj.items.length
@@ -1014,14 +1114,14 @@ function registerHandlers(): void {
     if (args.length !== 2) {
       throw new EvalError(
         `SColl.updated expects 2 args; got ${args.length}`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     const [indexArg, valueArg] = args as [SValue, SValue]
     if (indexArg.kind !== 'Int') {
       throw new EvalError(
         `SColl.updated expects 'index' to be Int; got '${indexArg.kind}'`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     if (indexArg.value < 0 || indexArg.value >= n) {
@@ -1052,7 +1152,7 @@ function registerHandlers(): void {
     if (obj.kind !== 'Coll') {
       throw new EvalError(
         `SColl.updateMany expects a Coll obj; got '${obj.kind}'`,
-        'method-not-implemented' // reuse per error taxonomy option 1
+        'method-call-type-mismatch'
       )
     }
     const n = obj.items.length
@@ -1060,20 +1160,20 @@ function registerHandlers(): void {
     if (args.length !== 2) {
       throw new EvalError(
         `SColl.updateMany expects 2 args; got ${args.length}`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     const [indexesArg, valuesArg] = args as [SValue, SValue]
     if (indexesArg.kind !== 'Coll') {
       throw new EvalError(
         `SColl.updateMany expects 'indexes' to be a Coll; got '${indexesArg.kind}'`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     if (valuesArg.kind !== 'Coll') {
       throw new EvalError(
         `SColl.updateMany expects 'values' to be a Coll; got '${valuesArg.kind}'`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     if (indexesArg.items.length !== valuesArg.items.length) {
@@ -1089,7 +1189,7 @@ function registerHandlers(): void {
       if (idx.kind !== 'Int') {
         throw new EvalError(
           `SColl.updateMany expects each index to be Int; got '${idx.kind}'`,
-          'method-not-implemented'
+          'method-call-type-mismatch'
         )
       }
       if (idx.value < 0 || idx.value >= n) {
@@ -1116,7 +1216,7 @@ function registerHandlers(): void {
     if (args.length !== 0) {
       throw new EvalError(
         `SOption.isDefined expects 0 args; got ${args.length}`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     return { kind: 'Boolean', value: obj.value !== null }
@@ -1135,7 +1235,7 @@ function registerHandlers(): void {
     if (args.length !== 0) {
       throw new EvalError(
         `SOption.get expects 0 args; got ${args.length}`,
-        'method-not-implemented'
+        'method-call-type-mismatch'
       )
     }
     if (obj.value === null) {
@@ -1219,8 +1319,8 @@ function registerHandlers(): void {
   } })
 
   // SContext.INPUTS (PropertyCall, typeId=101, methodId=4) — JVM SContextMethods.inputsMethod
-  // Source: sigma/ast/methods.scala:1772, Inputs.costKind = FixedCost(JitCost(10)), V0+.
-  HANDLERS.set(handlerKey(101, 4), { handler: (obj, _args, ctx) => {
+  // Source: sigma/ast/methods.scala:1742, Inputs.costKind = FixedCost(JitCost(10)), V0+.
+  HANDLERS.set(handlerKey(101, 4), { handler: (obj, args, ctx) => {
     ctx.addCost(10)
     if (obj.kind !== 'Context') {
       throw new EvalError(
@@ -1228,6 +1328,7 @@ function registerHandlers(): void {
         'context-obj-not-context'
       )
     }
+    if (args.length !== 0) throw new EvalError('SContext.INPUTS requires zero arguments', 'method-call-type-mismatch')
     if (ctx.inputs === undefined) {
       throw new EvalError('SContext.INPUTS: ctx.inputs is undefined', 'context-field-missing')
     }
@@ -1235,8 +1336,8 @@ function registerHandlers(): void {
   } })
 
   // SContext.OUTPUTS (PropertyCall, typeId=101, methodId=5) — JVM SContextMethods.outputsMethod
-  // Source: sigma/ast/methods.scala:1773, Outputs.costKind = FixedCost(JitCost(10)), V0+.
-  HANDLERS.set(handlerKey(101, 5), { handler: (obj, _args, ctx) => {
+  // Source: sigma/ast/methods.scala:1743, Outputs.costKind = FixedCost(JitCost(10)), V0+.
+  HANDLERS.set(handlerKey(101, 5), { handler: (obj, args, ctx) => {
     ctx.addCost(10)
     if (obj.kind !== 'Context') {
       throw new EvalError(
@@ -1244,6 +1345,7 @@ function registerHandlers(): void {
         'context-obj-not-context'
       )
     }
+    if (args.length !== 0) throw new EvalError('SContext.OUTPUTS requires zero arguments', 'method-call-type-mismatch')
     if (ctx.outputs === undefined) {
       throw new EvalError('SContext.OUTPUTS: ctx.outputs is undefined', 'context-field-missing')
     }
@@ -1251,8 +1353,8 @@ function registerHandlers(): void {
   } })
 
   // SContext.HEIGHT (PropertyCall, typeId=101, methodId=6) — JVM SContextMethods.heightMethod
-  // Source: sigma/ast/methods.scala:1774, Height.costKind = FixedCost(JitCost(26)), V0+.
-  HANDLERS.set(handlerKey(101, 6), { handler: (obj, _args, ctx) => {
+  // Source: sigma/ast/methods.scala:1744, Height.costKind = FixedCost(JitCost(26)), V0+.
+  HANDLERS.set(handlerKey(101, 6), { handler: (obj, args, ctx) => {
     ctx.addCost(26)
     if (obj.kind !== 'Context') {
       throw new EvalError(
@@ -1260,6 +1362,7 @@ function registerHandlers(): void {
         'context-obj-not-context'
       )
     }
+    if (args.length !== 0) throw new EvalError('SContext.HEIGHT requires zero arguments', 'method-call-type-mismatch')
     if (ctx.height === undefined) {
       throw new EvalError('SContext.HEIGHT: ctx.height is undefined', 'context-field-missing')
     }
@@ -1267,8 +1370,8 @@ function registerHandlers(): void {
   } })
 
   // SContext.SELF (PropertyCall, typeId=101, methodId=7) — JVM SContextMethods.selfMethod
-  // Source: sigma/ast/methods.scala:1775, Self.costKind = FixedCost(JitCost(10)), V0+.
-  HANDLERS.set(handlerKey(101, 7), { handler: (obj, _args, ctx) => {
+  // Source: sigma/ast/methods.scala:1745, Self.costKind = FixedCost(JitCost(10)), V0+.
+  HANDLERS.set(handlerKey(101, 7), { handler: (obj, args, ctx) => {
     ctx.addCost(10)
     if (obj.kind !== 'Context') {
       throw new EvalError(
@@ -1276,6 +1379,7 @@ function registerHandlers(): void {
         'context-obj-not-context'
       )
     }
+    if (args.length !== 0) throw new EvalError('SContext.SELF requires zero arguments', 'method-call-type-mismatch')
     if (ctx.selfBox === undefined) {
       throw new EvalError('SContext.SELF: ctx.selfBox is undefined', 'context-field-missing')
     }
@@ -1283,7 +1387,7 @@ function registerHandlers(): void {
   } })
 
   // SCollection.apply (MethodCall, typeId=12, methodId=10) — JVM SCollectionMethods.ApplyMethod
-  // Source: sigma/ast/methods.scala:970-978, ByIndex.costKind = FixedCost(JitCost(30)), V0+.
+  // Source: sigma/ast/methods.scala:940-948, ByIndex.costKind = FixedCost(JitCost(30)), V0+.
   HANDLERS.set(handlerKey(12, 10), { handler: (obj, args, ctx) => {
     ctx.addCost(30)
     if (obj.kind !== 'Coll') {
@@ -1426,7 +1530,7 @@ function registerHandlers(): void {
       if (obj.kind !== 'Context') {
         throw new EvalError(
           `SContext.getVarFromInput expects a Context obj; got '${obj.kind}'`,
-          'method-not-implemented' // reuse per error taxonomy option 1
+          'context-obj-not-context'
         )
       }
       // arity 2 exact — JVM eval-rejects wrong arity via reflection (JavaImpl.scala:136-138)
@@ -1434,14 +1538,14 @@ function registerHandlers(): void {
       if (args.length !== 2 || inputIdx === undefined || inputIdx.kind !== 'Short') {
         throw new EvalError(
           `SContext.getVarFromInput expects a Short input index; got '${inputIdx?.kind}'`,
-          'method-not-implemented' // reuse per error taxonomy option 1
+          'method-call-type-mismatch'
         )
       }
       const varId = args[1]
       if (varId === undefined || varId.kind !== 'Byte') {
         throw new EvalError(
           `SContext.getVarFromInput expects a Byte var id; got '${varId?.kind}'`,
-          'method-not-implemented' // reuse per error taxonomy option 1
+          'method-call-type-mismatch'
         )
       }
       const elem = explicitTypeArgs['T']

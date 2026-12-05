@@ -9,7 +9,7 @@
  *     `code: string` for ergonomic construction in each arm without needing to
  *     import this type).
  *
- * The union below holds 92 codes, grouped by area and documented one by one;
+ * The union below holds 93 codes, grouped by area and documented one by one;
  * `facts/ergoscript-eval.md` carries the same taxonomy as a contract.
  *
  * `'tree-version-above-activated'` is raised by `dispatchTreeBody` (the entry
@@ -261,19 +261,27 @@ export type EvalErrorCode =
   // (3 new codes; 40 → 43)
   // -------------------------------------------------------------------------
   /**
-   * `MethodCall` / `PropertyCall` dispatcher: the `(typeId, methodId)` pair
-   * has no registered handler in the HANDLERS registry (except the catalogued
-   * reflective-eval misses `Coll.append` (12:9) and `SigmaProp.propBytes`
-   * (8:1), which raise `'unsupported-eval-node'`). Also reused for defensive
-   * shape mismatches inside registered handlers (e.g., obj.kind doesn't match
-   * what the handler expects). Option 1 of the error-taxonomy decision in the
-   * design spec (compact taxonomy; revisit if any defensive throw becomes
-   * externally-meaningful).
+   * `MethodCall` / `PropertyCall` dispatcher: the `(typeId, methodId)` pair is
+   * neither registered in the HANDLERS registry nor in the JVM-unbound method
+   * set (which throws `'unsupported-eval-node'` after charging any fixed cost;
+   * see `facts/ergoscript-eval.md`, "Method-call dispatch"). Also reused as a
+   * defensive shape guard inside several registered handlers; reflective
+   * argument/receiver/arity rejections at the sites listed under
+   * `'method-call-type-mismatch'` throw that code instead.
    *
-   * Source: ergotree-interpreter/src/eval/method_call.rs:17,
-   *         ergotree-interpreter/src/eval/property_call.rs:16
+   * Source: JVM `MethodCall.eval` (`values.scala:1360-1392`), `SMethod.scala:92-101`.
    */
   | 'method-not-implemented'
+  /**
+   * A catalogued MethodCall reached a receiver, argument, or argument count
+   * (arity) that cannot be converted or bound to the reflected JVM parameter
+   * list. Java reflection performs unboxing plus primitive widening, but never
+   * primitive narrowing and never item-wise collection conversion.
+   *
+   * Source: sigma-state 6.0.7 `SMethod.scala:92-100,119-125` and
+   * `values.scala:1361-1379`.
+   */
+  | 'method-call-type-mismatch'
   /**
    * `SigmaPropBytes`: input expression evaluated to a non-SigmaProp SValue.
    * Wire-format invariants (`OneArgOpTryBuild::try_build` checks post_eval_tpe
@@ -973,6 +981,13 @@ export type EvalErrorCode =
    * (TreeLookup, CreateAvlTree), test/eval/jvm-no-eval-nodes.test.ts, and
    * test/eval/collection-length-limit.test.ts pin the exact code as a local
    * tripwire.
+   *
+   * Also raised by `MethodCall` / `PropertyCall` dispatch for catalogued
+   * methods that have no JVM evaluator binding (`12:4-9`, `8:1-2`, numeric
+   * `2..6,9:1-5`, `36:4` after charging 20, `99:7` and `99:9-18` after
+   * charging 50, and `101:11` after charging 10; `SMethod.scala:92-101`,
+   * `CErgoTreeEvaluator.scala:350-351`, `facts/ergoscript-eval.md`,
+   * "Method-call dispatch").
    */
   | 'unsupported-eval-node'
 

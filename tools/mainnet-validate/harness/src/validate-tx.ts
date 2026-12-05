@@ -786,12 +786,11 @@ export function validateTx(
                 // something wrong" — operators triaging a not-yet-impl
                 // throw want to see it called out vs. burying it as a
                 // generic EvalError. 'unsupported-eval-node' is not a
-                // gap: it is a node the JVM gives no eval (TreeLookup,
-                // CreateAvlTree and, since 2026-09-30, every raw BitOp,
-                // the three shifts included, and BitInversion), which
-                // the JVM rejects too, so it lands in
-                // 'evaluate-eval-error'. The gap codes are exactly these two
-                // of the EvalError union, compared whole.
+                // gap: it is a node or catalogued method the JVM gives no eval
+                // (TreeLookup, CreateAvlTree, raw BitOp / BitInversion, and
+                // JVM-unbound catalogued method calls), which the JVM rejects
+                // too, so it lands in 'evaluate-eval-error'. The gap codes are
+                // exactly these two of the EvalError union, compared whole.
                 const isNotImpl =
                     err.code === 'not-implemented-yet' ||
                     err.code === 'method-not-implemented';

@@ -3,8 +3,8 @@
  *
  * reverse (30), startsWith (31), endsWith (32), get (33). Registered with
  * minVersion:3 in eval/method-call.ts. obj + args arrive pre-evaluated from the
- * dispatcher. Defensive receiver/arg-kind checks reuse 'method-not-implemented'
- * (the SColl MethodCall convention — see method-call.ts zip/patch).
+ * dispatcher. Receiver/arg-kind mismatches throw 'method-call-type-mismatch'
+ * in evalCollGet and 'method-not-implemented' in reverse/startsWith/endsWith.
  *
  * JVM source: sigma/ast/methods.scala SCollectionMethods (v6Methods, :1211-1216).
  */
@@ -66,13 +66,13 @@ export function evalCollEndsWith(obj: SValue, args: SValue[], ctx: EvalContext):
 // JVM: methods.scala:1183-1189 (.withIRInfo(MethodCallIrBuilder) → stays a MethodCall).
 // tRange Option[IV] (generic; resolved by P0).
 export function evalCollGet(obj: SValue, args: SValue[], ctx: EvalContext): SValue {
+  ctx.addCost(30) // ByIndex.costKind FixedCost(30); values.scala:1377, transformers.scala:285
   if (obj.kind !== 'Coll') {
-    throw new EvalError(`SColl.get expects a Coll obj; got '${obj.kind}'`, 'method-not-implemented')
+    throw new EvalError(`SColl.get expects a Coll obj; got '${obj.kind}'`, 'method-call-type-mismatch')
   }
-  ctx.addCost(30) // ByIndex.costKind FixedCost(30); transformers.scala:285
   const idx = args[0]
   if (args.length !== 1 || idx === undefined || idx.kind !== 'Int') {
-    throw new EvalError(`SColl.get expects 1 Int arg; got ${args.map((a) => a.kind).join(',')}`, 'method-not-implemented')
+    throw new EvalError(`SColl.get expects 1 Int arg; got ${args.map((a) => a.kind).join(',')}`, 'method-call-type-mismatch')
   }
   const i = idx.value
   const inBounds = i >= 0 && i < obj.items.length
