@@ -33,12 +33,10 @@ checksum identically), and this chain reaches `568e7c3` (pack/unpack byte-identi
 17. A prover fix, and prover hardening (v0.5.0) — the fix: `newInternal` copies its key (P1). Before 0.5.0, a caller that reused a key buffer after an `Insert` silently rewrote an internal node's key; see `newInternal` under "Node types and constructors" for what 0.5.0 does not repair. The hardening: an operation never inherits `found` from a failed or thrown one (P2); a proof-cycle fail-stop after an engine throw (P3). No proof, digest or codec byte changes.
 18. Extension surface (v0.7.0) — a stable set of exports and `protected` members for a downstream verifier of its own (`@dagsocial/avltree`). `VerifierCore` is a subclassable base, `BatchAVLProver.perform` / `assertCycleUsable` / `validateKey` / `cycleIndeterminate` are `protected`, and the three validators (`validateConfig`, `validateOperationShape`, `validateStartingDigest`), the byte comparator (`compareBytes`), the sentinel-key helpers (`negInfKey(keyLength)`, `posInfKey(keyLength)`) and the callback types (`AvlTreeOpsCallbacks`, `LeafCallback`, `KeyMatchesResult`) are re-exported from the package entry point. The surface carries the lazy-node access invariant (see "Lazy-node access invariant") and is **not Ergo consensus**: a subclass is for a downstream verifier of its own, never for an Ergo validation path. The neighbor-reporting lookups that shipped in v0.5.0 and the strict step-by-step verifier that shipped in v0.6.0 live in `@dagsocial/avltree`, built on top of this surface.
 
-**Does NOT ship:**
+**Package boundary:**
 
-- A range operation or any ninth `Operation` variant. Range reads compose from neighbor-reporting `Lookup`s (see "Neighbor lookups").
-- Neighbor reporting on modifications, and neighbor lookups on the functional batch API (`verifyAvlBatch*`).
-- `AvlTreeData` wire-format MIR type. That stays in `@ergots/ergoscript`'s `mir/types.ts`; this package owns only the verifier-input shape `AvlTreeConfig`.
-- Cost accounting. Cost is an ergoscript concern, charged by the `SAvlTree.*` handlers.
+- `Operation` consists of the eight variants listed above, verified through `verifyAvlBatch`, `verifyAvlBatchPartial`, `verifyAvlLookup`, and `BatchAVLVerifier`.
+- This package owns the verifier-input shape `AvlTreeConfig`. The `AvlTreeData` wire-format MIR type and `SAvlTree.*` execution cost accounting live in `@ergots/ergoscript`.
 
 ## Public surface (v0.6.0)
 
@@ -412,8 +410,7 @@ Exports:
   fresh buffers of `keyLength` zero or `0xff` bytes, matching the engine's
   ±inf gate. Every valid key sorts strictly between the two.
 
-The internals that **remain internal** are the modify / delete helpers, the
-rotation primitives, and tree-traversal state. Those stay free to change.
+The exports listed above form the package's extension surface; `packages/avltree/src/index.ts` defines the complete public surface.
 
 ### Lazy-node access invariant
 

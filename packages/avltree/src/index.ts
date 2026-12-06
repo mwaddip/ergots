@@ -1,4 +1,5 @@
-// Public surface of @ergots/avltree.
+// Public surface of @ergots/avltree: verifier, prover, storage codec,
+// node constructors, and extension hooks.
 
 export {
   BatchAVLVerifier,
@@ -52,7 +53,3 @@ export { VerifierCore } from './batch-verifier.js'
 export type { AvlTreeOpsCallbacks, LeafCallback, KeyMatchesResult } from './avl-tree-ops.js'
 export { compareBytes, negInfKey, posInfKey } from './compare-bytes.js'
 export { validateConfig, validateOperationShape, validateStartingDigest } from './verify.js'
-
-// Internal (NOT exported): modify/delete helpers, rotation primitives,
-// tree-traversal state. These are implementation detail and may change
-// without notice.

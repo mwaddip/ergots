@@ -854,10 +854,9 @@ export class BatchAVLProver {
  * referenced from it would leave dangling parent→child references on disk
  * (the reference documents exactly this hazard in contains_recursive).
  *
- * A candidate (or descent node) without a key is an invariant violation —
- * unreachable through the prover's own operations, reachable only via an
- * invariant-violating restoreRoot tree; the reference panics on the same
- * input. Internal, not exported from index.ts.
+ * A candidate (or descent node) without a key is an invariant violation:
+ * reachable only via an invariant-violating restoreRoot tree; the reference
+ * panics on the same input. Module-internal helper for removedNodes().
  */
 export function containsLabel(root: AvlNode, candidate: AvlNode): boolean {
   const key = requiredCandidateKey(candidate)
