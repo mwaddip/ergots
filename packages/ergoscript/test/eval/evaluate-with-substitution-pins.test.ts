@@ -1,8 +1,8 @@
 // evaluateWith is the evaluator's entry, and the interpreter's charges are reduceWith's (facts/ergoscript-eval.md,
 // "The Deserialize substitution"). These pins hold what evaluateWith gives for the substitution-cost probe's spends:
-// the substituted body's evaluation, with the flat 50 for a body that is a SigmaProp constant, and no charge for the
-// tree's bytes or for a decode. SANTA's eval tier is blessed at this entry (CErgoTreeEvaluator.eval), so a charge
-// that leaked in here would move its costs.
+// the substituted body's evaluation, charging Const(SSigmaProp) at 5 JitCost and a non-deserialize segregated
+// ConstPlaceholder(SSigmaProp) at 1 JitCost, with no charge for the tree's bytes or for a decode. SANTA's eval tier
+// is blessed at this entry (CErgoTreeEvaluator.eval), so a charge that leaked in here would move its costs.
 import { describe, it, expect } from 'vitest'
 import { evaluateWith } from '../../src/eval/evaluate'
 import { EvalError } from '../../src/eval/eval-context'
@@ -10,7 +10,7 @@ import { SPENDS, spendContext, type SpendName } from './_substitution-spends'
 
 /** Each spend's JitCost through evaluateWith, at activated version 3. */
 const JIT: Partial<Record<SpendName, number>> = {
-  A1: 50, A3: 50, A5: 50, A6: 50, B: 50,
+  A1: 5, A3: 5, A5: 5, A6: 5, B: 5,
   C: 35, D: 35,
   H1: 28, H3: 28,
   I: 20,
@@ -18,7 +18,7 @@ const JIT: Partial<Record<SpendName, number>> = {
   K1: 35, K3: 35, K5: 35,
   L1: 20, L2: 20, L3: 20,
   N1: 28, N2: 28,
-  R8a: 50, SEG1: 50, SEG_TRUE: 50, SEG_P2PK: 50, T1: 50,
+  R8a: 5, SEG1: 5, SEG_TRUE: 1, SEG_P2PK: 1, T1: 5,
 }
 
 /** The spends that reject, with nothing charged: the substitution fails, or leaves a node that is then evaluated. */

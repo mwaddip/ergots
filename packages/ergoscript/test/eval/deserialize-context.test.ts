@@ -1,24 +1,11 @@
 /**
- * DeserializeContext arm — fixture-driven evaluation tests.
+ * DeserializeContext arm: fixture-driven evaluation tests.
  *
- * Sigma-rust ref: ergotree-interpreter/src/eval/deserialize_context.rs (tests-only)
- *                 ergotree-ir/src/mir/expr.rs:442-496 (substitute_deserialize)
- *                 ergotree-interpreter/src/eval.rs:203-250 (substitute-pre-pass dispatch)
- *
- * Architecture: substitute-pre-pass. `substituteDeserialize` runs as a bottom-up
- * tree rewrite before `tryTrivialReduceExpr` + `evalExpr`. The Deserialize* eval
- * arms are defensive throws (T3).
- *
- * RED state (this test landing at T7, before T8 integration): every entry's
- * `evaluate` call hits the T3 defensive throw `'deserialize-not-substituted'`
- * because T8 (the substitute integration in evaluate.ts) has not landed yet.
- * Most tests fail with code mismatch; the P2PK 50-cost canary
- * (`dc_const_sigmaprop_inner`) fails on value too.
- *
- * GREEN state (after T8): every entry's evaluate hits the substitute pass,
- * which rewrites the DeserializeContext arm into its inner Expr, then runs
- * `tryTrivialReduceExpr` (50-cost short-circuit fires for the SigmaProp inner)
- * or `evalExpr` for normal evaluation.
+ * `substituteDeserialize` runs as a bottom-up tree rewrite before `evalExpr`
+ * (the Deserialize* eval arms throw `'deserialize-not-substituted'` when a
+ * live node survives substitution). Under `evaluateWith`, a substituted
+ * `Const(SSigmaProp, _)` body (`dc_const_sigmaprop_inner`) evaluates through
+ * `evalConst` at 5 JitCost (`values.scala:380`).
  */
 import { describe, it, expect } from 'vitest'
 import fs from 'node:fs'

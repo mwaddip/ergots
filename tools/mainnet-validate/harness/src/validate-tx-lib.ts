@@ -4,7 +4,7 @@
  * StatefulDeps from the bundle (mirroring validate-tx's context), and run
  * validateStateful. Any throw is a false-reject finding -> HarnessError -> halt.
  */
-import { parseTransaction, validateStateful, TxValidationError, blockVersionContext } from '@ergots/transaction';
+import { parseTransaction, validateStateful, TxValidationError, blockVersionContext, DEFAULT_PARAMETERS } from '@ergots/transaction';
 import type { StatefulDeps } from '@ergots/transaction';
 import { parseSValue } from '@ergots/ergoscript';
 import type { ErgoBox, PreHeader } from '@ergots/ergoscript';
@@ -61,11 +61,12 @@ const hex = (b: Uint8Array) => { let s = ''; for (const x of b) s += x.toString(
  *
  * Index zero supplies the pre-header. The next nine entries supply
  * `CONTEXT.headers` (ergo 6.0.8 ErgoStateContext.scala:89-93,252).
- * `parameters.maxBlockCost` is the remaining block budget
- * (ErgoTransaction.scala:135,394-398).
+ * `parameters.maxBlockCost` is the block's full cost limit and
+ * `accumulatedCost` is the block cost accumulated by preceding transactions
+ * (ErgoTransaction.scala:135,356-398).
  */
 export function buildStatefulDeps(
-  tx: TxBundle, block: BlockBundle, state: WalkerState, remainingCost: number,
+  tx: TxBundle, block: BlockBundle, state: WalkerState, accumulatedCost: number,
 ): StatefulDeps {
   const inputBoxes = tx.inputs.map((i) => parseBox(i.spentBoxBytes));
   const dataInputBoxes = tx.dataInputBoxes.map((b) => parseBox(b));
@@ -81,36 +82,39 @@ export function buildStatefulDeps(
   const blockVersion = params !== null && params !== undefined
     ? params.blockVersion
     : LAUNCH_BLOCK_VERSION[state.network];
+  const maxBlockCost = params?.maxBlockCost ?? DEFAULT_PARAMETERS.maxBlockCost;
   return {
     inputBoxes,
     dataInputBoxes,
+    accumulatedCost,
     stateContext: {
       headers: preceding,
       genesisStateDigest: new Uint8Array(Buffer.from(GENESIS_STATE_DIGEST_HEX[state.network], 'hex')),
       preHeader: preHeaderFrom(currentHeader),
-      parameters: { maxBlockCost: remainingCost, blockVersion },
+      parameters: { maxBlockCost, blockVersion },
     },
   };
 }
 
 /**
- * Lib-mode transaction validation returns the transaction's cost in block units.
- * The caller carries it into the next transaction's budget (ergo v6.0.8,
- * ErgoState.scala:140-157 and ErgoTransaction.scala:356-358).
+ * Lib-mode transaction validation returns the cumulative block cost
+ * (`accumulatedCost + tx cost`). The caller threads it into the next
+ * transaction (ergo v6.0.8, ErgoState.scala:140-157 and
+ * ErgoTransaction.scala:356-358).
  *
  * Any throw from buildStatefulDeps, parseTransaction, or validateStateful is
  * wrapped as HarnessError so the walk loop always receives a structured halt
  * (never a raw error).
  */
 export function validateTxLib(
-  tx: TxBundle, block: BlockBundle, state: WalkerState, txIndex: number, remainingCost: number,
+  tx: TxBundle, block: BlockBundle, state: WalkerState, txIndex: number, accumulatedCost: number,
 ): number {
   // The mainnet walk begins transaction checks once it has a parent header.
-  if (state.rollingHeaders.length <= 1) return 0;
+  if (state.rollingHeaders.length <= 1) return accumulatedCost;
 
   if (tx.txBytes === undefined) {
     throw new HarnessError('lib-validate', 'lib-tx-bytes-missing',
-      `TxBundle.txBytes missing at tx ${txIndex} — the assembler must attach it in lib-mode`,
+      `TxBundle.txBytes missing at tx ${txIndex}: the assembler must attach it in lib-mode`,
       { txIndex });
   }
 
@@ -129,7 +133,7 @@ export function validateTxLib(
 
   let deps: StatefulDeps;
   try {
-    deps = buildStatefulDeps(tx, block, state, remainingCost);
+    deps = buildStatefulDeps(tx, block, state, accumulatedCost);
   } catch (err) {
     throw new HarnessError('lib-validate', 'lib-deps-failed',
       `buildStatefulDeps failed at tx ${txIndex}: ${msg(err)}`,

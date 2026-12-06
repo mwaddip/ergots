@@ -12,12 +12,12 @@
  * step is a no-op — we simply hand back `e.value`. Cost is the only side
  * effect the arm has on the context.
  *
- * P2PK short-circuit (EVAL_SIGMA_PROP_CONSTANT = 50): a tree whose root
- * is `Const(SSigmaProp, _)` charges a flat 50 JitCost in sigma-rust via
- * `trivial_reduce` (eval.rs:138-158), which fires BEFORE any arm eval.
- * We replicate this in `evaluate.ts:tryTrivialReduce` — NOT here — so
- * that SigmaProp constants nested inside other expressions (e.g., BinOp)
- * still charge only 5, matching sigma-rust's non-short-circuit path.
+ * `Const` always charges 5 JitCost (`ConstantNode.eval`, `values.scala:380`),
+ * including for a root `Const(SSigmaProp, _)` under `evaluate` / `evaluateWith`.
+ * The flat 50 JitCost (5 block cost) fast path for a non-deserialize
+ * `SigmaPropConstant` root applies only in `reduceWith` (`evaluate.ts:tryTrivialReduce`,
+ * mirroring `Interpreter.fullReduction`, `Interpreter.scala:210-217`), leaving
+ * `evalConst` at 5 for nested constants and `CErgoTreeEvaluator.eval` calls.
  */
 
 import type { Const, SValue } from '../mir/types'

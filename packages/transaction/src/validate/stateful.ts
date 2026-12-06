@@ -24,6 +24,17 @@ function signedBlockVersion(blockVersion: unknown): number {
   return (blockVersion << 24) >> 24;
 }
 
+/** Validate optional accumulatedCost (block-cost units; defaults to 0 per ErgoTransaction.scala:356,484). */
+function resolveAccumulatedCost(accumulatedCost: unknown): number {
+  if (accumulatedCost === undefined) return 0;
+  if (typeof accumulatedCost !== 'number' || !Number.isSafeInteger(accumulatedCost) || accumulatedCost < 0) {
+    throw new RangeError(
+      `validateStateful: accumulatedCost must be a non-negative safe integer, got ${String(accumulatedCost)}`,
+    );
+  }
+  return accumulatedCost === 0 ? 0 : accumulatedCost;
+}
+
 /** The box id over the box's bytes as received: `ErgoBox.id` is the hash of `ErgoBox.bytes` (ErgoBox.scala:73),
  *  the bytes the box parser retained, or a re-serialization for a constructed box (:87-92). */
 export function computeBoxId(box: ErgoBox): Uint8Array { return boxIdOf(box); }
@@ -174,23 +185,25 @@ function computeInitCost(tx: ErgoLikeTransaction, deps: StatefulDeps, params: Ch
 
 /**
  * Check transaction structure and account for each input's verification cost
- * (ergo 6.0.8 ErgoTransaction.scala:115-158,360-458).
+ * (ergo 6.0.8 ErgoTransaction.scala:115-161,356-459).
  *
- * Returns the transaction's block cost, as the JVM's `ErgoTransaction.validateStateful`
- * does: the init cost plus every input's cost.
+ * Returns the cumulative block cost (`accumulatedCost + transaction cost`), as
+ * the JVM's `ErgoTransaction.validateStateful` does (`ErgoTransaction.scala:356-364`).
+ * `deps.accumulatedCost` defaults to 0 for a single transaction; block validation
+ * threads the returned cost into the next transaction while keeping
+ * `stateContext.parameters.maxBlockCost` at the block limit (`ErgoState.scala:140-157`).
  *
- * Cost model: a per-tx init/structural cost (block units) seeds a SINGLE
- * cumulative BLOCK-cost accumulator (`runningBlock`). Each scripted input adds
- * `floor(reductionJit/10) + floor(cryptoJit/10)` — the reduction cost and
+ * Cost model: `accumulatedCost` plus the per-tx init/structural cost (block units)
+ * seeds a SINGLE cumulative BLOCK-cost accumulator (`runningBlock`). Each scripted input adds
+ * `floor(reductionJit/10) + floor(cryptoJit/10)`: the reduction cost and
  * the sigma-verification (crypto) cost, each truncated to block cost
  * independently (JVM `Interpreter.scala:280-286`, `JitCost.toBlockCost`); a
  * storage-rent input adds `STORAGE_CONTRACT_COST` (50). After
  * each input `runningBlock > maxBlockCost` rejects. The reduction is
  * `reduceWith` (`@ergots/ergoscript`), the JVM's `Interpreter.fullReduction`:
  * it charges what the interpreter charges for a tree with a Deserialize node.
- * Its mid-reduction JIT ceiling is `(maxBlockCost − runningBlock) * 10`. The
- * crypto cost is `estimateCryptoCost` (`@ergots/ergoscript`); the earlier
- * deferral is CLOSED.
+ * Its mid-reduction JIT ceiling is `(maxBlockCost - runningBlock) * 10`.
+ * The crypto cost is `estimateCryptoCost` (`@ergots/ergoscript`).
  *
  * Errors surface UNWRAPPED: eval (`EvalError`, incl. `'cost-limit-exceeded'`)
  * and verify (`VerifyError`) errors propagate as-is; only the validator's own
@@ -202,6 +215,7 @@ export function validateStateful(tx: ErgoLikeTransaction, deps: StatefulDeps): n
   const blockVersion = signedBlockVersion(
     (deps.stateContext?.parameters as { blockVersion?: unknown } | undefined)?.blockVersion,
   );
+  const accumulatedCost = resolveAccumulatedCost(deps.accumulatedCost);
   const activatedScriptVersion = activatedVersionOfBlock(blockVersion);
   const params: ChainParameters = {
     ...resolveParameters({ ...deps.stateContext.parameters, blockVersion }),
@@ -225,13 +239,16 @@ export function validateStateful(tx: ErgoLikeTransaction, deps: StatefulDeps): n
   // cross-input getVarFromInput tx (caught on the testnet capstone walk, h=92847).
   const inputExtensions = tx.inputs.map((inp) => inp.spendingProof.contextExtension);
 
-  // Per-tx init/structural cost in BLOCK-cost units, charged up front into the cumulative
-  // accumulator. If init alone exceeds the budget, reject (sigma-rust InitCostExceeded).
+  // Seed the cumulative block-cost accumulator with prior block cost + per-tx init/structural
+  // cost (ergo 6.0.8 ErgoTransaction.scala:394-400, Math.addExact). Reject if startBlock overflows
+  // safe integers or exceeds maxBlockCost.
   const initBlock = computeInitCost(tx, deps, params);
-  if (initBlock > maxBlockCost) {
-    throw new TxValidationError(`init cost ${initBlock} > limit ${maxBlockCost}`, 'cost-limit-exceeded');
+  const startBlockBig = BigInt(accumulatedCost) + BigInt(initBlock);
+  const startBlock = Number(startBlockBig);
+  if (!Number.isSafeInteger(startBlock) || startBlock > maxBlockCost) {
+    throw new TxValidationError(`init cost ${startBlockBig} > limit ${maxBlockCost}`, 'cost-limit-exceeded');
   }
-  let runningBlock = initBlock;   // ONE cumulative BLOCK-cost accumulator across all inputs (JVM model)
+  let runningBlock = startBlock;   // ONE cumulative BLOCK-cost accumulator across all inputs (JVM model)
 
   for (let i = 0; i < tx.inputs.length; i++) {
     const input = tx.inputs[i]!;
@@ -271,10 +288,12 @@ export function validateStateful(tx: ErgoLikeTransaction, deps: StatefulDeps): n
     // unwrapped below. Thread empty constants so the union narrows past buildInputContext.
     // Cumulative limit: this input may consume only the remaining headroom; an overrun throws
     // EvalError 'cost-limit-exceeded' (unwrapped), matching validate()'s mid-tx limit firing.
+    const remainingBlock = maxBlockCost - runningBlock;
+    const jitCostLimit = Math.min(remainingBlock * JIT_COST_PER_BLOCK_COST, Number.MAX_SAFE_INTEGER);
     const ctx = buildInputContext({
       height: preHeader.height, selfBox, inputs: deps.inputBoxes, outputs, dataInputs: deps.dataInputBoxes,
       preHeader, headers, genesisStateDigest, extension,
-      jitCostLimit: (maxBlockCost - runningBlock) * JIT_COST_PER_BLOCK_COST, treeVersion,
+      jitCostLimit, treeVersion,
       constants: isUnparsedTree(tree) ? [] : tree.constants,
       inputExtensions,
       activatedScriptVersion,

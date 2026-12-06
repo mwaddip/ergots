@@ -38,7 +38,6 @@
  */
 
 import type { Header } from '@ergots/scorex';
-import { DEFAULT_PARAMETERS } from '@ergots/transaction';
 import {
     ByteReader,
     ByteWriter,
@@ -417,31 +416,29 @@ export function validateOutputRoundtrips(
 }
 
 /**
- * The lib validator returns the cost it consumed. Oracle mode limits each
- * input to the full block budget and ignores the remaining budget; ids mode
- * evaluates no script. Both return 0.
+ * The lib validator receives the block's accumulated cost so far and returns
+ * the updated cumulative block cost (`ErgoState.scala:140-157`). Oracle mode
+ * limits each input to the full block budget and returns 0; ids mode evaluates
+ * no script and returns 0.
  */
 export type TxValidator = (
     tx: TxBundle,
     block: BlockBundle,
     state: WalkerState,
     txIndex: number,
-    remainingCost: number,
+    accumulatedCost: number,
 ) => number;
 
 /**
- * Per-block orchestrator (PLAN.md T10 Step 5): wires header + output
- * round-trip + per-tx evaluate/verifySignature passes in sequence.
- * Halt-on-first-failure: each phase throws `HarnessError` on detected
- * mismatch and the orchestrator propagates without catching.
+ * Per-block orchestrator: wires header, output round-trip, and per-tx
+ * validation passes in sequence. Halt-on-first-failure: each phase throws
+ * `HarnessError` on detected mismatch and the orchestrator propagates without catching.
  *
- * The order MUST be header → output → per-tx because the per-tx pass
+ * The order MUST be header -> output -> per-tx because the per-tx pass
  * reads `walkerState.rollingHeaders[0]` for the current PreHeader and
  * the header pass is what populates it.
  *
- * `treeVersionFn` is plumbed through to `validateOutputRoundtrips` per
- * T9's design — T11's `main.ts` injects a real derivation; tests
- * can inject a stub.
+ * `treeVersionFn` is plumbed through to `validateOutputRoundtrips`.
  *
  * `txValidator` defaults to `validateTx` (oracle mode). Pass
  * `validateTxLib` to route the per-tx step through `validateStateful`, or
@@ -451,7 +448,7 @@ export type TxValidator = (
  * every output tree against it.
  *
  * Block cost accumulates in transaction order (ergo v6.0.8,
- * ErgoState.scala:140-157 and ErgoTransaction.scala:394-398).
+ * ErgoState.scala:140-157 and ErgoTransaction.scala:356-398).
  */
 export function validateBlock(
     bundle: BlockBundle,
@@ -462,10 +459,9 @@ export function validateBlock(
 ): void {
     validateHeader(bundle, state);
     validateOutputRoundtrips(bundle, treeVersionFn, census);
-    let remainingCost = bundle.parameters?.maxBlockCost ?? DEFAULT_PARAMETERS.maxBlockCost;
+    let accumulatedCost = 0;
     for (let txIndex = 0; txIndex < bundle.transactions.length; txIndex++) {
-        const cost = txValidator(bundle.transactions[txIndex]!, bundle, state, txIndex, remainingCost);
-        remainingCost -= cost;
+        accumulatedCost = txValidator(bundle.transactions[txIndex]!, bundle, state, txIndex, accumulatedCost);
     }
 }
 

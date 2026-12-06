@@ -43,22 +43,21 @@ import {
 type DispatchMode = 'evaluate' | 'reduce'
 
 /**
- * P2PK short-circuit on an Expr — mirrors sigma-rust's `trivial_reduce` in
- * `ergotree-interpreter/src/eval.rs:138-158, 268-278`.
+ * `SigmaPropConstant` fast path for `reduceWith`: mirrors JVM
+ * `Interpreter.fullReduction`'s first case (`Interpreter.scala:210-217`,
+ * `Eval_SigmaPropConstant.costKind.cost.toBlockCost` = 5 block cost = 50 JitCost).
  *
- * An Expr that is a plain `Const(SSigmaProp, _)` or a `ConstPlaceholder`
- * resolving to a SigmaProp is short-circuited with a flat 50 JitCost
- * (`EVAL_SIGMA_PROP_CONSTANT`). Without this, bare P2PK trees undercharge
- * by 10× vs sigma-rust.
+ * Applies only to `reduceWith` on trees without a Deserialize node: a root that
+ * is `Const(SSigmaProp, _)` or a `ConstPlaceholder` resolving to a `SigmaProp`
+ * charges a flat 50 JitCost and returns before `validateSelfExtension`.
+ * `evaluate` and `evaluateWith` mirror `CErgoTreeEvaluator.eval`, evaluating
+ * `Const` at 5 JitCost and `ConstPlaceholder` at 1 JitCost.
  *
- * Returns the SigmaProp SValue if short-circuiting applies (and charges
- * the cost on ctx), or `null` if full eval is required.
- *
- * Extracted from `tryTrivialReduce(tree, ctx)` in phase 2i-c T5 so the
- * substitute-pre-pass (T8) can call this directly on the SUBSTITUTED body
- * Expr without synthesizing a wrapping ErgoTree.
+ * Returns the SigmaProp SValue if the fast path applies (after charging 50
+ * JitCost on `ctx`), or `null` if normal evaluation is required.
  */
-export function tryTrivialReduceExpr(body: Expr, ctx: EvalContext): SValue | null {
+function tryTrivialReduce(tree: ParsedErgoTree, ctx: EvalContext): SValue | null {
+  const body = tree.body
   if (body.tag === 'Const' && body.tpe.tag === 'SSigmaProp') {
     // Non-segregated case: Const(SSigmaProp, ...) at the tree root.
     ctx.addCost(50)
@@ -77,15 +76,6 @@ export function tryTrivialReduceExpr(body: Expr, ctx: EvalContext): SValue | nul
     }
   }
   return null
-}
-
-/**
- * Thin wrapper over `tryTrivialReduceExpr` for the common
- * tree-body-is-trivial-reduce case. Preserves the original phase 2g-medium
- * call shape used by `evaluate` / `evaluateWith` on the non-substitute path.
- */
-function tryTrivialReduce(tree: ParsedErgoTree, ctx: EvalContext): SValue | null {
-  return tryTrivialReduceExpr(tree.body, ctx)
 }
 
 /**
@@ -122,13 +112,17 @@ export function evaluateWith(tree: ErgoTree, ctx: EvalContext): SValue {
 }
 
 /**
- * The reduction a spend is charged for: the JVM's `Interpreter.fullReduction` (sigma-state 6.0.6,
+ * The reduction a spend is charged for: the JVM's `Interpreter.fullReduction` (sigma-state 6.0.7,
  * Interpreter.scala:203-229), which `Interpreter.verify` runs for each input. The context is honored as
  * {@link evaluateWith} honors it, and `ctx.jitCost` holds the cost afterwards: `ctx.jitCost` at entry stands for the
  * JVM's `initCost * 10`, and `ctx.jitCostLimit` for its `costLimit * 10`.
  *
- * A tree without a Deserialize node reduces as `evaluateWith` evaluates it (`fullReduction`'s first two cases,
- * :211-223). For a tree with one (`reductionWithDeserialize`, :240-268) the interpreter also charges:
+ * A tree without a Deserialize node takes `fullReduction`'s first two cases
+ * (`Interpreter.scala:211-223`): a root `SigmaProp` constant (or placeholder
+ * resolving to one) charges the flat 50 JitCost (5 block cost) and skips
+ * `validateSelfExtension`; any other tree evaluates via `evalExpr` as
+ * `evaluateWith` does. For a tree with a Deserialize node
+ * (`reductionWithDeserialize`, :240-268) the interpreter also charges:
  *  - the tree's bytes: 20 JitCost for each, checked against the limit at every activation and added from
  *    activated version 3 (`chargeTreeBytes`);
  *  - each decode that completes: the same for each byte of the decoded array (`substituteDeserialize`);
@@ -164,40 +158,28 @@ function chargeTreeBytes(tree: ParsedErgoTree, ctx: EvalContext): void {
 }
 
 /**
- * Internal dispatch — mirrors sigma-rust `eval.rs:203-280`:
+ * Internal tree-body dispatch for `'evaluate'` (`CErgoTreeEvaluator.eval`,
+ * `CErgoTreeEvaluator.scala:556-590`) and `'reduce'` (`Interpreter.fullReduction`,
+ * `Interpreter.scala:203-268`).
  *
- *   if tree.has_deserialize() { substitute_then_eval } else { straight_eval }
+ * When `treeHasDeserialize(tree)` is true:
+ *  - segregated trees run `substituteConstants` before `substituteDeserialize`
+ *    so placeholders reaching `evalExpr` charge `Const` (5 JitCost) rather than
+ *    `ConstantPlaceholder` (1 JitCost), matching `ErgoTree.proposition`.
+ *  - `'reduce'` runs `chargeTreeBytes`, `substituteDeserialize(..., true)`,
+ *    `toValidScriptType`, `validateSelfExtension`, `evalExpr`, and requires a
+ *    `SigmaProp` result.
+ *  - `'evaluate'` runs `substituteDeserialize(..., false)`,
+ *    `validateSelfExtension`, and `evalExpr` directly (`Const(SSigmaProp)`
+ *    charges 5 JitCost).
  *
- * Under `'evaluate'` both branches end with `tryTrivialReduce ?? evalExpr`. The
- * substitute path runs `substituteConstants` (when the tree is segregated) and
- * then `substituteDeserialize` as bottom-up pre-eval rewrites, then dispatches
- * on the REWRITTEN body (so the P2PK 50-cost short-circuit can fire on a
- * substituted `Const(SSigmaProp)` body — see fixture `dc_const_sigmaprop_inner`).
- *
- * Under `'reduce'` the substitute path is the interpreter's
- * (`reductionWithDeserialize`, Interpreter.scala:240-268): the tree charge, the
- * same two rewrites with each completed decode charged, and `evalExpr` on the
- * rewritten body with no short-circuit. A tree without a Deserialize node takes
- * the same path in both modes.
- *
- * Order matches sigma-rust `eval.rs:206-207`:
- *
- *   let expr = tree.proposition()?;          // substitute_constants if segregated
- *   let expr = expr.substitute_deserialize(ctx)?;
- *
- * The CP→Const rewrite MUST run before the Deserialize* rewrite so that every
- * `ConstPlaceholder` reaching `evalExpr` charges `Const = Fixed(5)` (matching
- * sigma-rust `eval/expr.rs:21-23`) instead of the lazy `ConstantPlaceholder
- * = Fixed(1)` path (`eval/expr.rs:52-53`). Pre-2j-b/iter-1 this code ran only
- * `substituteDeserialize` and relied on `ctx.constants` lookup at eval-time,
- * which produced a -4 per-CP undercharge surfaced at h=3850 in the 2j-a
- * Layer-5 smoke (oracle 434 vs ours 410 — see
- * `tools/mainnet-validate/findings/2026-05-23-2j-a-validation-smoke.md`).
- *
- * Non-deserialize path stays on lazy resolution via `ctx.constants`: that
- * path's `ConstPlaceholder` arm IS the sigma-rust `with_constants(...)`
- * branch (`eval.rs:259-261`), which intentionally charges 1 per CP. Only the
- * substitute branch needs the CP→Const pre-pass to match sigma-rust costs.
+ * When `treeHasDeserialize(tree)` is false:
+ *  - `'reduce'` checks `tryTrivialReduce` first (`Interpreter.scala:210-217`,
+ *    flat 50 JitCost / 5 block cost, skipping `validateSelfExtension`), and
+ *    otherwise runs `validateSelfExtension` and `evalExpr`.
+ *  - `'evaluate'` runs `validateSelfExtension` and `evalExpr` directly,
+ *    charging `Const` (5 JitCost) or lazy `ConstPlaceholder` (1 JitCost) via
+ *    `ctx.constants`.
  */
 function dispatchTreeBody(tree: ParsedErgoTree, ctx: EvalContext, mode: DispatchMode): SValue {
   // A tree above the activated script version refuses here: the JVM's fullReduction enters
@@ -266,12 +248,12 @@ function dispatchTreeBody(tree: ParsedErgoTree, ctx: EvalContext, mode: Dispatch
     }
     const rewrittenBody = substituteDeserialize(constSubstituted, tree, ctx, false)
     validateSelfExtension(ctx)
-    const trivial = tryTrivialReduceExpr(rewrittenBody, ctx)
-    if (trivial !== null) return trivial
     return evalExpr(rewrittenBody, Env.empty(), ctx)
   }
-  const trivial = tryTrivialReduce(tree, ctx)
-  if (trivial !== null) return trivial
+  if (mode === 'reduce') {
+    const trivial = tryTrivialReduce(tree, ctx)
+    if (trivial !== null) return trivial
+  }
   validateSelfExtension(ctx)
   return evalExpr(tree.body, Env.empty(), ctx)
 }

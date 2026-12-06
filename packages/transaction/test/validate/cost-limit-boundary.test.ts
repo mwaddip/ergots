@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { ByteReader, parseHeader } from '@ergots/scorex';
 import type { Header } from '@ergots/scorex';
-import { parseSValue } from '@ergots/ergoscript';
+import { EvalError, parseSValue } from '@ergots/ergoscript';
 import type { ErgoBox, PreHeader } from '@ergots/ergoscript';
 
 import { parseTransaction, blockVersionContext } from '../../src/index.ts';
@@ -15,6 +15,7 @@ import { validateStateful } from '../../src/validate/stateful';
 import { TxValidationError } from '../../src/errors';
 import type { ChainParameters } from '../../src/types.ts';
 import { TESTNET_GENESIS_STATE_DIGEST } from '../_helpers';
+import { loadSantaTxEntries, santaTxInputs } from './_santa-tx';
 
 const hexToBytes = (h: string): Uint8Array => {
   const a = new Uint8Array(h.length / 2);
@@ -78,4 +79,106 @@ describe('SANTA cost-limit-boundary (jvm-blessed) — sigma-verification cost', 
     expect(err).toBeInstanceOf(TxValidationError);
     expect((err as TxValidationError).code).toBe('cost-limit-exceeded');
   });
+});
+
+describe('StatefulDeps.accumulatedCost (ErgoTransaction.scala:356-459)', () => {
+  const withBudget = (maxBlockCost: number, accumulatedCost?: number) => {
+    const { tx, deps } = depsFor(entry('cost-limit-accept'));
+    return {
+      tx,
+      deps: {
+        ...deps,
+        ...(accumulatedCost !== undefined ? { accumulatedCost } : {}),
+        stateContext: {
+          ...deps.stateContext,
+          parameters: { ...deps.stateContext.parameters, maxBlockCost },
+        },
+      },
+    };
+  };
+
+  it('defaults omitted accumulatedCost to 0 and returns the transaction cost', () => {
+    const { tx, deps } = withBudget(18415);
+    expect(validateStateful(tx, deps)).toBe(18415);
+  });
+
+  it('accepts when accumulatedCost + txCost === maxBlockCost and returns cumulative total', () => {
+    const { tx, deps } = withBudget(20_000, 1_585);
+    expect(validateStateful(tx, deps)).toBe(20_000);
+  });
+
+  it('rejects with cost-limit-exceeded when accumulatedCost leaves 1 unit too little', () => {
+    const { tx, deps } = withBudget(20_000, 1_586);
+    let err: unknown;
+    try { validateStateful(tx, deps); } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(TxValidationError);
+    expect((err as TxValidationError).code).toBe('cost-limit-exceeded');
+  });
+
+  it('rejects at init cost when accumulatedCost + initBlock > maxBlockCost', () => {
+    const { tx, deps } = withBudget(20_000, 10_000);
+    let err: unknown;
+    try { validateStateful(tx, deps); } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(TxValidationError);
+    expect((err as TxValidationError).code).toBe('cost-limit-exceeded');
+  });
+
+  it('threads cumulative cost across multiple transactions in a block', () => {
+    const limit = 18415 * 2;
+    const first = withBudget(limit, 0);
+    const afterFirst = validateStateful(first.tx, first.deps);
+    expect(afterFirst).toBe(18415);
+
+    const second = withBudget(limit, afterFirst);
+    const afterSecond = validateStateful(second.tx, second.deps);
+    expect(afterSecond).toBe(18415 * 2);
+
+    const third = withBudget(limit, afterSecond);
+    expect(() => validateStateful(third.tx, third.deps)).toThrow(TxValidationError);
+  });
+
+  it('rejects mid-reduction with EvalError(cost-limit-exceeded) when accumulatedCost leaves too little JIT headroom', () => {
+    // multi-input-3 has initBlock = 17_000 and input 0 is a bare P2PK (50 JitCost = 5 block units).
+    // With maxBlockCost = 20_000 and accumulatedCost = 2_996, startBlock = 19_996 leaves 4 block units
+    // (40 JitCost < 50), tripping reduceWith before post-eval accounting.
+    const { tx, deps } = withBudget(20_000, 2_996);
+    let err: unknown;
+    try { validateStateful(tx, deps); } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(EvalError);
+    expect((err as EvalError).code).toBe('cost-limit-exceeded');
+  });
+
+  it('rejects safe-integer overflow on accumulatedCost + initBlock with exact sum', () => {
+    const { tx, deps } = withBudget(1_000_000, Number.MAX_SAFE_INTEGER);
+    let err: unknown;
+    try { validateStateful(tx, deps); } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(TxValidationError);
+    expect((err as TxValidationError).code).toBe('cost-limit-exceeded');
+    expect((err as TxValidationError).message).toContain(String(BigInt(Number.MAX_SAFE_INTEGER) + 17_000n));
+  });
+
+  it('adds accumulatedCost on storage-rent inputs and enforces the exact cumulative boundary', () => {
+    const rentEntry = loadSantaTxEntries('storage-rent-dust.json').find(
+      (e) => e.name === 'rent-dust-value-equals-fee-accept',
+    )!;
+    const txCost = rentEntry.expected.cost!;
+    const prior = 750;
+
+    const ok = santaTxInputs(rentEntry, { ...rentEntry.parameters, maxBlockCost: prior + txCost });
+    expect(validateStateful(ok.tx, { ...ok.deps, accumulatedCost: prior })).toBe(prior + txCost);
+
+    const tight = santaTxInputs(rentEntry, { ...rentEntry.parameters, maxBlockCost: prior + txCost - 1 });
+    let err: unknown;
+    try { validateStateful(tight.tx, { ...tight.deps, accumulatedCost: prior }); } catch (e) { err = e; }
+    expect(err).toBeInstanceOf(TxValidationError);
+    expect((err as TxValidationError).code).toBe('cost-limit-exceeded');
+  });
+
+  it.each([-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 1])(
+    'rejects invalid accumulatedCost (%s) with RangeError',
+    (bad) => {
+      const { tx, deps } = withBudget(1_000_000, bad);
+      expect(() => validateStateful(tx, deps)).toThrow(RangeError);
+    },
+  );
 });

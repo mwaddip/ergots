@@ -666,9 +666,11 @@ export function validateTx(
         }
         const oracleCost = Number(oracleCostBig);
 
-        // evaluateWith exposes the raw JIT cost compared by oracle mode.
-        // Lib mode uses the full reduction cost, whose substitution step is
-        // specified in sigma-state v6.0.7 Interpreter.scala:240-265.
+        // evaluateWith exposes the CErgoTreeEvaluator.eval raw JIT cost (5 for
+        // Const(SSigmaProp), 1 for segregated ConstPlaceholder(SSigmaProp)).
+        // Lib mode (validateStateful -> reduceWith) uses Interpreter.fullReduction
+        // costs (50 JitCost / 5 block cost on non-deserialize SigmaPropConstant
+        // roots, plus deserialize byte charges per Interpreter.scala:210-268).
         const ctx = makeContext({
             height: block.height,
             selfBox,
