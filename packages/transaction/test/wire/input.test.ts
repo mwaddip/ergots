@@ -10,7 +10,7 @@ describe('Input codec', () => {
     // boxId(32) | proofLen VLQ(0) | extensionCount VLQ(0)
     const bytes = hexToBytes('22'.repeat(32) + '00' + '00');
     const w = new ByteWriter();
-    serializeInput(parseInput(new ByteReader(bytes), 3, new Map()), w);
+    serializeInput(parseInput(new ByteReader(bytes), 3, new Map()), w, 3);
     expect(bytesToHex(w.toBytes())).toBe(bytesToHex(bytes));
   });
 
@@ -28,12 +28,12 @@ describe('Input codec', () => {
       ]),
     };
     const w = new ByteWriter();
-    serializeContextExtension(ext as any, w);
+    serializeContextExtension(ext as any, w, 3);
     const bytes = w.toBytes();
 
     // round-trip: re-serialize of the parsed extension equals the original bytes
     const w2 = new ByteWriter();
-    serializeContextExtension(parseContextExtension(new ByteReader(bytes), 3, new Map()), w2);
+    serializeContextExtension(parseContextExtension(new ByteReader(bytes), 3, new Map()), w2, 3);
     expect(bytesToHex(w2.toBytes())).toBe(bytesToHex(bytes));
   });
 
@@ -58,7 +58,7 @@ describe('Input codec', () => {
     const bytes = w0.toBytes();
 
     const w1 = new ByteWriter();
-    serializeContextExtension(parseContextExtension(new ByteReader(bytes), 3, new Map()), w1);
+    serializeContextExtension(parseContextExtension(new ByteReader(bytes), 3, new Map()), w1, 3);
     expect(bytesToHex(w1.toBytes())).toBe(bytesToHex(bytes));
   });
 

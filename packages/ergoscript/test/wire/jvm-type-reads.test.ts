@@ -711,9 +711,9 @@ const WITNESSES: Row[] = [
   { w: 129, name: 'NR4-encl-v0-nestedTree-v3-R4-UBI', tree: '0833d193c163010b03d101010000010901010000000000000000000000000000000000000000000000000000000000000000000500',
     jvm: 'unparsed 1017', want: unparsed('type-code-primitive-unknown') },
   { w: 130, name: 'RL1-encl-v0-R4-PropertyCall-1016', tree: '0834d193c1630100d10101000001db040604020000000000000000000000000000000000000000000000000000000000000000000500',
-    jvm: 'unparsed 1016', want: rejected('sbox-register-unsupported-expr') },
+    jvm: 'unparsed 1016', want: unparsed('method-unknown') },
   { w: 131, name: 'RL2-encl-v0-R4-GetVar(0a)-1017', tree: '0832d193c1630100d10101000001e3010a0000000000000000000000000000000000000000000000000000000000000000000500',
-    jvm: 'unparsed 1017', want: rejected('sbox-register-unsupported-expr') },
+    jvm: 'unparsed 1017', want: unparsed('type-code-primitive-unknown') },
   { w: 132, name: 'RL3-encl-v0-R4-GetVar(Int)-control', tree: '0832d193c1630100d10101000001e301040000000000000000000000000000000000000000000000000000000000000000000500',
     jvm: 'rejected ClassCastException', want: rejected('sbox-register-unsupported-expr') },
   { w: 133, name: 'MA0-v0-MC-0args-unknown', tree: '080ed193dc0406040200dc0406040200',
@@ -759,11 +759,9 @@ const TITLES: Record<number, string> = {
     'enclosing v0, a nested v3 tree, R4 an UnsignedBigInt: read at the enclosing v0, type 9 fails rule 1017 (at ' +
     'the nested v3 it would be rule 1019)',
   130:
-    'residual 8: a nested register led by a PropertyCall whose lookup fails rule 1016. The JVM builds the ' +
-    'payload before its EvaluatedValue cast (ErgoBoxCandidate.scala:231) and degrades; ergots still rejects on the lead byte',
+    'a PropertyCall in a nested register degrades on rule 1016 before the cast (ErgoBoxCandidate.scala:231)',
   131:
-    'residual 8: a nested register led by GetVar(1, <0a>), whose type fails rule 1017. The JVM builds the ' +
-    'payload and degrades; ergots still rejects on the lead byte',
+    'a GetVar type in a nested register degrades on rule 1017 before the cast',
   135: 'v3 Global.some[<0a>](1): the lookup finds 106:9, then its explicit type argument fails rule 1017',
   136: "the same, then a later Upcast(true, Long): the type argument's rule 1017 comes first",
   141:

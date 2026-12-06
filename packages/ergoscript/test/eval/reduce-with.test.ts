@@ -16,10 +16,8 @@ import { ByteWriter } from '@ergots/scorex'
 import { evaluateWith, reduceWith } from '../../src/eval/evaluate'
 import { EvalError } from '../../src/eval/eval-context'
 import type { SValue } from '../../src/mir/types'
-import { parseTree } from '../../src/wire/ergo-tree'
-import { SValueParseError } from '../../src/wire/parse-svalue'
+import { treeHasDeserialize } from '../../src/eval/_substitute-deserialize'
 import { serializeSigmaBoolean } from '../../src/wire/sigma-boolean'
-import { hexToBytes } from '../_helpers'
 import { SPENDS, spendContext, type Spend, type SpendName } from './_substitution-spends'
 
 /** A reduced value's proposition, serialized: what the probe reports as `sigma_hex`. */
@@ -244,19 +242,16 @@ describe('reduceWith: a context is not marked by the entry it went through', () 
   })
 })
 
-// Residual: the JVM also takes this path for a tree whose only Deserialize node sits in a register of a nested Box
-// constant, since that node sets the reader's flag for the enclosing tree (ErgoTreeSerializer.scala:160-168). The
-// probe parses G1 with hasDeserialize = true and spends it at 111 (activated 3) and 3 (activated 2). ergots rejects
-// the tree at parse, in the register grammar, so reduceWith never sees it. The pin flips when that grammar closes:
-// treeHasDeserialize must then follow the reader's flag.
-describe('reduceWith: a Deserialize node inside a nested box register (known divergence)', () => {
+// G1 from the JVM probe. An inline Box's register sets the enclosing reader's flag
+// (ErgoTreeSerializer.scala:160-168).
+describe('reduceWith: a Deserialize node inside a nested box register', () => {
   const Z = '00'.repeat(32)
   const G1 = `00d193c163010008d30000018602d401050402${Z}000502`
 
-  it('G1 is rejected at parse', () => {
-    let err: unknown
-    try { parseTree(hexToBytes(G1), { checkType: true }) } catch (e) { err = e }
-    expect(err).toBeInstanceOf(SValueParseError)
-    expect((err as SValueParseError).code).toBe('sbox-register-unsupported-expr')
+  it.each([[3, 111], [2, 3]])('G1 charges at activated version %i', (activated, cost) => {
+    const { tree, ctx } = spendContext({ tree: G1 }, activated)
+    expect(treeHasDeserialize(tree)).toBe(true)
+    expect(sigmaHex(reduceWith(tree, ctx))).toBe('d3')
+    expect(Math.floor(ctx.jitCost / 10)).toBe(cost)
   })
 })

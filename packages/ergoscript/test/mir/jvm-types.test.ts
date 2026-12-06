@@ -15,6 +15,7 @@ import {
   scriptTypeEquals,
 } from '../../src/mir/jvm-types'
 import { isJvmClassCast, JVM_CLASS_CAST_CODES } from '../../src/wire/jvm-exceptions'
+import { SValueParseError } from '../../src/wire/parse-svalue'
 import { ExprTpeError } from '../../src/mir/expr-tpe-error'
 import { ExprParseError } from '../../src/wire/errors'
 import { NOTYPE_JVM, SANY_JVM } from '../../src/mir/types'
@@ -147,8 +148,12 @@ const TPE_CODES = [
 const PARSE_CODES = ['numeric-cast-target-not-numeric', 'block-value-item-not-val-def', 'fun-def-tpe-arg-not-type-var']
 
 describe('isJvmClassCast', () => {
-  it('JVM_CLASS_CAST_CODES holds the 19 codes', () => {
-    expect([...JVM_CLASS_CAST_CODES].sort()).toEqual([...TPE_CODES, ...PARSE_CODES].sort())
+  it('lists the expression and register casts', () => {
+    expect([...JVM_CLASS_CAST_CODES].sort()).toEqual([...TPE_CODES, ...PARSE_CODES, 'sbox-register-unsupported-expr'].sort())
+  })
+  it('recognizes the register cast on SValueParseError', () => {
+    expect(isJvmClassCast(new SValueParseError('x', 'sbox-register-unsupported-expr'))).toBe(true)
+    expect(isJvmClassCast(new SValueParseError('x', 'register-v6-type'))).toBe(false)
   })
   for (const code of TPE_CODES) {
     it(`an ExprTpeError '${code}' is a class cast; an ExprParseError with that code is not`, () => {

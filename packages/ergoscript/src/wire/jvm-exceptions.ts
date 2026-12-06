@@ -10,6 +10,7 @@
 
 import { ExprTpeError } from '../mir/expr-tpe-error'
 import { ExprParseError } from './errors'
+import { SValueParseError } from './parse-svalue'
 
 /**
  * `ExprTpeError` codes: a node's type read casting its input's type, as the JVM does while it builds
@@ -46,17 +47,20 @@ const EXPR_PARSE_CLASS_CAST_CODES: ReadonlySet<string> = new Set([
   'fun-def-tpe-arg-not-type-var',
 ])
 
-/** Every class-cast code: the `ExprTpeError` codes and the `ExprParseError` codes. */
+const REGISTER_CLASS_CAST_CODE = 'sbox-register-unsupported-expr'
+
+/** Error codes for class casts during expression and register reads. */
 export const JVM_CLASS_CAST_CODES: ReadonlySet<string> = new Set([
   ...EXPR_TPE_CLASS_CAST_CODES,
   ...EXPR_PARSE_CLASS_CAST_CODES,
+  REGISTER_CLASS_CAST_CODE,
 ])
 
 /**
- * `true` exactly for an `ExprTpeError` with one of its class-cast codes, or an `ExprParseError` with
- * one of its own. A code on the other class, and any other error, is not a class cast.
+ * Classify the cast using its typed error and code.
  */
 export function isJvmClassCast(err: unknown): boolean {
+  if (err instanceof SValueParseError) return err.code === REGISTER_CLASS_CAST_CODE
   if (err instanceof ExprTpeError) return EXPR_TPE_CLASS_CAST_CODES.has(err.code)
   if (err instanceof ExprParseError) return EXPR_PARSE_CLASS_CAST_CODES.has(err.code)
   return false

@@ -180,14 +180,15 @@ describe('Corpus round-trip — synthetic Expr (body-only)', () => {
     it(`Expr: ${entry.name}`, () => {
       const bytes = hexToBytes(entry.expr_hex)
 
-      // Parse: bytes → Expr (no segregated constants)
+      // Parse and serialize at tree version 3 so pre-v3 Upcast(Const) stripping
+      // (ValueSerializer.scala:157-169) does not alter the Upcast fixture.
       const reader = new ByteReader(bytes)
-      const parsed = parseExpr(reader, [], [], new Map(), 0)
+      const parsed = parseExpr(reader, [], [], new Map(), 3)
       expect(reader.remaining, `${entry.name}: parser left ${reader.remaining} byte(s) unread`).toBe(0)
 
-      // Serialize: Expr → bytes (round-trip)
+      // Serialize: Expr -> bytes (round-trip)
       const writer = new ByteWriter()
-      serializeExpr(parsed, writer, 0)
+      serializeExpr(parsed, writer, 3)
       const serialized = writer.toBytes()
       expect(
         bytesEqual(serialized, bytes),

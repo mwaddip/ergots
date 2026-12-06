@@ -132,14 +132,18 @@ export function getRegisterEntry(
   }
 }
 
-/**
- * `CBox.getReg` (`CBox.scala:32-44, 76-94`) converts every stored register's `SType` via
- * `Evaluation.stypeToRType` on its first nonnegative read.
- */
+const convertedRegisters = new WeakSet<ErgoBox>()
+
+/** CBox.scala:28,76-94 converts all register values and types on the first nonnegative read. */
 export function readBoxRegister(box: ErgoBox, id: number): ReturnType<typeof getRegisterEntry> {
   if (id < 0) return undefined
-  for (const register of Object.values(box.registers)) {
-    if (register !== undefined) assertRuntimeType(register.tpe)
+  if (!convertedRegisters.has(box)) {
+    for (const register of Object.values(box.registers)) {
+      if (register === undefined) continue
+      void register.value
+      assertRuntimeType(register.tpe)
+    }
+    convertedRegisters.add(box)
   }
   return id <= 9 ? getRegisterEntry(box, id) : undefined
 }

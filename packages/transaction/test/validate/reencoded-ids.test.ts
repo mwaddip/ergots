@@ -176,7 +176,7 @@ describe('the proof length is a getUShort (ProverResult.scala:34, :40)', () => {
       boxId: new Uint8Array(32),
       spendingProof: { proofBytes: new Uint8Array(0x10000), contextExtension: { values: new Map() } },
     }
-    expect(errorOf(() => serializeInput(input, new ByteWriter()))?.code).toBe('count-out-of-range')
+    expect(errorOf(() => serializeInput(input, new ByteWriter(), 3))?.code).toBe('count-out-of-range')
   })
 })
 

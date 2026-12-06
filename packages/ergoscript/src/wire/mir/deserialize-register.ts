@@ -45,6 +45,7 @@ import type { DeserializeRegister, SType, SValue } from '../../mir/types'
 import { ByteReader, ByteWriter } from '@ergots/scorex'
 import { ExprParseError, ExprSerializeError } from '../errors'
 import { parseSType } from '../parse-stype'
+import { readerHasDeserialize } from '../_deserialize-flags'
 import { serializeSType } from '../serialize-stype'
 import { parseExpr } from '../parse'
 import { serializeExpr } from '../serialize'
@@ -82,6 +83,7 @@ export function parseDeserializeRegister(
     // a noncanonical tag does not byte-round-trip — same on the JVM.
     defaultExpr = parseExpr(r, constantTypes, constantValues, valDefTypes, treeVersion)
   }
+  readerHasDeserialize.set(r, true)
   return { tag: 'DeserializeRegister', reg, tpe, default: defaultExpr }
 }
 

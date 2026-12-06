@@ -1,6 +1,6 @@
 import { ByteWriter } from '@ergots/scorex';
 import { boxBytesOf, serializeSType, sValueStructuralEq } from '@ergots/ergoscript';
-import type { ErgoBox, SType, SValue, ContextExtension } from '@ergots/ergoscript';
+import type { ErgoBox, EvaluatedValueEntry, Expr, SType, SValue, ContextExtension } from '@ergots/ergoscript';
 import type { ErgoBoxCandidate, ErgoLikeTransaction } from '../types';
 import { bytesEqual } from './_bytes';
 
@@ -150,8 +150,14 @@ export function storageRentVerdict(
     // :77
     if (!hasEnoughTimeToBeSpent || proofBytes.length !== 0 || idxEntry === undefined) return null;
     // :79 — `.value.asInstanceOf[Short]` throws for any other type, so `recoverWith`.
-    if (idxEntry.value.kind !== 'Short') return null;
-    const idx = idxEntry.value.value;
+    let indexValue: SValue;
+    try {
+      indexValue = idxEntry.value;
+    } catch {
+      return null;
+    }
+    if (indexValue.kind !== 'Short') return null;
+    const idx = indexValue.value;
     // :80 — `outputCandidates(idx)` throws for an index out of range, so `recoverWith`.
     if (idx < 0 || idx >= outputCandidates.length) return null;
     // :81
@@ -197,22 +203,56 @@ function correctRegisters(box: ErgoBox, output: ErgoBoxCandidate): boolean {
     return true;
 }
 
-type RegisterEntry = { tpe: SType; value: SValue; opaqueBytes?: Uint8Array };
-
-/** Equality of two stored register nodes, both possibly absent. A Tuple expression
- *  (kept as its wire bytes, `opaqueBytes`) never equals a Constant
- *  (`ConstantNode.equals`, `values.scala:356-357`). Two Tuple expressions compare by
- *  their bytes: equal bytes are JVM-equal, but the JVM would also equate some
- *  differently-encoded pairs (facts/transaction.md, Known residual 3). Two Constants
- *  compare as `ConstantNode.equals` does: their types, then their data under the
- *  JVM's value equality, which takes a Box by its id over its retained bytes
- *  (`CBox.equals`) rather than by a re-serialization. */
-export function registerNodesEqual(a: RegisterEntry | undefined, b: RegisterEntry | undefined): boolean {
+/** Compare stored nodes as ErgoBoxCandidate.get supplies them (ErgoInterpreter.scala:50-52). */
+export function registerNodesEqual(a: EvaluatedValueEntry | undefined, b: EvaluatedValueEntry | undefined): boolean {
     if (a === undefined || b === undefined) return a === b;
+    if (a.expr !== undefined || b.expr !== undefined) {
+        return a.expr !== undefined && b.expr !== undefined && sameNode(a.expr, b.expr);
+    }
     if (a.opaqueBytes !== undefined || b.opaqueBytes !== undefined) {
         return a.opaqueBytes !== undefined && b.opaqueBytes !== undefined && bytesEqual(a.opaqueBytes, b.opaqueBytes);
     }
     return bytesEqual(typeBytes(a.tpe), typeBytes(b.tpe)) && sValueStructuralEq(a.value, b.value);
+}
+
+function unpackBooleanCollection(expr: Expr): Expr {
+    if (expr.tag !== 'Collection' || expr.kind !== 'BoolConstants') return expr;
+    const tpe: SType = { tag: 'SBoolean' };
+    return {
+        tag: 'Collection',
+        kind: 'Exprs',
+        elemTpe: tpe,
+        items: expr.items.map(value => ({ tag: 'Const', tpe, value: { kind: 'Boolean', value } })),
+    };
+}
+
+function sameNode(a: unknown, b: unknown): boolean {
+    if (a === b) return true;
+    if (a instanceof Uint8Array || b instanceof Uint8Array) {
+        return a instanceof Uint8Array && b instanceof Uint8Array && bytesEqual(a, b);
+    }
+    if (Array.isArray(a) || Array.isArray(b)) {
+        return Array.isArray(a) && Array.isArray(b) && a.length === b.length &&
+            a.every((item, i) => sameNode(item, b[i]));
+    }
+    if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) return false;
+    if ('tag' in a && 'tag' in b) {
+        if (a.tag !== b.tag) return false;
+        if (a.tag === 'Const') {
+            const left = a as Extract<Expr, { tag: 'Const' }>;
+            const right = b as Extract<Expr, { tag: 'Const' }>;
+            return sameNode(left.tpe, right.tpe) && sValueStructuralEq(left.value, right.value);
+        }
+        if (a.tag === 'Collection') {
+            const left = unpackBooleanCollection(a as Expr);
+            const right = unpackBooleanCollection(b as Expr);
+            if (left !== a || right !== b) return sameNode(left, right);
+        }
+    }
+    const left = Object.entries(a);
+    const right = b as Record<string, unknown>;
+    return left.length === Object.keys(right).length &&
+        left.every(([key, value]) => Object.hasOwn(right, key) && sameNode(value, right[key]));
 }
 
 /** The type's wire encoding: canonical, so equal encodings are equal types. */

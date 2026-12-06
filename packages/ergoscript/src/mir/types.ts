@@ -108,6 +108,16 @@ export const NOTYPE_JVM: SType = Object.freeze({ tag: 'SAny' })
  * per object (`eval/_box-id.ts`), so embedders must not mutate ErgoBox fields
  * post-construction.
  */
+/** A decoded register or context variable. */
+export interface EvaluatedValueEntry {
+  tpe: SType
+  value: SValue
+  /** Retained node for values that are evaluated on access. */
+  expr?: Expr
+  /** Wire representation for caller-built legacy register entries. */
+  opaqueBytes?: Uint8Array
+}
+
 export interface ErgoBox {
   /** nanoErg value (Rust `BoxValue`, a u64 wrapper). */
   value: bigint
@@ -117,30 +127,8 @@ export interface ErgoBox {
    * `reencodeTreeBytes(ergoTreeBytes)` (`wire/box-tree.ts`).
    */
   ergoTreeBytes: Uint8Array
-  /**
-   * Non-mandatory registers R4..R9. Sparse: a missing register key yields
-   * `undefined`. Each entry carries the per-register `SType` alongside the
-   * `SValue`, matching sigma-rust's `NonMandatoryRegisters` which stores
-   * `Constant<'static>` (i.e. `{ tpe: SType, v: Value }`). Required by
-   * `ExtractRegisterAs`'s type-assertion: without the stored `tpe`, the type
-   * cannot be reliably recovered for edge cases (empty `Coll`, `None`
-   * `Option`) where the `SValue.kind` alone is ambiguous.
-   *
-   * `opaqueBytes` is set when the register was originally serialized as a
-   * Tuple Expr (OP_TUPLE = 0x86 = 134) on the wire rather than as a plain
-   * Constant. Sigma-rust's `RegisterValue` has two parsed variants:
-   * `Parsed(Constant)` (vast majority) and `ParsedTupleExpr(EvaluatedTuple)`
-   * (rare — the boxes use a Tuple Expr whose items are themselves Constants
-   * or nested Tuples). For byte-roundtrip parity, when a register parses as
-   * a Tuple Expr we (a) convert it into the equivalent STuple/Tup Constant
-   * for runtime consumption, and (b) preserve the original wire bytes here
-   * so the serializer can emit the Tuple-Expr form (NOT the STuple-Constant
-   * form, which uses a different SType byte and value layout).
-   */
-  registers: Record<
-    number,
-    { tpe: SType; value: SValue; opaqueBytes?: Uint8Array } | undefined
-  >
+  /** Non-mandatory registers R4 through R9, keyed by register id. */
+  registers: Record<number, EvaluatedValueEntry | undefined>
   /** Secondary tokens (id is 32-byte token-id, amount is u64 packed as bigint). */
   tokens: { id: Uint8Array; amount: bigint }[]
   /** Block height at which the box was created (Rust `u32`). */
@@ -303,7 +291,7 @@ export interface ContextExtension {
    * which is empty on a Map) and MUST NOT re-sort on serialize. See
    * `docs/specs/2026-06-16-context-extension-order-preservation.md`.
    */
-  values: GlobalMap<number, { tpe: SType; value: SValue }>
+  values: GlobalMap<number, EvaluatedValueEntry>
 }
 
 // ---------------------------------------------------------------------------

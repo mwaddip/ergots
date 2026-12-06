@@ -1170,6 +1170,7 @@ export type EvalErrorCode =
    * this one code: the spend is refused.
    */
   | 'coll-class-cast'
+  | 'evaluated-value-item-not-evaluated'
   /**
    * An array store a collection operation refuses: a primitive array handed
    * an item of another class, or a reference array of one class handed an

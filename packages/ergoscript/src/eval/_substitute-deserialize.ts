@@ -38,6 +38,7 @@ import { EvalError } from './eval-context'
 import { ByteReader } from '@ergots/scorex'
 import { knownActivatedVersion } from './_activated-version'
 import { parseExpr } from '../wire/parse'
+import { parsedHasDeserialize } from '../wire/_deserialize-flags'
 import { checkBuild } from '../wire/check-build'
 import { isJvmClassCast } from '../wire/jvm-exceptions'
 import {
@@ -73,7 +74,7 @@ export const SUBSTITUTION_JIT_COST_PER_BYTE = 20
 // ---------------------------------------------------------------------------
 
 export function treeHasDeserialize(tree: ParsedErgoTree): boolean {
-  return hasDeserializeWalk(tree.body)
+  return parsedHasDeserialize.get(tree) ?? hasDeserializeWalk(tree.body)
 }
 
 /**
@@ -238,8 +239,15 @@ function substituteDeserializeRegister(e: DeserializeRegister, ctx: EvalContext,
   }
   const entry = getRegisterEntry(ctx.selfBox, e.reg)
   if (entry !== undefined) {
+    let value: SValue
+    try {
+      value = entry.value
+    } catch (err) {
+      if (err instanceof EvalError && err.code === 'coll-class-cast') return e
+      throw err
+    }
     if (!isCollByte(entry.tpe)) return e
-    const bytes = collByteToUint8Array(entry.value, 'DeserializeRegister', 'deserialize-input-not-byte-array')
+    const bytes = collByteToUint8Array(value, 'DeserializeRegister', 'deserialize-input-not-byte-array')
     const decoded = decodeScript(bytes, 'DeserializeRegister', v, knownActivatedVersion(ctx), chargeDecodes ? ctx : undefined)
     if (decoded === undefined) return e
     if (!scriptTypeEquals(decoded.tpe, e.tpe)) {
