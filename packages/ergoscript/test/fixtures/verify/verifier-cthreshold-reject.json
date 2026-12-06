@@ -23,7 +23,7 @@
       },
       "message_hex": "626173656c696e652d6374",
       "signature_hex": "51e00977d66766e2bd44e1ef03ee02557d859c62dbc3af6f49e6755327d3",
-      "expected_outcome": "truncated-signature"
+      "expected_outcome": "returns-false"
     },
     {
       "name": "ct-truncated-scalars",

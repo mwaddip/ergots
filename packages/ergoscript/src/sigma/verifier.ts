@@ -72,6 +72,9 @@ import {
 } from '../crypto/secp256k1'
 import { Gf2_192Element, Gf2_192Poly } from '../crypto/gf2_192'
 
+/** JVM `safeNewArray` cap (`sigma/util/package.scala:7-21`, `SigSerializer.scala:213,226`). */
+const MAX_CONJECTURE_CHILDREN = 100_000
+
 function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
@@ -244,6 +247,11 @@ function parseCheckedTree(
       // challenges are written to or read from the proof. Empty Cand is valid
       // in JVM SigmaBoolean.scala:149 and SigSerializer.scala:210-217 (zero
       // child reads, verified purely by Fiat-Shamir root challenge match).
+      // JVM safeNewArray rejects nChildren > 100,000 (SigSerializer.scala:213),
+      // which Interpreter.verifySignature catches as `false`.
+      if (sb.items.length > MAX_CONJECTURE_CHILDREN) {
+        return null
+      }
       const children: CheckedTree[] = []
       for (const child of sb.items) {
         const checked = parseCheckedTree(child, challenge, reader)
@@ -260,8 +268,9 @@ function parseCheckedTree(
       // SigSerializer.scala:228-234 indexes or.children(-1), throwing
       // IndexOutOfBoundsException which Interpreter.verifySignature catches
       // and turns into `false` (Interpreter.scala:462-482).
+      // JVM safeNewArray also rejects nChildren > 100,000 (SigSerializer.scala:226).
       const n = sb.items.length
-      if (n < 1) {
+      if (n < 1 || n > MAX_CONJECTURE_CHILDREN) {
         return null
       }
       const children: CheckedTree[] = []
@@ -308,11 +317,17 @@ function parseCheckedTree(
         )
       }
       const coefficientBytesLen = (n - k) * CHALLENGE_BYTES
-      // readBytes throws VerifyError('truncated-signature') on underrun; let
-      // that propagate as the typed error.
-      const polyBytes = reader.readBytes(coefficientBytesLen)
+      // JVM SigSerializer.scala:156-163,247-253 reads up to (n-k)*24 bytes via
+      // getBytesUnsafe, and GF2_192_Poly.scala:50-58 sets deg = length / 24,
+      // ignoring any trailing partial 24-byte coefficient while keeping the
+      // reader cursor at the end of the consumed slice.
+      const rawPolyBytes = reader.readBytesUpTo(coefficientBytesLen)
+      const wholeCoeffBytes = rawPolyBytes.length - (rawPolyBytes.length % CHALLENGE_BYTES)
       const constant = Gf2_192Element.fromBytes(challenge)
-      const polynomial = Gf2_192Poly.fromCoefficientsAndConstant(polyBytes, constant)
+      const polynomial = Gf2_192Poly.fromCoefficientsAndConstant(
+        rawPolyBytes.subarray(0, wholeCoeffBytes),
+        constant,
+      )
       const children: CheckedTree[] = []
       for (let i = 0; i < n; i++) {
         const oneBasedIndex = i + 1

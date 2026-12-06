@@ -65,16 +65,34 @@ export class ProofBytesReader {
   /**
    * Read the next `n` bytes and return a defensive copy.
    *
-   * Used by the Cthreshold verifier walk to read the `(n-k)*24`
-   * polynomial bytes inline in the proof stream.
-   *
    * Throws `'truncated-signature'` on underrun.
    */
   readBytes(n: number): Uint8Array {
     return this.readN(n)
   }
 
+  /**
+   * Read up to `n` bytes (returning fewer when fewer remain) and advance
+   * the cursor past the bytes read, returning a defensive copy.
+   *
+   * Mirrors JVM `CoreByteReader.getBytesUnsafe` and
+   * `SigSerializer.readBytesChecked` (`CoreByteReader.scala:94-98`,
+   * `SigSerializer.scala:156-163`, sigma-state 6.0.7).
+   */
+  readBytesUpTo(n: number): Uint8Array {
+    if (!Number.isInteger(n) || n < 0) {
+      throw new RangeError(`readBytesUpTo: expected non-negative integer, got ${n}`)
+    }
+    const count = Math.min(n, this.remaining())
+    const slice = this.bytes.slice(this.pos, this.pos + count)
+    this.pos += count
+    return slice
+  }
+
   private readN(n: number): Uint8Array {
+    if (!Number.isInteger(n) || n < 0) {
+      throw new RangeError(`readBytes: expected non-negative integer, got ${n}`)
+    }
     if (this.remaining() < n) {
       throw new VerifyError(
         `truncated-signature: needed ${n} bytes, have ${this.remaining()}`,

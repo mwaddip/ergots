@@ -153,13 +153,10 @@ export class FsByteBuilder {
   }
 
   /**
-   * Append a 2-byte signed big-endian integer (`put_i16_be_bytes` in
-   * sigma-rust). Caller is responsible for ensuring `value` fits in i16
-   * (range -32768..32767); we mask to 16 bits and let bit-15 be the sign,
-   * mirroring the wrapping semantics of Rust's `as i16` cast.
-   *
-   * In practice all callers pass non-negative child counts; this helper
-   * accepts the i16 range to stay faithful to the source's signed type.
+   * Append a 2-byte big-endian signed short (`w.putShortBytes(value.toShort)`
+   * in JVM `UnprovenTree.scala:262,264,279-280`, sigma-state 6.0.7). Masks to
+   * the low 16 bits (`value & 0xffff`), so counts in 32768..65535 (and up to
+   * `MaxArrayLength = 100000`) wrap to negative big-endian 16-bit values.
    */
   appendI16Be(value: number): void {
     const masked = value & 0xffff
@@ -216,16 +213,15 @@ export function writeFiatShamirLeaf(
  *
  * The caller is responsible for serializing each child afterward (recursively).
  *
- * Sigma-rust source: `fiat_shamir.rs:174-201`.
+ * JVM FiatShamirTree.toBytes narrows `children.length.toShort` before calling
+ * `putShortBytes` (`UnprovenTree.scala:279-280`, sigma-state 6.0.7), so counts
+ * in 32768..65535 wrap to negative big-endian 16-bit values.
  */
 export function writeFiatShamirInternalHeader(
   builder: FsByteBuilder,
   conjectureType: typeof FS_CONJ_AND | typeof FS_CONJ_OR,
   childCount: number,
 ): void {
-  if (childCount > I16_MAX) {
-    throw new Error(`writeFiatShamirInternalHeader: childCount ${childCount} exceeds i16 range`)
-  }
   builder.appendByte(FS_INTERNAL_NODE_PREFIX)
   builder.appendByte(conjectureType)
   builder.appendI16Be(childCount)
@@ -237,7 +233,8 @@ export function writeFiatShamirInternalHeader(
  *
  *   INTERNAL_NODE_PREFIX(0) | CONJ_THRESHOLD(2) | put_u8(k) | put_i16_be(child_count)
  *
- * Sigma-rust source: `fiat_shamir.rs:180-187, 197`.
+ * JVM FiatShamirTree.toBytes writes `k.toByte` and `children.length.toShort`
+ * (`UnprovenTree.scala:275-280`, sigma-state 6.0.7).
  */
 export function writeFiatShamirThresholdHeader(
   builder: FsByteBuilder,
@@ -246,9 +243,6 @@ export function writeFiatShamirThresholdHeader(
 ): void {
   if (k < 0 || k > U8_MAX) {
     throw new Error(`writeFiatShamirThresholdHeader: k=${k} out of u8 range`)
-  }
-  if (childCount > I16_MAX) {
-    throw new Error(`writeFiatShamirThresholdHeader: childCount ${childCount} exceeds i16 range`)
   }
   builder.appendByte(FS_INTERNAL_NODE_PREFIX)
   builder.appendByte(FS_CONJ_THRESHOLD)

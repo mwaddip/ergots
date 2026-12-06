@@ -60,10 +60,10 @@ export type VerifyErrorCode =
   // at `wscalar.rs:60-67`). Reserved for a future slice that wants to surface
   // raw-bytes-≥-n as a typed throw per Decision #6 in the design spec.
   | 'scalar-out-of-range'
-  // 'cthreshold-polynomial-bytes-mismatch' fires when the tree shape implies
-  // (n-k)*24 polynomial bytes but the buffer is shorter, or when the tree shape
-  // implies a negative coefficient count (k > n). Thrown by the Cthreshold parse
-  // path in `verifier.ts::parseCheckedTree`.
+  // 'cthreshold-polynomial-bytes-mismatch' fires on a hand-constructed Cthreshold
+  // whose tree shape violates k <= n <= 255 (k > n or n > 255). Short polynomial
+  // coefficient buffers follow JVM SigSerializer.readBytesChecked and do not throw
+  // this code. Thrown by the Cthreshold parse path in `verifier.ts::parseCheckedTree`.
   | 'cthreshold-polynomial-bytes-mismatch'
   // RESERVED — see header comments. Not thrown by 2g-combinators today but
   // declared so future strict-check passes have a typed surface.
