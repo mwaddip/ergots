@@ -646,6 +646,8 @@ The data reader at a `STuple` type reads each item by its type and returns a `Co
 
 `Global.serialize`'s static-type arm takes the type from the call, not from the value: the JVM's `SAny` refuses at the catch-all (`CoreDataSerializer.scala:89-91`, `CheckSerializableTypeCode` + `SerializerException`), and a tuple type writes through this rule.
 
+At a static `Coll[Byte]` or `Coll[Boolean]`, `serializeSValue` writes the length, then `castSerializedCollArray` requires the backing array class for the specialized payload, even when the collection is empty. A different array class yields `SValueSerializeError('type-value-mismatch')` (`CoreDataSerializer.scala:57-62`, `CollsOverArrays.scala:11-17,299`, sigma-state 6.0.7). Other collection types write items recursively by their static element type (`CoreDataSerializer.scala:63-68`).
+
 ### `AvlTreeData` value layout
 
 The wire format mirrors sigma-rust `ergotree-ir/src/mir/avl_tree_data.rs:71-90`:

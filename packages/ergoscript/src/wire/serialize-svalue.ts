@@ -20,6 +20,7 @@
 import type { ErgoBox, SType, SValue } from '../mir/types'
 import { SANY_JVM } from '../mir/types'
 import { ByteWriter, serializeHeader } from '@ergots/scorex'
+import { castArray, CollClassCast, type CollValue } from '../coll'
 import { serializeSType } from './serialize-stype'
 import { serializeSigmaBoolean } from './sigma-boolean'
 import { reencodeTreeBytes } from './box-tree'
@@ -32,6 +33,28 @@ export class SValueSerializeError extends Error {
   ) {
     super(message)
     this.name = 'SValueSerializeError'
+  }
+}
+
+/** The collection count at CoreDataSerializer.scala:57 (sigma-state 6.0.7). */
+export function checkSerializedCollLength(length: number): void {
+  if (length > 0xffff) {
+    throw new SValueSerializeError(
+      `SColl length ${length} exceeds u16 bound`,
+      'coll-length-out-of-range'
+    )
+  }
+}
+
+/** The primitive toArray casts at CoreDataSerializer.scala:59-62 (sigma-state 6.0.7). */
+export function castSerializedCollArray(v: CollValue, array: 'byte' | 'boolean'): SValue[] {
+  try {
+    return castArray(v, array, 'serialize')
+  } catch (e) {
+    if (e instanceof CollClassCast) {
+      throw new SValueSerializeError(e.message, 'type-value-mismatch')
+    }
+    throw e
   }
 }
 
@@ -321,22 +344,15 @@ export function serializeSValue(t: SType, v: SValue, treeVersion: number, w: Byt
         )
       }
       assertKind(t, v, 'Coll')
-      // sigma-rust caps SColl length at u16 via `put_usize_as_u16_unwrapped`
-      // (which panics on overflow). We throw a typed error instead.
-      if (v.items.length > 0xffff) {
-        throw new SValueSerializeError(
-          `SColl length ${v.items.length} exceeds u16 bound`,
-          'coll-length-out-of-range'
-        )
-      }
+      checkSerializedCollLength(v.items.length)
       w.writeVlqU(v.items.length)
 
-      // SColl[SByte] is the NativeColl optimization: raw bytes, NOT
-      // individually VLQ-encoded.
+      // CoreDataSerializer.scala:61-62 writes the primitive byte array as raw bytes.
       if (t.elem.tag === 'SByte') {
-        const raw = new Uint8Array(v.items.length)
-        for (let i = 0; i < v.items.length; i++) {
-          const item = v.items[i]!
+        const items = castSerializedCollArray(v, 'byte')
+        const raw = new Uint8Array(items.length)
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]!
           if (item.kind !== 'Byte') {
             throw new SValueSerializeError(
               `SColl[SByte] expects Byte items, got ${item.kind} at index ${i}`,
@@ -349,13 +365,13 @@ export function serializeSValue(t: SType, v: SValue, treeVersion: number, w: Byt
         return
       }
 
-      // SColl[SBoolean]: LSB-first bit-packed. ceil(n/8) bytes, trailing
-      // bits zero-padded.
+      // CoreDataSerializer.scala:59-60 writes the primitive Boolean array as packed bits.
       if (t.elem.tag === 'SBoolean') {
-        const byteLen = Math.ceil(v.items.length / 8)
+        const items = castSerializedCollArray(v, 'boolean')
+        const byteLen = Math.ceil(items.length / 8)
         const raw = new Uint8Array(byteLen)
-        for (let i = 0; i < v.items.length; i++) {
-          const item = v.items[i]!
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i]!
           if (item.kind !== 'Boolean') {
             throw new SValueSerializeError(
               `SColl[SBoolean] expects Boolean items, got ${item.kind} at index ${i}`,
