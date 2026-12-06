@@ -9,9 +9,10 @@ Per-project instructions for Claude. Read these alongside the user's global `~/p
    - `facts/nipopow.md` — `@ergots/nipopow` interface
    - `facts/ergoscript.md` — `@ergots/ergoscript` meta hub (cross-cutting guarantees + lookup table forwarding to per-slice files)
    - `facts/ergoscript-wire.md` — wire format slice (`parseTree`, `serializeTree`, address helpers, `ErgoTree` types, wire-layer error classes)
-   - `facts/ergoscript-eval.md` — evaluator slice (`evaluate`, `evaluateWith`, `makeContext`, `EvalError` 43 codes, `SValue`/`SType`/`Expr` discriminated unions, method-handler registry, eval arm coverage 52/~70)
-   - `facts/ergoscript-sigma.md` — sigma-protocol verifier slice (`verifySignature`, `SigmaBoolean` 6-variant union, `VerifyError` 8 codes)
-   - `facts/avltree.md` — `@ergots/avltree` interface (verifier surface + Operation variants + Source Mapping table to ergo_avltree_rust)
+   - `facts/ergoscript-eval.md`: evaluator slice (`evaluate`, `evaluateWith`, `reduceWith`, `makeContext`, `EvalError` 91 codes, `SValue`/`SType`/`Expr` discriminated unions, method-handler registry, 71 of 71 implementable `Expr` arms)
+   - `facts/ergoscript-sigma.md`: sigma-protocol verifier slice (`verifySignature`, `SigmaBoolean` 6-variant union, `VerifyError` 9 codes)
+   - `facts/avltree.md`: `@ergots/avltree` interface (verifier surface, prover surface, storage codec, extension hooks, and `Operation` variants)
+   - `facts/transaction.md`: `@ergots/transaction` interface (wire codec, `VersionContext`, block transactions, stateless and stateful validation)
 2. **`docs/specs/`** — design specs (the *why* and *how-we-chose*; rationale, validation strategy, risks). Current:
    - `2026-05-12-nipopow-proof-verifier-design.md` — `@ergots/nipopow` v1 design
    - `2026-05-13-no-gossip-decision.md` — why phase 2 is not a gossip layer; new phase plan
@@ -26,17 +27,18 @@ If `SESSION_CONTEXT.md` and `PLAN.md` disagree, `SESSION_CONTEXT.md` is more cur
 - Repo name `ergots` is intentional. Pattern follows the user's `frots` repo (pure-TS port of an audited Rust crate, validated byte-for-byte).
 - Goal: a pure-TypeScript, browser-compatible implementation of Ergo NiPoPoW (Non-Interactive Proofs of Proof-of-Work).
 - Structure: multi-package monorepo under npm workspaces. Naming convention `@ergots/*`.
-- Packages planned (updated 2026-05-13 after gossip-rejection brainstorm; phase 2a complete 2026-05-14):
-  - `@ergots/nipopow` — NiPoPoW proof parser + verifier + P2P envelope codec. ✅ v1 complete; v0.2.0 (247 tests). **Published to npm as `@ergots/nipopow@0.2.0`** (public, `ergots` org, 2026-06-02), superseding the pre-rename `@mwaddip/ergots-proof@0.1.0`. Its shared dep `@ergots/scorex@0.1.0` is published too.
-  - `@ergots/ergoscript` — TS ErgoTree parser + serializer, validated byte-for-byte against `sigma-rust`'s `ergotree-ir` crate (branch `integration/ergots`). Standalone-useful (tooling, simulators, DApp frontends) as well as a dependency of the next package. ✅ **Phase 2a complete (1074 tests, full ~63 MIR variant wire-format surface, mutation testing).** **Published to npm as `@ergots/ergoscript@0.2.0`** (public, `ergots` org, 2026-06-02; its `@ergots/avltree@0.2.0` dep too — all four `@ergots/*` packages went out together). See `facts/ergoscript.md` for the boundary contract meta + lookup table (with per-slice files `facts/ergoscript-{wire,eval,sigma}.md`). Next phase 2b adds the type system + constant evaluation; phase 2g adds sigma protocol (then `@noble/curves` becomes a runtime dep — not in 2a).
-  - Wallet / transaction-broadcaster (naming TBD) — future. Browser bootstraps state from a verified proof, locally verifies a user-constructed transaction using `@ergots/ergoscript`, broadcasts via any conformant Ergo node. HTTP-client / data-fetching layer is internal, not a separate package.
-  - **Considered and rejected:** `@ergots/gossip` (WebSocket "gossip" layer for browser/Node peer discovery). See `docs/specs/2026-05-13-no-gossip-decision.md`. Browsers cannot peer (no inbound, no raw TCP); existing node REST endpoints cover what's needed; any future TS full-node would speak JVM-P2P directly.
+- Published packages (five `@ergots/*` workspaces on npm):
+  - `@ergots/scorex` (`0.3.0`): Scorex wire codec (`ByteReader`, `ByteWriter`, VLQ and ZigZag-VLQ), block-header types (`Header`, `AutolykosSolution`), Autolykos v2 PoW verifier (`verifyAutolykosV2`, `decodeCompactBits`), and `activatedVersion` reader support.
+  - `@ergots/avltree` (`0.7.0`): batch AVL+ authenticated-tree verifier (`verifyAvlBatch`, `verifyAvlBatchPartial`, `verifyAvlLookup`, `BatchAVLVerifier`), prover (`BatchAVLProver`, `PersistentBatchAVLProver`, `VersionedAVLStorage`), node storage codec, and `VerifierCore` extension surface.
+  - `@ergots/nipopow` (`0.4.0`): NiPoPoW proof parser, serializer, verifier, comparator, prover (`prove`, `proveWithReader`), continuous-mode difficulty-header checks, and P2P envelope codec.
+  - `@ergots/ergoscript` (`0.5.0`): ErgoTree parser, serializer, evaluator (91 `EvalError` codes, 71 of 71 implementable `Expr` arms), and sigma-protocol verifier (`verifySignature`, 9 `VerifyError` codes). See `facts/ergoscript.md` and `facts/ergoscript-{wire,eval,sigma}.md`.
+  - `@ergots/transaction` (`0.1.0`): Ergo transaction and block-transactions wire codec (`parseTransaction`, `serializeTransaction`, `signingMessage`, `transactionId`, `blockVersionContext`, `unconfirmedVersionContext`) plus stateless and stateful validation (`validateStateless`, `validateStateful`).
 - Reference implementations:
   - `~/projects/ergo-node-rust/chain/src/nipopow_proof.rs` — `build_nipopow_proof`, `verify_nipopow_proof_bytes`, `compare_nipopow_proof_bytes`
   - `~/projects/ergo-node-rust/src/nipopow_serve.rs` — P2P envelope (codes 90/91) parsing
   - `~/projects/ergo-node-rust/facts/nipopow.md` — wire format contract
   - `ergo-nipopow` crate in sigma-rust (consumed by `ergo-node-rust`) — `NipopowAlgos`, `NipopowProof`, `PoPowHeader`, `NipopowProofSerializer`
-- Runtime dependency baseline: `@noble/hashes` 2.x. No `@noble/curves` in the verifier package (the miner public key is consumed as raw bytes feeding Autolykos v2 hashes, not curve-multiplied on the verify path).
+- Runtime dependency baseline: `@noble/hashes` across packages, and `@noble/curves` in `@ergots/ergoscript` for secp256k1 sigma-protocol verification. `@ergots/nipopow` uses `@noble/hashes` alone (miner public keys feed Autolykos v2 hashes as raw bytes).
 - Validation strategy: a Rust `fixture-gen/` crate at repo root regenerates JSON+binary fixtures from `ergo-nipopow` directly. TS tests assert byte-for-byte equality at every layer.
 
 ## Verification commands (per OVERRIDES rule #6, always run before claiming done)
@@ -69,15 +71,15 @@ inside a package silently scopes it to that package — a plausible-looking coun
 (a few hundred instead of several thousand) with no warning.
 
 Note the two root-level commands measure DIFFERENT scopes: `npm test` delegates
-to workspace scripts (packages/* and santa), while a bare `npx vitest run` at the
-repo root has no root config and default-globs the whole repo — additionally
-picking up `tools/mainnet-validate/harness/test/` (~194 tests, including the
-one standing skip). It also loads `santa/test/harness/*.spec.ts`: two of those
-read a SANTA checkout and fail at load unless `SANTA_DIR` names one (the workspace's
-own config leaves them out when it is unset). The session ledgers' gate figures (e.g. "7461 passed + 1
-skipped") come from the bare root run, the superset; comparing them against
-`npm test` output will show a ~194-test "discrepancy" that is scope, not
-staleness (this misled a reviewer on 2026-08-03).
+to workspace scripts (`packages/*` and `santa`), while a bare `npx vitest run` at
+the repo root has no root config and default-globs the whole repo, additionally
+picking up `tools/mainnet-validate/harness/test/` (~210 tests, including one
+standing skip). It also loads `santa/test/harness/*.spec.ts`: two of those read a
+SANTA checkout and fail at load unless `SANTA_DIR` names one (the workspace's own
+config leaves them out when it is unset). A bare root run therefore reports a
+superset of `npm test` (over 23,500 workspace package tests plus the ~210 harness
+tests); the difference between the two totals reflects test scope rather than
+staleness.
 
 If `cargo run` produces a diff against committed fixtures, **stop and investigate** — that's a determinism regression and the entire byte-equality testing strategy depends on stability.
 
