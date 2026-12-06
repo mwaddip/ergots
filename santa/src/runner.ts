@@ -232,10 +232,10 @@ function runEntryInner(schema: string, e: Entry, readExt: ExtensionReader, onCon
   try {
   if (schema === 'santa-eval/v2') {
     if (!e.input) throw new Error(`missing input in v2 entry '${e.name}'`)
-    const { value, tpe } = extensionBinding(e.input, treeVersion, e.version.activated, readExt)
+    const entry = extensionBinding(e.input, treeVersion, e.version.activated, readExt)
     // ConstPlaceholder resolution needs the tree's segregated constants; evaluateWith
     // (unlike evaluate) does NOT auto-populate them — pass explicitly.
-    ctx = makeContext({ ...ctxBase, extension: { values: { 1: { tpe, value } } } })
+    ctx = makeContext({ ...ctxBase, extension: { values: new Map([[1, entry]]) } })
   } else if (schema === 'santa-eval/v3') {
     if (!e.inputs) throw new Error(`missing inputs in v3 entry '${e.name}'`)
     const inputExtensions = e.inputs.map((inp) => decodeExtension(inp.extension, treeVersion, e.version.activated, readExt))
@@ -245,14 +245,14 @@ function runEntryInner(schema: string, e: Entry, readExt: ExtensionReader, onCon
   } else if (schema === 'santa-eval/v4') {
     if (!e.input) throw new Error(`missing input in v4 entry '${e.name}'`)
     if (!e.selfRegisters) throw new Error(`missing selfRegisters in v4 entry '${e.name}'`)
-    const { value, tpe } = extensionBinding(e.input, treeVersion, e.version.activated, readExt)
+    const entry = extensionBinding(e.input, treeVersion, e.version.activated, readExt)
     // v4 replaces selfBox with the register-carrying variant; inputs[0] must track it
     const selfBoxWithRegs = dummySelfBox(e.selfRegisters, treeBytes, treeVersion, e.version.activated)
     ctx = makeContext({
       ...ctxBase,
       selfBox: selfBoxWithRegs,
       inputs: [selfBoxWithRegs],
-      extension: { values: { 1: { tpe, value } } },
+      extension: { values: new Map([[1, entry]]) },
     })
   } else if (schema === 'santa-eval/v5') {
     if (!e.extension) throw new Error(`missing extension in v5 entry '${e.name}'`)

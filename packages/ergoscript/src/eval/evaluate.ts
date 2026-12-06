@@ -291,7 +291,10 @@ function dispatchTreeBody(tree: ParsedErgoTree, ctx: EvalContext, mode: Dispatch
  */
 function validateSelfExtension(ctx: EvalContext): void {
   if (ctx.extension === undefined) return
-  for (const entry of ctx.extension.values.values()) assertRuntimeType(entry.tpe)
+  for (const entry of ctx.extension.values.values()) {
+    assertRuntimeType(entry.tpe)
+    void entry.value
+  }
   // `ctx.extension.values` is a Map — iterate `.keys()` (numbers). NB:
   // `Object.keys(aMap)` is [], which would silently disable this guard.
   for (const k of ctx.extension.values.keys()) {

@@ -2,6 +2,7 @@ export type TxParseErrorCode =
   | 'token-table-index-out-of-range'
   | 'count-out-of-range'
   | 'extension-id-out-of-range'
+  | 'extension-unsupported-expr'
   | 'extension-v6-type'
   | 'output-tree-not-reencodable';
 export class TxParseError extends Error {

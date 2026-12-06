@@ -48,12 +48,7 @@ const COLLECTION_CLASS_RED = JSON.parse(
 const REJECTED_BY_ERGOTS: Record<string, string[]> = {
   // Residual 7 (facts/ergoscript-eval.md, "The Deserialize substitution"): the untyped default and the root wrap.
   'deserialize-substitution-spend.json': ['root-boolean-default-true-accept#20'],
-  // generic-producers.json: 85 entries whose SELF, another box or an extension holds an expression
-  // as a register or variable value, which ergots' readers refuse before anything else is read.
   'generic-producers.json': Object.values(COLLECTION_CLASS_RED['generic-producers.json'] ?? {}).flat().sort(),
-  // generic-producers-census.json: 127 entries whose SELF, another box or an extension holds an
-  // expression as a register or variable value, which ergots' readers refuse before anything else
-  // is read.
   'generic-producers-census.json': Object.values(COLLECTION_CLASS_RED['generic-producers-census.json'] ?? {}).flat().sort(),
   // group-node-static-type.json: 12 accepts whose script hands a non-pair tuple value where a
   // collection is wanted; ergots refuses, the JVM holds the tuple as Coll[Any].
@@ -89,14 +84,10 @@ describe('validateStateful returns the JVM\'s cost (SANTA transaction tier)', ()
       'storage-rent-mixed-inputs.json',
       'storage-rent-recreation.json',
     ]);
-    // 30 arbitrary + 16 generic-producers accepts ergots grades + 128 patch-array-class
-    // accepts ergots grades + 0 generic-producers-census accepts (every one holds an
-    // expression ergots refuses) + 36 group-node-static-type accepts + 5 non-pair-tuple-spend
-    // accepts + 21 small-tuples accepts = 236. A tuple of another arity than two is a
-    // `Coll[Any]` (`CoreDataSerializer.scala:139-144`), so a spend that hands such a value
-    // where a collection is wanted grades at its collection op's cost: 12
-    // group-node-static-type and 4 non-pair-tuple-spend entries are in that set.
-    expect(graded.length).toBe(236);
+    // 30 arbitrary + 101 generic-producers accepts + 128 patch-array-class accepts +
+    // 127 generic-producers-census accepts + 36 group-node-static-type accepts +
+    // 5 non-pair-tuple-spend accepts + 21 small-tuples accepts = 448.
+    expect(graded.length).toBe(448);
     for (const [file, names] of Object.entries(REJECTED_BY_ERGOTS)) {
       const valid = TX_FILES.find((f) => f.file === file)!.entries.filter((e) => e.expected.valid).map((e) => e.name);
       expect(names.filter((n) => !valid.includes(n))).toEqual([]);

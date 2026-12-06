@@ -51,6 +51,7 @@ export const TX_IO_MAX = 0x7fff;
  */
 const U16_MAX = 0xffff;
 export const MAX_DISTINCT_TOKENS = U16_MAX * 255;
+export const parsedTxTreeVersion = new WeakMap<ErgoLikeTransaction, number>();
 
 /**
  * Write the full transaction envelope into `w`. When `includeProofs` is true the
@@ -70,6 +71,7 @@ export function writeEnvelope(
   w: ByteWriter,
   includeProofs: boolean,
 ): void {
+  const treeVersion = parsedTxTreeVersion.get(tx) ?? 1;
   // inputs -- JVM putUShort allows up to 0xFFFF; stateless validation enforces <= 32767.
   if (tx.inputs.length < 1 || tx.inputs.length > U16_MAX) {
     throw new TxParseError(
@@ -80,14 +82,14 @@ export function writeEnvelope(
   w.writeVlqU(tx.inputs.length);
   for (const i of tx.inputs) {
     if (includeProofs) {
-      serializeInput(i, w);
+      serializeInput(i, w, treeVersion);
     } else {
       // input_to_sign: box_id + (proof = Empty) + extension. The empty proof
       // still serializes as a VLQ length of 0 (Input::sigma_serialize writes
       // `proof.sigma_serialize`, and ProofBytes::Empty emits put_usize_as_u32(0)).
       w.writeBytes(i.boxId);
       w.writeVlqU(0);
-      serializeContextExtension(i.spendingProof.contextExtension, w);
+      serializeContextExtension(i.spendingProof.contextExtension, w, treeVersion);
     }
   }
 
@@ -131,5 +133,5 @@ export function writeEnvelope(
     );
   }
   w.writeVlqU(tx.outputCandidates.length);
-  for (const o of tx.outputCandidates) serializeBoxCandidate(o, idToIndex, w);
+  for (const o of tx.outputCandidates) serializeBoxCandidate(o, idToIndex, w, treeVersion);
 }

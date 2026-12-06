@@ -1,4 +1,4 @@
-import type { SType, SValue, ContextExtension, ErgoBox, PreHeader } from '@ergots/ergoscript';
+import type { SType, SValue, ContextExtension, ErgoBox, EvaluatedValueEntry, PreHeader } from '@ergots/ergoscript';
 import type { Header } from '@ergots/scorex';
 
 export interface SpendingProof {
@@ -19,7 +19,7 @@ export interface ErgoBoxCandidate {
   ergoTreeBytes: Uint8Array;
   creationHeight: number;   // u32, must be <= 2^31-1 (validated later)
   tokens: { id: Uint8Array; amount: bigint }[];
-  registers: Record<number, { tpe: SType; value: SValue; opaqueBytes?: Uint8Array }>;
+  registers: Record<number, EvaluatedValueEntry>;
 }
 export interface ErgoLikeTransaction {
   inputs: Input[];

@@ -54,7 +54,7 @@ import { MAP_SIGNATURE, canSpecializeMapper, evalStaticExprType } from './_eval-
 import { evalExpr } from './eval'
 import { assertCheckedNode } from './_check-type'
 import { boxBytesOf, boxIdOf } from './_box-id'
-import { serializeBoxBytesWithoutRef } from '../wire/ergo-box-bytes'
+import { boxBytesWithoutRefOf } from '../wire/ergo-box-bytes'
 import { STypeSerializeError } from '../wire/serialize-stype'
 import { sValueEquals } from './bin-op/relation'
 import { decodePoint, pointAdd, pointNegate, encodePoint, expPoint } from '../crypto/secp256k1'
@@ -395,7 +395,7 @@ function registerHandlers(): void {
     // ALWAYS canonical re-serialization (no retained candidate slice JVM-side).
     // Specialised — `CBox.scala:26` `Colls.fromArray(ebox.bytesWithNoRef)` under `Byte`.
     try {
-      return byteColl(serializeBoxBytesWithoutRef(obj.value), true)
+      return byteColl(boxBytesWithoutRefOf(obj.value, ctx.treeVersion ?? 0), true)
     } catch (e) {
       if (e instanceof STypeSerializeError) {
         throw new EvalError(`SBox.bytesWithoutRef serialization failed: ${e.message}`, 'serialize-failed', { cause: e })

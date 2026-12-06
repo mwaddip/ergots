@@ -309,6 +309,11 @@ export function serializeExpr(e: Expr, w: ByteWriter, treeVersion: number): void
       serializeBoolToSigmaProp(e, w, treeVersion)
       return
     case 'Upcast':
+      // ValueSerializer.scala:157-169 leaves a constant input unwrapped before V3.
+      if (treeVersion < 3 && e.input.tag === 'Const') {
+        serializeConst(e.input, treeVersion, w)
+        return
+      }
       w.writeU8(OP.OP_UPCAST)
       serializeUpcast(e, w, treeVersion)
       return

@@ -13,8 +13,9 @@
  * does not degrade.
  */
 import { describe, it, expect } from 'vitest'
-import { ReaderError } from '@ergots/scorex'
+import { ByteWriter, ReaderError } from '@ergots/scorex'
 import { parseTree } from '../../src/wire/ergo-tree'
+import { serializeExpr } from '../../src/wire/serialize'
 import { ExprParseError } from '../../src/wire/errors'
 import { checkBuild } from '../../src/wire/check-build'
 import {
@@ -54,6 +55,23 @@ function parseBox(b: Uint8Array): Outcome {
 /** The tree's bytes, checked against the bytes the probe case was given. */
 function probed(name: string, body: Expr, header: number, probedHex: string): Uint8Array {
   const b = treeBytes(body, header)
+  expect(hex(b), `${name}: the probed bytes`).toBe(probedHex)
+  return b
+}
+
+/**
+ * Raw v0 tree bytes for an explicit Upcast(Const) probe case. Pre-v3 serializeExpr strips
+ * Upcast(Const) (ValueSerializer.scala:157-169), so encode the body at v3 and wrap with the v0 header.
+ */
+function probedRawUpcast(name: string, body: Expr, header: number, probedHex: string): Uint8Array {
+  const bodyW = new ByteWriter()
+  serializeExpr(body, bodyW, 3)
+  const bodyBytes = bodyW.toBytes()
+  const w = new ByteWriter()
+  w.writeU8(header)
+  if ((header & 0x08) !== 0) w.writeVlqU(bodyBytes.length)
+  w.writeBytes(bodyBytes)
+  const b = w.toBytes()
   expect(hex(b), `${name}: the probed bytes`).toBe(probedHex)
   return b
 }
@@ -154,7 +172,9 @@ describe('Upcast and Downcast require a numeric input (trees.scala:398, 431)', (
       for (const [position, body, header] of POSITIONS) {
         const name = `T3-${arm}-${source}-${position}`
         it(`${name}: rejects (the JVM: SerializerException from IllegalArgumentException)`, () => {
-          const b = probed(name, body, header, PROBED[name]!)
+          const b = arm === 'Upcast' && x.tag === 'Const'
+            ? probedRawUpcast(name, body, header, PROBED[name]!)
+            : probed(name, body, header, PROBED[name]!)
           expectRejected(parseBox(b), ExprParseError, 'numeric-cast-input-not-numeric')
         })
       }
@@ -164,11 +184,11 @@ describe('Upcast and Downcast require a numeric input (trees.scala:398, 431)', (
 
 describe("Upcast's target type is cast to SNumericType first (NumericCastSerializer.scala:20-24)", () => {
   it('T3-Upcast-target-bool-int-input: rejects (the JVM: ClassCastException from asNumType)', () => {
-    const b = probed('T3-Upcast-target-bool-int-input', inVal(Upcast(int(1), T.Bool)), 0x00, '00d801d6017e040201d10101')
+    const b = probedRawUpcast('T3-Upcast-target-bool-int-input', inVal(Upcast(int(1), T.Bool)), 0x00, '00d801d6017e040201d10101')
     expectRejected(parseBox(b), ExprParseError, 'numeric-cast-target-not-numeric')
   })
   it('T3-Upcast-target-bool-bool-input: the target cast comes before the input check (the JVM: ClassCastException)', () => {
-    const b = probed('T3-Upcast-target-bool-bool-input', inVal(Upcast(bool(true), T.Bool)), 0x00, '00d801d6017e010101d10101')
+    const b = probedRawUpcast('T3-Upcast-target-bool-bool-input', inVal(Upcast(bool(true), T.Bool)), 0x00, '00d801d6017e010101d10101')
     expectRejected(parseBox(b), ExprParseError, 'numeric-cast-target-not-numeric')
   })
 })
@@ -179,11 +199,11 @@ describe('a construction failure is thrown before any later byte is read (spec Â
   const order = (x: Expr): Expr => SigmaAnd(sp(EQ(Upcast(x, T.Long), long(0))), sp(EQ(SizeOf(bytes(new Array(5000).fill(7))), int(0))))
   const tail = 'd193b10e8827' + '07'.repeat(5000) + '0400'
   it('T3-order-A1: an Upcast of a Boolean rejects, and does not degrade (the JVM: SerializerException from IllegalArgumentException)', () => {
-    const b = probed('T3-order-A1', order(bool(true)), 0x08, '089a27ea02d1937e0101050500' + tail)
+    const b = probedRawUpcast('T3-order-A1', order(bool(true)), 0x08, '089a27ea02d1937e0101050500' + tail)
     expectRejected(parseBox(b), ExprParseError, 'numeric-cast-input-not-numeric')
   })
   it('T3-order-A2-control: an Upcast of an Int builds, and the window degrades the tree (the JVM: unparsed, rule 1014)', () => {
-    const b = probed('T3-order-A2-control', order(int(1)), 0x08, '089a27ea02d1937e0402050500' + tail)
+    const b = probedRawUpcast('T3-order-A2-control', order(int(1)), 0x08, '089a27ea02d1937e0402050500' + tail)
     const o = parseBox(b)
     expect(o.status).toBe('degraded')
     if (o.status === 'degraded') {

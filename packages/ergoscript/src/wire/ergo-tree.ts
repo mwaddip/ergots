@@ -36,6 +36,7 @@ import { serializeSType } from './serialize-stype'
 import { parseSValue, SValueParseError } from './parse-svalue'
 import { serializeSValue } from './serialize-svalue'
 import { parseExpr } from './parse'
+import { parsedHasDeserialize, readerHasDeserialize } from './_deserialize-flags'
 import { serializeExpr } from './serialize'
 import { ExprParseError } from './errors'
 import { SAFE_NEW_ARRAY_MAX } from './mir/_jvm-counts'
@@ -312,9 +313,15 @@ export function parseTreeFromReader(
         }
       }
     }
+    // ErgoTreeSerializer.scala:160-168 scopes the flag to the body read.
+    const savedHasDeserialize = readerHasDeserialize.get(r) ?? false
+    readerHasDeserialize.set(r, false)
     const body = parseExpr(r, constantTypes, constants, valDefTypes ?? new Map(), header.version)
+    const hasDeserialize = readerHasDeserialize.get(r) ?? false
+    readerHasDeserialize.set(r, savedHasDeserialize)
     if (opts.checkType) checkRootIsSigmaProp(body, header.version)
     const tree: ParsedErgoTree = { header, constantTypes, constants, body }
+    parsedHasDeserialize.set(tree, hasDeserialize)
     parsedByteLengths.set(tree, r.position - start)
     return tree
   } catch (err) {

@@ -1,36 +1,9 @@
-/**
- * Box canonical-bytes serializer. Mirrors sigma-rust's
- * `sigma_serialize for ErgoBox` (`chain/ergo_box.rs:201-223`) and the
- * `bytes_without_ref` variant (`chain/ergo_box.rs:195-198`).
- *
- * Wire layout:
- *   value           — VLQ u64 (BoxValue, unsigned — NOT ZigZag)
- *   ergo_tree       — the tree re-encoded, `reencodeTreeBytes(box.ergoTreeBytes)`, as the
- *                     JVM writes `serializeErgoTree(box.ergoTree)` (ErgoBoxCandidate.scala:142)
- *   creation_height — VLQ u32 (sigma-ser `put_u32`)
- *   tokens_count    — raw u8 (NOT VLQ), max 255 (the u8 wire ceiling; JVM
- *                     putUByte 0..255 assert, ErgoBoxCandidate.scala:144)
- *   per-token       — 32-byte id (raw) + VLQ u64 amount
- *   additional_regs — raw u8 count + per-register: SType bytes + SValue bytes
- *   [full only] transaction_id — 32 raw bytes
- *   [full only] index          — VLQ, the JVM's putUShort of a Short: [0, 0x7FFF]
- *                                (`writeBoxRef`, serialize-svalue.ts)
- *
- * `serializeBoxBytesWithoutRef` matches sigma-rust's `ErgoBoxCandidate`
- * serialization (body without tx_id + index). Used by `ExtractBytesWithNoRef`.
- *
- * Cross-reference: the `serialize-svalue.ts` SBox arm (`case 'SBox':`) shares
- * this implementation via `writeBoxBodyWithoutRef` to avoid byte-for-byte
- * duplication and drift risk.
- *
- * Sigma-rust refs:
- *   chain/ergo_box.rs:195-198   (bytes_without_ref)
- *   chain/ergo_box.rs:201-223   (sigma_serialize for ErgoBox)
- *   chain/ergo_box.rs:302-344   (serialize_box_with_indexed_digests)
- */
+/** Full box and candidate body serialization (ErgoBox.scala:204-212, ErgoBoxCandidate.scala:138-181). */
 
-import type { ErgoBox, SType, SValue } from '../mir/types'
+import type { ErgoBox, Expr, SType, SValue } from '../mir/types'
 import { ByteWriter } from '@ergots/scorex'
+import { childrenOf } from '../eval/_substitute-deserialize'
+import { explicitTypeArgNames } from '../mir/method-signatures'
 import { writeBoxBodyWithoutRef, writeBoxRef } from './serialize-svalue'
 import { isTypeWrittenAt, STypeSerializeError } from './serialize-stype'
 
@@ -51,14 +24,61 @@ function checkRegisterTypesWritten(box: ErgoBox, treeVersion: number): void {
     if (entry.tpe === undefined) {
       throw new TypeError(`R${k}: the register entry carries no type`)
     }
-    if (!isTypeWrittenAt(entry.tpe, treeVersion)) {
-      throw new STypeSerializeError(
-        `R${k} has a type the writer has no case for at tree version ${treeVersion}`,
-        'sfunc-tree-version-too-low'
-      )
+    if (entry.expr !== undefined) {
+      checkExprTypesWritten(entry.expr, treeVersion)
+    } else {
+      checkTypeWritten(entry.tpe, treeVersion)
+      checkValueBoxesWritten(entry.value, treeVersion)
     }
-    checkValueBoxesWritten(entry.value, treeVersion)
   }
+}
+
+function checkTypeWritten(tpe: SType, treeVersion: number): void {
+  if (!isTypeWrittenAt(tpe, treeVersion)) {
+    throw new STypeSerializeError(
+      `type ${tpe.tag} cannot be written at tree version ${treeVersion}`,
+      'sfunc-tree-version-too-low'
+    )
+  }
+}
+
+/** Check the descriptors the expression serializer writes (ValueSerializer.scala:362-394). */
+function checkExprTypesWritten(expr: Expr, treeVersion: number): void {
+  switch (expr.tag) {
+    case 'Const':
+      checkTypeWritten(expr.tpe, treeVersion)
+      checkValueBoxesWritten(expr.value, treeVersion)
+      return
+    case 'Collection':
+      if (expr.kind === 'Exprs') checkTypeWritten(expr.elemTpe, treeVersion)
+      break
+    case 'Upcast':
+      if (treeVersion >= 3 || expr.input.tag !== 'Const') checkTypeWritten(expr.tpe, treeVersion)
+      break
+    case 'Downcast':
+    case 'DeserializeContext':
+    case 'DeserializeRegister':
+    case 'TaggedVariable':
+      checkTypeWritten(expr.tpe, treeVersion)
+      break
+    case 'GetVar':
+      checkTypeWritten(expr.varTpe, treeVersion)
+      break
+    case 'ExtractRegisterAs':
+      checkTypeWritten(expr.elemTpe, treeVersion)
+      break
+    case 'FuncValue':
+      for (const arg of expr.args) checkTypeWritten(arg.tpe, treeVersion)
+      break
+    case 'MethodCall':
+    case 'PropertyCall':
+      for (const name of explicitTypeArgNames(expr.typeId, expr.methodId)) {
+        const type = expr.explicitTypeArgs[name]
+        if (type !== undefined) checkTypeWritten(type, treeVersion)
+      }
+      break
+  }
+  for (const child of childrenOf(expr)) checkExprTypesWritten(child, treeVersion)
 }
 
 function checkValueBoxesWritten(v: SValue, treeVersion: number): void {
@@ -132,4 +152,18 @@ export function serializeBoxBytesWithoutRef(box: ErgoBox): Uint8Array {
   // and this pinned-v0 path is unreachable from well-formed input.
   writeBoxBodyWithoutRef(box, w, 0)
   return w.toBytes()
+}
+
+const bytesWithoutRef = new WeakMap<ErgoBox, Uint8Array>()
+
+/** ErgoBoxCandidate.scala:54 and CBox.scala:26 cache the first successful body write. */
+export function boxBytesWithoutRefOf(box: ErgoBox, treeVersion: number): Uint8Array {
+  const cached = bytesWithoutRef.get(box)
+  if (cached !== undefined) return cached
+  checkRegisterTypesWritten(box, treeVersion)
+  const w = new ByteWriter()
+  writeBoxBodyWithoutRef(box, w, treeVersion)
+  const bytes = w.toBytes()
+  bytesWithoutRef.set(box, bytes)
+  return bytes
 }

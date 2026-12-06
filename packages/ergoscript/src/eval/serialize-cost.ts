@@ -30,7 +30,9 @@
 
 import { EvalError } from './eval-context'
 import type { EvalContext } from './eval-context'
-import type { ErgoBox, SigmaBoolean, SType, SValue } from '../mir/types'
+import type { ErgoBox, Expr, SigmaBoolean, SType, SValue } from '../mir/types'
+import { explicitTypeArgNames } from '../mir/method-signatures'
+import { childrenOf } from './_substitute-deserialize'
 import {
   castSerializedCollArray,
   checkSerializedCollLength,
@@ -511,21 +513,11 @@ function addBoxCost(box: ErgoBox, ctx: EvalContext): void {
   for (let regId = 4; regId <= 9; regId++) {
     const entry = box.registers[regId]
     if (entry === undefined) continue
+    if (entry.expr !== undefined) {
+      addExprCost(entry.expr, ctx, ctx.treeVersion ?? 0)
+      continue
+    }
     if (entry.opaqueBytes !== undefined) {
-      // Register stored as a raw register-Expr blob (the wire lead byte was
-      // OP_TUPLE 0x86 — the register is a Tuple Expr, not a plain Constant; set
-      // by parse-svalue when parsing a context box, and REACHABLE: such boxes
-      // exist on mainnet, e.g. h=855,650 R8 = (SByte 102, SByte 99)). The JVM
-      // serializes this register via w.putValue(reg) = ValueSerializer.serialize,
-      // whose non-Constant `case _` writes w.put(opCode) (the Tuple opcode) then
-      // the Tuple serializer (ValueSerializer.scala:369-389) — it SUCCEEDS, so we
-      // must produce a cost, not throw. The parsed (tpe, value) loses the per-item
-      // wire FORM (a tuple item may be a Const(STuple) data form OR a nested Tuple
-      // Expr opcode form — both yield a kind:'Tuple' value but cost differently),
-      // so we cost-walk the register's RAW bytes (their lead bytes preserve the
-      // form), mirroring parseRegisterExpr. This re-parse is COST-ONLY; the
-      // depth bound was already enforced at the original box parse, so a plain
-      // reader over opaqueBytes (no depth re-check / double-count) suffices.
       addRegisterExprCost(new ByteReader(entry.opaqueBytes), ctx)
       continue
     }
@@ -605,6 +597,90 @@ function addRegisterExprCost(r: ByteReader, ctx: EvalContext): void {
       `is neither Constant nor Tuple; cost not derivable`,
     'global-serialize-failed',
   )
+}
+
+/** Charge each write under SigmaByteWriter, including stripped Upcast nodes. */
+function addExprCost(expr: Expr, ctx: EvalContext, treeVersion: number): void {
+  if (expr.tag === 'Const') {
+    ctx.addCost(putTypeCost(expr.tpe))
+    serializeCost(expr.tpe, expr.value, ctx)
+    return
+  }
+  if (expr.tag === 'Upcast' && treeVersion < 3 && expr.input.tag === 'Const') {
+    addExprCost(expr.input, ctx, treeVersion)
+    return
+  }
+  ctx.addCost(PUT_BYTE)
+  switch (expr.tag) {
+    case 'Tuple':
+    case 'SelectField':
+    case 'ByIndex':
+      ctx.addCost(PUT_BYTE)
+      break
+    // These serializers pass DataInfo to putUInt, which charges 3.
+    case 'ConstPlaceholder':
+    case 'Apply':
+    case 'BlockValue':
+    case 'SigmaAnd':
+    case 'SigmaOr':
+      ctx.addCost(PUT_NUM3)
+      break
+    case 'FuncValue':
+      ctx.addCost(PUT_NUM3)
+      for (const arg of expr.args) ctx.addCost(PUT_NUM3 + putTypeCost(arg.tpe))
+      break
+    case 'ValDef':
+      if (expr.tpeArgs !== undefined && expr.tpeArgs.length > 0) {
+        ctx.addCost(PUT_BYTE)
+        for (const arg of expr.tpeArgs) ctx.addCost(putTypeCost({ tag: 'STypeVar', name: arg.name }))
+      }
+      break
+    case 'MethodCall':
+    case 'PropertyCall':
+      ctx.addCost(2 * PUT_BYTE)
+      if (expr.tag === 'MethodCall' && expr.args.length !== 0) ctx.addCost(PUT_NUM3)
+      for (const name of explicitTypeArgNames(expr.typeId, expr.methodId)) {
+        const type = expr.explicitTypeArgs[name]
+        if (type !== undefined) ctx.addCost(putTypeCost(type))
+      }
+      break
+    case 'BinOp':
+      // Relation2Serializer.scala:21-37 writes a byte marker and two bits.
+      if ((expr.op.kind === 'Relation' || expr.op.kind === 'Logical') &&
+          expr.left.tag === 'Const' && expr.left.value.kind === 'Boolean' &&
+          expr.right.tag === 'Const' && expr.right.value.kind === 'Boolean') {
+        ctx.addCost(PUT_BYTE + 3 + 2)
+        return
+      }
+      break
+    case 'Collection':
+      ctx.addCost(PUT_NUM3)
+      if (expr.kind === 'BoolConstants' ||
+          (expr.elemTpe.tag === 'SBoolean' && expr.items.every(item => item.tag === 'Const'))) {
+        ctx.addCost(3 + expr.items.length)
+        return
+      }
+      ctx.addCost(putTypeCost(expr.elemTpe))
+      break
+    case 'Upcast':
+    case 'Downcast':
+      ctx.addCost(putTypeCost(expr.tpe))
+      break
+    case 'DeserializeContext':
+    case 'TaggedVariable':
+      ctx.addCost(PUT_BYTE + putTypeCost(expr.tpe))
+      break
+    case 'DeserializeRegister':
+      ctx.addCost(2 * PUT_BYTE + putTypeCost(expr.tpe))
+      break
+    case 'GetVar':
+      ctx.addCost(PUT_BYTE + putTypeCost(expr.varTpe))
+      break
+    case 'ExtractRegisterAs':
+      ctx.addCost(PUT_BYTE + putTypeCost(expr.elemTpe))
+      break
+  }
+  for (const child of childrenOf(expr)) addExprCost(child, ctx, treeVersion)
 }
 
 /**
