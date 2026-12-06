@@ -483,16 +483,17 @@ pub fn generate_reject() -> Result<CthresholdRejectFixture> {
     // 2-of-3 Cthreshold: root(24) || poly((3-2)*24=24) || 3 z's (3*32=96) = 144 bytes.
     debug_assert_eq!(sig.len(), 144, "Cthreshold 2-of-3 sig should be 144 bytes");
 
-    // 1. Truncated below the polynomial-read minimum (root 24 + poly 24 = 48).
-    //    Polynomial read is strict (sig_serializer.rs:222-224 `read_exact`);
-    //    sigma-rust throws SigParsingError::CthresholdCoeffRead. Our verifier
-    //    surfaces this as VerifyError code 'truncated-signature'.
+    // 1. Truncated inside the polynomial area (root 24 + 6 partial poly bytes).
+    //    JVM SigSerializer.scala:156-163,247-253 reads available bytes via
+    //    getBytesUnsafe and GF2_192_Poly.scala:50-58 sets deg = length / 24 = 0,
+    //    so verification continues with z = 0 on each leaf and returns false on
+    //    the root challenge comparison.
     entries.push(CthresholdRejectEntry {
         name: "ct-truncated-sig".to_string(),
         sigma_boolean_json: sigma_boolean_to_json(&sb),
         message_hex: hex::encode(&msg),
         signature_hex: hex::encode(&sig[..30]),
-        expected_outcome: "truncated-signature".to_string(),
+        expected_outcome: "returns-false".to_string(),
     });
 
     // 1b. Truncated in the scalar area (root 24 + poly 24 + partial z's).
