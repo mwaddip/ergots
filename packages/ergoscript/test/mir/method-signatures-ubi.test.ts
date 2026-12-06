@@ -1,16 +1,15 @@
 /**
  * method-signatures.ts: SUnsignedBigInt (typeId 9) — v6 P2b.
  *
- * `numericV6Signatures()` iterates `NUMERIC_STYPE` to generate method-id 6–13
- * signatures with a `tNum → ownerType` substitution. Before this task,
- * `NUMERIC_STYPE` had only typeIds 2–6 (Byte/Short/Int/Long/BigInt); UBI (9)
- * was absent, so `exprTpe` returned `SAny` for every UBI method call.
+ * The method signature catalog populates numeric v6 method-ids 6–13 for each
+ * numeric type (typeIds 2–6 and 9) with the concrete owner type substituted
+ * (`methods.scala:232-249`).
  *
  * This test verifies the three representative return types specified in JVM
  * `SNumericTypeMethods.v6Methods`:
  *   - methodId 6 (toBytes)         → Coll[SByte]      (closed tRange)
  *   - methodId 7 (toBits)          → Coll[SBoolean]   (closed tRange)
- *   - methodId 8 (bitwiseInverse)  → SUnsignedBigInt  (tNum substitution)
+ *   - methodId 8 (bitwiseInverse)  → SUnsignedBigInt  (owner-specialized range)
  *
  * JVM source: sigma/ast/methods.scala — SNumericTypeMethods.v6Methods
  * Spec: docs/specs/2026-06-02-ergoscript-v6-p1-numeric-methods-design.md

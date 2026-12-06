@@ -28,11 +28,10 @@
  *   `facts/ergoscript-eval.md`).
  *
  * `SANY_JVM` and `NOTYPE_JVM` (`mir/types.ts`) are told by object identity:
- * ergots' own `SAny` (the fresh `{ tag: 'SAny' }` object the method typing
- * builds for a method ergots cannot type, residual 1 of
- * `facts/ergoscript-wire.md`) is refused by no rule here — runtime values
- * behind such a type stay concrete and pass every static check (memory
- * `reference_sany_type_checks_skip_not_fail`).
+ * ergots' own `SAny` (a fresh `{ tag: 'SAny' }` object arising only for
+ * caller-built calls outside the 199-pair catalog) is refused by no rule
+ * here — runtime values behind such a type stay concrete and pass every
+ * static check (memory `reference_sany_type_checks_skip_not_fail`).
  *
  * TOP-LEVEL ONLY — this mirrors the JVM's single `isValueOfType` call per
  * site (it does NOT recurse into `STuple` items / `SColl` elem / `SOption`

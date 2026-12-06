@@ -99,8 +99,8 @@ describe('every relation is checked where it sits', () => {
     expectRejects(probed(eq(eq(int(5), bool(true)), bool(false)), 0x0b, '0b089393040a01010100'), 'relation-operand-type-mismatch')
   })
 
-  it("passes an operand typed as ergots' own SAny (residual 1; the JVM types the timestamp Long: parsed)", () => {
-    // CONTEXT.preHeader.timestamp: a method ergots' catalog lacks, so its type is unknown to ergots.
+  it('accepts CONTEXT.preHeader.timestamp == 5L (Long == Long via the method catalog)', () => {
+    // CONTEXT.preHeader.timestamp (105:3) resolves to SLong in the 199-pair catalog.
     const ts = PC(105, 3, PC(101, 3, Ctx))
     expectParses(probed(eq(ts, long(5)), 0x0b, '0b0a93db6903db6503fe050a'))
   })

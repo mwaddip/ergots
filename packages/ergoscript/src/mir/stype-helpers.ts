@@ -174,9 +174,8 @@ export function hasSAny(t: SType): boolean {
  * {@link hasSAny}, with the same recursion structure but the `STypeVar` tag as
  * the leading hit instead of `SAny`. Used by the method-return-type resolver
  * (`mir/method-signatures.ts`) to decide whether a method's declared `t_range`
- * is CLOSED (usable verbatim) or references type variables for `resolveReturnTpe`
- * to substitute via unification (preserving unresolved variables when
- * `preserveTypeVars` is set, or returning ergots' own `SAny` otherwise).
+ * is CLOSED (usable verbatim) or references type variables for substitution
+ * via unification (`resolveMethodCallType` / `resolvePropertyCallType`).
  */
 export function hasTypeVar(t: SType): boolean {
   switch (t.tag) {
