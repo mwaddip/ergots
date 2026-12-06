@@ -1,10 +1,10 @@
 import { readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
-  parseTree, serializeTree, isUnparsedTree, evaluateWith, makeContext, boxTreeOf, seedBoxTree, EvalError,
+  parseTree, serializeTree, treeByteLength, parseErgoTreeBytes, isUnparsedTree, evaluateWith, makeContext, boxTreeOf, seedBoxTree, EvalError,
   parseSValue, serializeSValue, parseSType, serializeSType, STypeParseError, SValueParseError, SValueSerializeError, ErgoTreeParseError, ErgoTreeSerializeError, type SType,
   parseSigmaBoolean, serializeSigmaBoolean, SigmaBooleanParseError, SigmaBooleanSerializeError,
-  type ContextExtension, type ErgoBox, type EvalContext, type PreHeader,
+  type ContextExtension, type ErgoBox, type EvalContext, type ParsedErgoTree, type PreHeader,
 } from '@ergots/ergoscript'
 import { ByteReader, ByteWriter, parseHeader, ReaderError } from '@ergots/scorex'
 import {
@@ -145,17 +145,20 @@ function runEntryInner(schema: string, e: Entry, readExt: ExtensionReader, onCon
   //     parse failure is a harness bug" assumption no longer holds at this stage. A refusal is
   //     what the wire arm counts as one (codec-errors.ts isWireCodecError, ONE classifier for
   //     both arms): the typed codec errors (SValueParseError — e.g. the SOption DATA-constant
-  //     tree-version gate; ErgoTreeParseError on a rule — rule-1012, body-size-overflow,
-  //     oversized, trailing-bytes, too-many-constants, subst-*; ExprParseError — e.g. FunDef
+  //     tree-version gate; ErgoTreeParseError on a rule - rule-1012, body-size-overflow,
+  //     oversized, too-many-constants, subst-*; ExprParseError - e.g. FunDef
   //     nTpeArgs > 127; STypeParseError; …) and the reader's ReaderError (the bytes end before
   //     what they declare, e.g. a collection's declared count with fewer items: the JVM refuses
   //     at the count, ergots at the end of the bytes). EXCEPT ErgoTreeParseError code 'empty'
   //     (no tree to parse) — only a malformed vector produces that, so it stays an
   //     unrecognized failure ⇒ panic-net (surfaced loudly, not silently called a library reject).
   //     Any OTHER parse throw is still a bridge bug and falls to runEntry's panic-net.
+  const rawBytes = hexToBytes(e.tree_bytes_hex)
   let tree: ReturnType<typeof parseTree>
   try {
-    tree = parseTree(hexToBytes(e.tree_bytes_hex))
+    // Mirrors JVM `LenientErgoTree.deserialize(bytes)` (`ErgoTreeSerializer.scala:141-214`,
+    // `checkType = false`): parses on a reader without rejecting trailing bytes after the tree.
+    tree = parseTree(rawBytes, { allowTrailingBytes: true })
   } catch (err) {
     if (err instanceof ErgoTreeParseError && err.code === 'empty') throw err
     if (isWireCodecError(err)) return { value: null, cost: null, error: 'errored' }
@@ -185,93 +188,17 @@ function runEntryInner(schema: string, e: Entry, readExt: ExtensionReader, onCon
   //     verdict ⇒ `errored` (BindingRefused), and an impl with no extension reader to call is
   //     `not-implemented` (NoExtensionReader) — never a rebuild from an SValue.
 
-  // Canonical eval context (contract §2 pin table) — shared across all schema arms.
-  // Built once here; schema-specific opts are merged per arm below.
-  // selfBox and inputs[0] MUST be the same object reference: selfBoxIndex uses indexOf
-  // (reference equality) to locate SELF in the inputs array.
-  const treeBytes = hexToBytes(e.tree_bytes_hex)
-  // runner-contract §2 (SELF-tree note): SELF holds the entry's tree as a node
-  // holds it (so a size-flagged non-SigmaProp tree degrades to its raw bytes).
-  // A tree a node cannot read (e.g. an unsized tree with a non-SigmaProp root)
-  // has no node form, so SELF holds the parsed tree instead.
-  try {
-    boxTreeOf(treeBytes)
-  } catch (err) {
-    if (!(err instanceof ErgoTreeParseError)) throw err
-    // Trees that boxTreeOf cannot parse (e.g. unsized non-SigmaProp roots) have
-    // no box-tree form; seed the leniently parsed tree for SELF.
-    seedBoxTree(treeBytes, tree)
-  }
-  const preHeader = dummyPreHeader(e.version.activated)
-  const selfBoxBase = dummySelfBoxBase(treeBytes)
-  const ctxBase = {
-    treeVersion,
-    constants: tree.constants,
-    jitCostLimit: EVAL_JIT_COST_LIMIT,
-    activatedScriptVersion: e.version.activated,
-    preHeader,
-    height: preHeader.height,             // GlobalVars.Height; the JVM's HEIGHT is preHeader.height (0)
-    selfBox: selfBoxBase,
-    inputs: [selfBoxBase] as ErgoBox[],  // [SELF]; selfBoxIndex 0 via reference-equality indexOf
-    outputs: [] as ErgoBox[],
-    dataInputs: [] as ErgoBox[],
-    headers: [],                          // contract pin: empty
-    // Contract pin (§2): lastBlockUtxoRoot = the dummy AvlTree (33 zero-byte digest,
-    // all ops allowed, keyLength 32, no value-length). An INDEPENDENT context field —
-    // ergots' 101:9 handler reads it directly (their F5 batch 2), never derived from
-    // headers[0].stateRoot, so the empty headers pin above stays compatible.
-    lastBlockUtxoRootHash: {
-      digest: new Uint8Array(33),
-      treeFlags: 0b111,
-      keyLength: 32,
-      valueLengthOpt: null,
-    },
-  }
-
   let ctx
   try {
-  if (schema === 'santa-eval/v2') {
-    if (!e.input) throw new Error(`missing input in v2 entry '${e.name}'`)
-    const entry = extensionBinding(e.input, treeVersion, e.version.activated, readExt)
-    // ConstPlaceholder resolution needs the tree's segregated constants; evaluateWith
-    // (unlike evaluate) does NOT auto-populate them — pass explicitly.
-    ctx = makeContext({ ...ctxBase, extension: { values: new Map([[1, entry]]) } })
-  } else if (schema === 'santa-eval/v3') {
-    if (!e.inputs) throw new Error(`missing inputs in v3 entry '${e.name}'`)
-    const inputExtensions = e.inputs.map((inp) => decodeExtension(inp.extension, treeVersion, e.version.activated, readExt))
-    // Top-level extension stays empty (self-getVar reads nothing), exactly as EvalCore's
-    // contextWithInputExtensions passes ContextExtension.empty.
-    ctx = makeContext({ ...ctxBase, inputExtensions })
-  } else if (schema === 'santa-eval/v4') {
-    if (!e.input) throw new Error(`missing input in v4 entry '${e.name}'`)
-    if (!e.selfRegisters) throw new Error(`missing selfRegisters in v4 entry '${e.name}'`)
-    const entry = extensionBinding(e.input, treeVersion, e.version.activated, readExt)
-    // v4 replaces selfBox with the register-carrying variant; inputs[0] must track it
-    const selfBoxWithRegs = dummySelfBox(e.selfRegisters, treeBytes, treeVersion, e.version.activated)
-    ctx = makeContext({
-      ...ctxBase,
-      selfBox: selfBoxWithRegs,
-      inputs: [selfBoxWithRegs],
-      extension: { values: new Map([[1, entry]]) },
-    })
-  } else if (schema === 'santa-eval/v5') {
-    if (!e.extension) throw new Error(`missing extension in v5 entry '${e.name}'`)
-    // v5: the SELF box's top-level ContextExtension carries keys 0..255
-    // (EvalCore.evalWithTopExtension). Build it ALWAYS (even empty) — a faithful context carries an
-    // empty extension; omitting it trips ergots' defensive 'context-field-missing' guard on a
-    // GetVar(absent) that should be None. ergots/sigma-rust treat keys as unsigned 0..255, so a key
-    // ≥ 0x80 builds fine here and the spend ACCEPTS — the consensus fork vs the JVM, whose signed-Byte
-    // `new Array(maxKey+1)` crashes toSigmaContext (the reject arm's divergence, graded red by conform).
-    ctx = makeContext({ ...ctxBase, extension: decodeExtension(e.extension, treeVersion, e.version.activated, readExt) })
-  } else if (schema === 'santa-eval/v6-fullctx') {
+  if (schema === 'santa-eval/v6-fullctx') {
     if (!e.context) throw new Error(`missing context in v6-fullctx entry '${e.name}'`)
     // Reconstruct the REAL ErgoLikeContext from the envelope (contract §2): real boxes (held
     // as-is for retained-bytes id), headers, the pre-header decoded from pre_header_hex (the
     // real block version, NOT activated+1), lastBlockUtxoRoot from headers[0].stateRoot, and
     // per-input extensions. A library refusal of oracle-blessed consensus bytes throws
-    // FullCtxRefused ⇒ `errored` (the divergence it is); an envelope defect throws plain ⇒
-    // runEntry's panic-net ⇒ `panicked` (the runner's own failure). Mirrors the blitzen-eni /
-    // EvalCore.evalFullContext reconstruction and its Refused/Malformed split.
+    // FullCtxRefused (errored); an envelope defect throws plain (panicked). Mirrors
+    // EvalCore.evalFullContext reconstruction and its Refused/Malformed split without building
+    // dummy SELF context or calling selfTreeBytesFor.
     try {
       ctx = makeContext(buildFullCtxOpts(e.context, tree, treeVersion, e.version.activated, readExt))
     } catch (err) {
@@ -279,7 +206,72 @@ function runEntryInner(schema: string, e: Entry, readExt: ExtensionReader, onCon
       throw err
     }
   } else {
-    ctx = makeContext(ctxBase)
+    // Canonical eval context (contract §2 pin table) shared across v1..v5 schema arms.
+    // selfBox and inputs[0] MUST be the same object reference: selfBoxIndex uses indexOf
+    // (reference equality) to locate SELF in the inputs array.
+    // runner-contract §2 (SELF-tree note) & EvalCore.selfTreeOf (EvalCore.scala:89-91):
+    // Parse under the node's box rules (`parseErgoTreeBytes`, checkType = true, reader-scoped,
+    // tolerating trailing bytes). When the node degrades a size-flagged non-SigmaProp tree,
+    // SELF holds that exact degrade span (`nodeSpan`, already seeded in `boxTreeCache`).
+    // Otherwise (node parsed a SigmaProp root, or threw on unsized / size-lies-long / untypeable
+    // root), SELF holds the leniently parsed tree over its consumed span.
+    const treeBytes = selfTreeBytesFor(rawBytes, tree, e.version.activated)
+    const preHeader = dummyPreHeader(e.version.activated)
+    const selfBoxBase = dummySelfBoxBase(treeBytes)
+    const ctxBase = {
+      treeVersion,
+      constants: tree.constants,
+      jitCostLimit: EVAL_JIT_COST_LIMIT,
+      activatedScriptVersion: e.version.activated,
+      preHeader,
+      height: preHeader.height,             // GlobalVars.Height; the JVM's HEIGHT is preHeader.height (0)
+      selfBox: selfBoxBase,
+      inputs: [selfBoxBase] as ErgoBox[],   // [SELF]; selfBoxIndex 0 via reference-equality indexOf
+      outputs: [] as ErgoBox[],
+      dataInputs: [] as ErgoBox[],
+      headers: [],                          // contract pin: empty
+      // Contract pin (§2): lastBlockUtxoRoot = the dummy AvlTree (33 zero-byte digest,
+      // all ops allowed, keyLength 32, no value-length).
+      lastBlockUtxoRootHash: {
+        digest: new Uint8Array(33),
+        treeFlags: 0b111,
+        keyLength: 32,
+        valueLengthOpt: null,
+      },
+    }
+
+    if (schema === 'santa-eval/v2') {
+      if (!e.input) throw new Error(`missing input in v2 entry '${e.name}'`)
+      const entry = extensionBinding(e.input, treeVersion, e.version.activated, readExt)
+      // ConstPlaceholder resolution needs the tree's segregated constants; evaluateWith
+      // (unlike evaluate) does NOT auto-populate them; pass explicitly.
+      ctx = makeContext({ ...ctxBase, extension: { values: new Map([[1, entry]]) } })
+    } else if (schema === 'santa-eval/v3') {
+      if (!e.inputs) throw new Error(`missing inputs in v3 entry '${e.name}'`)
+      const inputExtensions = e.inputs.map((inp) => decodeExtension(inp.extension, treeVersion, e.version.activated, readExt))
+      // Top-level extension stays empty (self-getVar reads nothing), matching EvalCore's
+      // contextWithInputExtensions passing ContextExtension.empty.
+      ctx = makeContext({ ...ctxBase, inputExtensions })
+    } else if (schema === 'santa-eval/v4') {
+      if (!e.input) throw new Error(`missing input in v4 entry '${e.name}'`)
+      if (!e.selfRegisters) throw new Error(`missing selfRegisters in v4 entry '${e.name}'`)
+      const entry = extensionBinding(e.input, treeVersion, e.version.activated, readExt)
+      // v4 replaces selfBox with the register-carrying variant; inputs[0] must track it
+      const selfBoxWithRegs = dummySelfBox(e.selfRegisters, treeBytes, treeVersion, e.version.activated)
+      ctx = makeContext({
+        ...ctxBase,
+        selfBox: selfBoxWithRegs,
+        inputs: [selfBoxWithRegs],
+        extension: { values: new Map([[1, entry]]) },
+      })
+    } else if (schema === 'santa-eval/v5') {
+      if (!e.extension) throw new Error(`missing extension in v5 entry '${e.name}'`)
+      // v5: the SELF box's top-level ContextExtension carries keys 0..255
+      // (EvalCore.evalWithTopExtension). Build it ALWAYS (even empty).
+      ctx = makeContext({ ...ctxBase, extension: decodeExtension(e.extension, treeVersion, e.version.activated, readExt) })
+    } else {
+      ctx = makeContext(ctxBase)
+    }
   }
   } catch (err) {
     if (err instanceof BindingRefused) return { value: null, cost: null, error: 'errored' }
@@ -339,6 +331,36 @@ function dummyPreHeader(activated: number): PreHeader {
     minerPk: SECP256K1_GENERATOR, // 33-byte SEC1 generator
     votes: new Uint8Array(3),     // contract pin: 3 zero bytes (chain wire width)
   }
+}
+
+/**
+ * Resolve `SELF.ergoTreeBytes` (and seed its cache entry) matching JVM
+ * `EvalCore.selfTreeOf(bytes, parsed)` (`EvalCore.scala:89-91`, `runner-contract.md` §2).
+ *
+ * Parses `rawBytes` under box rules (`parseErgoTreeBytes`, `checkType = true`, reader-scoped
+ * so trailing bytes are ignored). When a size-flagged non-SigmaProp tree degrades, returns
+ * that exact degrade span (`nodeSpan`, already seeded in `boxTreeCache` with the
+ * `UnparsedErgoTree`). Otherwise (SigmaProp root, or node rejection on unsized / size-lies-long /
+ * untypeable root), seeds `parsed` over its consumed prefix `rawBytes.slice(0, treeByteLength(parsed))`.
+ */
+function selfTreeBytesFor(
+  rawBytes: Uint8Array,
+  parsed: ParsedErgoTree,
+  activated: number,
+): Uint8Array {
+  try {
+    const r = new ByteReader(rawBytes)
+    r.activatedVersion = activated
+    const nodeSpan = parseErgoTreeBytes(r, new Map())
+    if (isUnparsedTree(boxTreeOf(nodeSpan))) {
+      return nodeSpan
+    }
+  } catch (err) {
+    if (!isWireCodecError(err)) throw err
+  }
+  const parsedSpan = rawBytes.slice(0, treeByteLength(parsed))
+  seedBoxTree(parsedSpan, parsed)
+  return parsedSpan
 }
 
 /** The SELF box without additional registers — for v1/v2/v3 (v4 carries selfRegisters separately).

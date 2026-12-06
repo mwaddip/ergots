@@ -6,10 +6,11 @@ import { ReaderError } from '@ergots/scorex'
 import {
   parseTree,
   serializeTree,
+  treeByteLength,
   ErgoTreeParseError,
   ErgoTreeSerializeError,
   MAX_TREE_SIZE
-} from '../src/wire/ergo-tree'
+} from '../src/index'
 import { ExprParseError } from '../src/wire/parse'
 import type { ErgoTree } from '../src/mir/types'
 import { isUnparsedTree } from '../src/mir/types'
@@ -143,13 +144,36 @@ describe('ErgoTree envelope', () => {
       const withGarbage = new Uint8Array(valid.length + 1)
       withGarbage.set(valid, 0)
       withGarbage[valid.length] = 0x42 // trailing garbage
-      try {
-        parseTree(withGarbage)
-        throw new Error('expected throw')
-      } catch (e) {
-        expect(e).toBeInstanceOf(ErgoTreeParseError)
-        expect((e as ErgoTreeParseError).code).toBe('trailing-bytes')
+      for (const strictOpts of [undefined, { allowTrailingBytes: false }] as const) {
+        try {
+          parseTree(withGarbage, strictOpts)
+          throw new Error('expected throw')
+        } catch (e) {
+          expect(e).toBeInstanceOf(ErgoTreeParseError)
+          expect((e as ErgoTreeParseError).code).toBe('trailing-bytes')
+        }
       }
+      const lenient = parseTree(withGarbage, { allowTrailingBytes: true })
+      expect(isUnparsedTree(lenient)).toBe(false)
+      expect(treeByteLength(lenient)).toBe(valid.length)
+    })
+
+    it('allowTrailingBytes: true accepts trailing bytes beyond a sized span (parsed and degraded) while keeping empty/oversized guards', () => {
+      // Sized non-SigmaProp tree (0b 05 b1 60 01 04 02 = 7 bytes) + trailing byte 0x05.
+      const sizedTrailing = hexToBytes('0b05b16001040205')
+      expect(() => parseTree(sizedTrailing)).toThrow(ErgoTreeParseError)
+      const parsed = parseTree(sizedTrailing, { allowTrailingBytes: true })
+      expect(isUnparsedTree(parsed)).toBe(false)
+      expect(treeByteLength(parsed)).toBe(7)
+
+      // With checkType: true, rule 1001 degrades to the 7-byte declared span (UnparsedErgoTree).
+      const degraded = parseTree(sizedTrailing, { checkType: true, allowTrailingBytes: true })
+      expect(isUnparsedTree(degraded)).toBe(true)
+      expect(treeByteLength(degraded)).toBe(7)
+
+      // Envelope empty and oversized guards remain active under allowTrailingBytes: true.
+      expect(() => parseTree(new Uint8Array(0), { allowTrailingBytes: true })).toThrow(ErgoTreeParseError)
+      expect(() => parseTree(new Uint8Array(MAX_TREE_SIZE + 1), { allowTrailingBytes: true })).toThrow(ErgoTreeParseError)
     })
   })
 

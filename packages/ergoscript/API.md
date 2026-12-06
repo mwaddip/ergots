@@ -32,7 +32,7 @@ A `evaluate(tree)` success means: the tree parses, the implemented arms hit by e
 
 ```ts
 import {
-  parseTree, serializeTree,
+  parseTree, serializeTree, treeByteLength,
   isP2PK, p2pkPublicKey,
   addressFromErgoTree, ergoTreeFromAddress,
   base58Encode, base58Decode,
@@ -73,14 +73,16 @@ interface ParseTreeOptions {
                                // (-128..127) or omitted (no version context). parseTree sets it on its
                                // reader for the duration of the parse; a tree whose version is above it
                                // from 2 onwards rejects with ErgoTreeParseError('tree-version-above-activated')
+  allowTrailingBytes?: boolean; // tolerate bytes after the parsed tree (JVM ErgoTreeSerializer.scala:141-214);
+                                // default false (rejects trailing bytes after an unsized tree or beyond a sized tree's declared span)
 }
 ```
 
 Parse the ErgoTree wire format — header byte, optional VLQ-u32 body size, optional segregated constants section, body Expr — into an `ErgoTree`. It mirrors the JVM's `deserializeErgoTree`: the tree is read under a 4096-byte window (`MAX_PROPOSITION_SIZE`), and a size-flagged tree's declared size is used only if the tree degrades.
 
 - **Precondition:** `1 ≤ bytes.length ≤ MAX_TREE_SIZE` (1 MB).
-- **Options:** `checkType` applies rule 1001 (the JVM's `CheckDeserializedScriptIsSigmaProp`). It is off by default, as in the JVM's lenient parse, which reads arbitrary-root trees; `{ checkType: true }` is the JVM's `ErgoTree.fromBytes`. Box ingest and address decoding set it. `activatedVersion` is the JVM's `VersionContext.activatedVersion` (sigma-state 6.0.7 `VersionContext.scala:17`): `parseTree` sets it on the fresh reader it parses with, so the tree-version check runs between the size and the constants read (`ErgoTreeSerializer.scala:150-154`), and a nested tree (a Box constant's tree) inherits it. A tree alone has no block, so the option is optional. `@ergots/transaction`'s `parseTransaction` sets this value on its reader before every output tree is parsed.
-- **Returns:** A `ParsedErgoTree`, or, for a size-flagged tree whose constants, body or root check fails soft-forkably (the JVM's `ValidationException`, for example a reserved or unknown opcode, an Option in a pre-v3 tree, a read past the window, rule 1001 with `checkType`, or a method or a type the JVM does not know at the tree's version, rules 1010, 1016, 1017 and 1018, or SFunc data, rule 1009), an `UnparsedErgoTree` holding the tree's declared span as received. Narrow with `isUnparsedTree`. For a canonically encoded tree, `serializeTree` gives the input back (see "Round-trip invariant" below). A tree whose declared size differs from its body parses its whole body and re-serializes with its true size. Bytes after the parse end are tolerated only within a size-flagged tree's declared span. The tree-version check is NOT in the degrade set: a size-flagged tree above the activated version throws `'tree-version-above-activated'` and nothing in an enclosing tree degrades on it.
+- **Options:** `checkType` applies rule 1001 (the JVM's `CheckDeserializedScriptIsSigmaProp`). It is off by default, as in the JVM's lenient parse, which reads arbitrary-root trees; `{ checkType: true }` is the JVM's `ErgoTree.fromBytes`. Box ingest and address decoding set it. `activatedVersion` is the JVM's `VersionContext.activatedVersion` (sigma-state 6.0.7 `VersionContext.scala:17`): `parseTree` sets it on the fresh reader it parses with, so the tree-version check runs between the size and the constants read (`ErgoTreeSerializer.scala:150-154`), and a nested tree (a Box constant's tree) inherits it. A tree alone has no block, so the option is optional. `@ergots/transaction`'s `parseTransaction` sets this value on its reader before every output tree is parsed. `allowTrailingBytes` (default `false`) skips the envelope `'trailing-bytes'` rejection, matching JVM `ErgoTreeSerializer.deserializeErgoTree` on a reader (`ErgoTreeSerializer.scala:141-214`); use `treeByteLength(tree)` to read the exact byte length consumed by the parse.
+- **Returns:** A `ParsedErgoTree`, or, for a size-flagged tree whose constants, body or root check fails soft-forkably (the JVM's `ValidationException`, for example a reserved or unknown opcode, an Option in a pre-v3 tree, a read past the window, rule 1001 with `checkType`, or a method or a type the JVM does not know at the tree's version, rules 1010, 1016, 1017 and 1018, or SFunc data, rule 1009), an `UnparsedErgoTree` holding the tree's declared span as received. Narrow with `isUnparsedTree`. For a canonically encoded tree, `serializeTree` gives the input back (see "Round-trip invariant" below). A tree whose declared size differs from its body parses its whole body and re-serializes with its true size. With default `allowTrailingBytes: false`, bytes after the parse end are tolerated only within a size-flagged tree's declared span (and any trailing byte after an unsized tree rejects); with `allowTrailingBytes: true`, trailing bytes after the consumed span are ignored. The tree-version check is NOT in the degrade set: a size-flagged tree above the activated version throws `'tree-version-above-activated'` and nothing in an enclosing tree degrades on it.
 - **Throws:** `ErgoTreeParseError` for the envelope (`'empty'`, `'oversized'`, `'trailing-bytes'`) and the tree parse (`'tree-version-above-activated'`, `'header-version-requires-size'`, `'body-size-overflow'`, `'too-many-constants'`, `'soft-fork-without-size-bit'`, `'nested-tree-truncated'`). Two of those wrap an earlier error, kept as `cause`: a soft-forkable failure in a tree without the size flag throws `'soft-fork-without-size-bit'` (whose `cause` is the inner code, for example `ExprParseError('opcode-reserved')`), and a nested tree (a Box constant's tree) that runs out of input while reading its constants or body, or whose degrade span runs past the end, throws `'nested-tree-truncated'`. A nested tree reads its header and size before that, so a run-out there counts as a run-out of the enclosing tree, not of the nested one. Every other failure surfaces unwrapped from the layer that rejected the bytes: `ExprParseError`, `STypeParseError`, `SValueParseError`, `SigmaBooleanParseError`, `ExprTpeError`, or scorex's `ReaderError` (`'truncated'`, `'vlq-overflow'`, `'max-tree-depth-exceeded'`). **Node construction (2026-09-30):** every node is built as the JVM builds it, with its constructor's, its builder's and its serializer's checks, as soon as its own bytes are read. A failure is an `ExprParseError` construction code (see "`ExprParseError` codes" below) or the `ExprTpeError` of a type read the JVM makes there (a class cast, or `SelectField`'s index out of range), and it is a hard reject, in a size-flagged tree too, with or without `checkType`. Before, an `ExprTpeError` escaped only a root type read under `checkType`. A read past the 4096-byte window, or past a Box constant's candidate window (rule 1014, `'position-limit-exceeded'`), degrades a sized tree and is wrapped for an unsized one, so it never surfaces on its own. Full taxonomy: `facts/ergoscript-wire.md`.
 
 ```ts
@@ -88,6 +90,18 @@ const tree = parseTree(treeBytes);
 if (!isUnparsedTree(tree)) console.log(tree.header.version, tree.constants.length, tree.body.tag);
 const boxRules = parseTree(treeBytes, { checkType: true }); // as the JVM parses a box's tree
 ```
+
+### `treeByteLength(tree)`
+
+```ts
+function treeByteLength(tree: ErgoTree): number;
+```
+
+Returns the byte length of `tree`, matching JVM `ErgoTree.bytes.length` (`ErgoTree.scala:123-131`):
+
+- For an `UnparsedErgoTree`: `tree.unparsedBytes.length`.
+- For a `ParsedErgoTree` returned by `parseTree` or `boxTreeOf`: the exact byte span consumed by the parse (including segregated constants and over-long VLQs as received).
+- For a hand-constructed `ParsedErgoTree`: `serializeTree(tree).length` (throws whatever `serializeTree` throws if the hand-built tree is not serializable).
 
 ### `serializeTree(tree)`
 

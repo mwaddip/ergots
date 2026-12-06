@@ -1,6 +1,7 @@
 export {
   parseTree,
   serializeTree,
+  treeByteLength,
   ErgoTreeParseError,
   ErgoTreeSerializeError,
   MAX_TREE_SIZE,
