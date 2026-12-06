@@ -1,12 +1,12 @@
 # `@ergots/transaction` — Interface Contract
 
-The boundary contract for the Ergo transaction wire codec package. This package provides parse + serialize for `ErgoLikeTransaction` (the canonical Ergo transaction type), a signing-message derivation, and a transaction-id computation. It is the first layer of the transaction-validation stack described in `docs/specs/2026-06-15-ergots-transaction-validation-design.md`; phases 2–4 of that stack (stateless + stateful validation, per-input script verification, cost) are NOT part of this contract.
+The boundary contract for the Ergo transaction package. This package provides parse and serialize for `ErgoLikeTransaction` and `BlockTransactions`, `VersionContext` helpers (`blockVersionContext`, `unconfirmedVersionContext`), signing-message derivation, transaction-id computation, stateless validation (`validateStateless`), and stateful validation (`validateStateful`, including script evaluation, storage rent, and block-cost accounting).
 
 Authoritative wire-format reference: sigma-rust `ergo-lib/src/chain/transaction.rs` and `ergotree-ir/src/chain/ergo_box.rs` (branch `ergo-node-integration`). Where this file is silent, those are canonical. Where ergots and sigma-rust diverge in behavior, the JVM `sigma-state` is canonical — this is documented in place.
 
 ## Scope
 
-**Ships in this contract (v0.1.0, phase 1 — wire codec):**
+**Ships in this contract (v0.1.0):**
 
 1. `parseTransaction(bytes, versions)` — parse a complete `ErgoLikeTransaction` from a byte array under the JVM's `VersionContext`, a pair the caller names; ignores bytes after the transaction, as the JVM's `parseBytes` does, and rejects an output tree that parses but cannot be re-encoded.
 2. `blockVersionContext(blockVersion, headerId?)` and `unconfirmedVersionContext(blockVersion)` — the version-context pairs a node parses a block's transactions and the mempool's under.
@@ -16,13 +16,8 @@ Authoritative wire-format reference: sigma-rust `ergo-lib/src/chain/transaction.
 6. `transactionId(tx)` — `blake2b256(signingMessage(tx))`, the 32-byte transaction identifier.
 7. `TxParseError` — the only parse error class; 5-variant `code` union documenting each rejection cause. `parseTransaction` ignores bytes after a structurally complete transaction, as the JVM's `parseBytes` does (ergo `avldb/.../ErgoSerializer.scala:27-30`), so there is no `'trailing-bytes'` code: a transaction followed by other bytes parses.
 8. Data model types: `ErgoLikeTransaction`, `Input`, `SpendingProof`, `DataInput`, `ErgoBoxCandidate`, `VersionContext`, `BlockTransactions`.
-9. Browser-runnable: no Node built-ins, no `Buffer`, no `node:crypto`. ESM only.
-
-**Does NOT ship in phase 1 (planned phases 2–4):**
-
-- Transaction validation (stateless well-formedness checks, conservation rule, per-input script execution, storage rent eligibility, fee constraints, JIT cost accounting).
-- Transaction building / signing. Producing `SpendingProof.proofBytes` requires a sigma prover — out of scope.
-- Node communication / submission.
+9. Validation entry points: `validateStateless`, `validateStateful`, `buildInputContext`, `TxValidationError`, and protocol parameter defaults (`DEFAULT_PARAMETERS`).
+10. Browser-runnable: pure TypeScript over `Uint8Array`, ESM only.
 
 ## Public surface (v0.1.0)
 
@@ -440,7 +435,7 @@ and `transaction/v6/authored/collection-length-limit.json` at `889e518`).
 
 ## Box id computation
 
-`computeBoxId(box: ErgoBox): Uint8Array` — internal only, not exported.
+`computeBoxId(box: ErgoBox): Uint8Array` is the package-internal box-id helper used during stateful validation.
 
 `boxIdOf(box)` from `@ergots/ergoscript`: `blake2b256` over `boxBytesOf(box)`, the JVM's `ErgoBox.id` over `ErgoBox.bytes` (`ErgoBox.scala:87-92`). For a box that came off the wire those are the bytes the box parser retained, as received (`ErgoBox.scala:214-226`); for a constructed box they are its re-serialization (`serializeBoxBytes`), which writes the tree re-encoded. The bytes include the box's `txId` (32 bytes) and `index` (VLQ u16); the box id is thus a commitment to the full transaction context. So an input box parsed from bytes whose tree declares the wrong size keeps the id of those bytes, and a transaction spending it by that id passes the check. The outputs a script sees (`OUTPUTS`) are constructed from the candidates, as the JVM's are (`ErgoLikeTransaction.scala:46-47`), so their `bytes` and ids are re-serializations with the re-encoded tree.
 

@@ -23,20 +23,18 @@ Where this file is silent on implementation detail, those are canonical.
 7. `Header` interface + `parseHeader`, `serializeHeader`, `serializeHeaderWithoutPow`, `deriveHeaderId`.
 8. `AutolykosSolution` interface + `parseAutolykosSolution`, `serializeAutolykosSolution`.
 9. Browser-runnable: no Node built-ins, no `Buffer`, no `node:crypto`. ESM only.
-10. Autolykos v2 PoW verifier: `verifyAutolykosV2(header): boolean` + helpers (`calcBigN`, `autolykosMessage`). Internals `buildAutolykosSeed`, `genIndexes`, `hashElement` are module-internal — not exported from `packages/scorex/src/index.ts`.
+10. Autolykos v2 PoW verifier: `verifyAutolykosV2(header): boolean`, `calcBigN`, and `autolykosMessage`.
 11. `decodeCompactBits(nBits): bigint` — Bitcoin-compact-bits target unpacking, used by the Autolykos v2 verifier.
 12. `AutolykosV1NotSupportedError` typed error class — thrown by `verifyAutolykosV2` on v1 headers (matches sigma-rust `AutolykosPowSchemeError::Unsupported`).
 13. `autolykosHitForMessage(k, msg, nonce, h, N): bigint` — un-checked Autolykos-2 PoW hit core. Faithful port of JVM `Autolykos2PowValidation.hitForVersion2ForMessage` (`Autolykos2PowValidation.scala:122-137`). `h` is raw bytes; the header path passes `int32BE(height)`.
 14. `autolykosHitForMessageWithChecks(k, msg, nonce, h, N): bigint` — same hit core, guarded by `require(k>=2)`, `require(k<=32)`, `require(N>=16)`; throws `PowHitInvalidParamsError` on violation. JVM `hitForVersion2ForMessageWithChecks` (`Autolykos2PowValidation.scala:115-120`).
 15. `int32BE(n: number): Uint8Array` — 4-byte big-endian encoding. JVM `scorex.utils.Ints.toByteArray`.
 16. `PowHitInvalidParamsError` typed error class — `readonly code = 'pow-hit-invalid-params'`; thrown by `autolykosHitForMessageWithChecks` on parameter-guard violations.
+17. `blake2b256(data: Uint8Array): Uint8Array`: thin wrapper over `@noble/hashes/blake2.js` exported from `index.ts`.
 
-**Does NOT ship:**
+**Package boundary:**
 
-- **`SValue` / `SType` / `Expr` types.** Package-specific to `@ergots/ergoscript`; live in `packages/ergoscript/src/mir/`.
-- **`ErgoBox` / `NipopowProof` / `AvlTreeData`.** Package-specific to their respective packages; not shared.
-- **base58 / base58check helpers.** Single-consumer in `@ergots/ergoscript` address codec; not promoted to shared layer.
-- **`blake2b256` wrapper.** Exported from `index.ts` (used by `@ergots/transaction`'s `transactionId`). Thin wrapper over `@noble/hashes/blake2.js`; signature: `blake2b256(data: Uint8Array): Uint8Array`. Any package that needs blake2b for its own purposes may also import directly from `@noble/hashes/blake2.js`.
+- `@ergots/scorex` owns the shared Scorex codec, block-header types, and Autolykos v2 PoW primitives. Package-specific MIR/domain types (`SValue`, `SType`, `Expr`, `ErgoBox`, `NipopowProof`, `AvlTreeData`, and base58 address codecs) live in their respective `@ergots/*` packages.
 
 ## Public surface (v0.3.0)
 
@@ -308,8 +306,7 @@ export function deriveHeaderId(header: Header): Uint8Array  // 32 bytes
 // read (`minerPk` always; v1's `powOnetimePk` too) and must return the bytes to store —
 // letting a caller curve-validate/normalize a point before the next field is read (JVM
 // `GroupElementSerializer.parse`, `ErgoHeader.scala:73-74, 90`). Omitted: bytes pass through
-// unvalidated. The alias `ValidatePointFn` is declared in `autolykos-solution.ts` and is NOT
-// exported from the package root: callers pass a function of this shape.
+// unvalidated. Callers pass a callback matching the `ValidatePointFn` signature below.
 type ValidatePointFn = (bytes: Uint8Array, field: 'minerPk' | 'powOnetimePk') => Uint8Array
 export function parseAutolykosSolution(reader: ByteReader, version: number, validatePoint?: ValidatePointFn): AutolykosSolution
 export function serializeAutolykosSolution(s: AutolykosSolution, version: number): Uint8Array
@@ -318,7 +315,6 @@ export function serializeAutolykosSolution(s: AutolykosSolution, version: number
 
 export function calcBigN(version: number, height: number): number
 export function autolykosMessage(header: Header): Uint8Array  // 32 bytes
-// buildAutolykosSeed, genIndexes, hashElement are module-internal; not exported from index.ts
 export function verifyAutolykosV2(header: Header): boolean
   // throws AutolykosV1NotSupportedError on header.version === 1
 

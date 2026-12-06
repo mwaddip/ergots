@@ -21,7 +21,7 @@ class EvalError extends Error { code: string; cause?: unknown }   // cause: the 
 tupleColl(items: SValue[]): CollValue                             // the Coll[Any] a tuple of another arity than two takes (see "A collection's class" and "Tuples and non-pair tuple values"); `CollValue` is `Extract<SValue, { kind: 'Coll' }>`
 ```
 
-Public function signatures are stable from v0.2.0 onward; new arms slot into central dispatch (`eval/eval.ts`) without changing `evaluate`, `evaluateWith`, `reduceWith`, `makeContext`, or `EvalError`. `Env`, `evalExpr`, and the per-arm functions (`evalConst`, `evalIf`, `evalBlockValue`, …) are intentionally NOT exported — they are internal to the evaluator and may change without notice.
+The public evaluator entry points (`evaluate`, `evaluateWith`, `reduceWith`, `makeContext`, `EvalError`, and `tupleColl`) keep stable signatures from v0.2.0 onward while new arms slot into central dispatch (`eval/eval.ts`).
 
 `tupleColl(items)` is the one builder a caller uses when it binds a tuple value of another arity than two at an extension or register position: the resulting value's `elem` is `SANY_JVM`, the one object the readers recognise by identity (told from ergots' own `SAny` by `===`), and the class is `{ shape: 'array', specialised: false, array: 'Object' }`. `items` is one boxed `SValue` per tuple item, in order. A pair stays `{ kind: 'Tuple', items }`; the builder is for arities other than two.
 
