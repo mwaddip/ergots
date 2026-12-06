@@ -55,17 +55,20 @@ export function serializeContextExtension(ext: ContextExtension, w: ByteWriter, 
 }
 
 export function parseInput(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): Input {
-  const boxId = r.readBytes(32);
+  const boxId = new Uint8Array(r.readBytes(32));
   const proofLen = r.readUShortVLQ(
     'proof length',
     (n) => new TxParseError(`proof length ${n} exceeds 0xFFFF (JVM getUShort)`, 'count-out-of-range'),
   );
-  const proofBytes = r.readBytes(proofLen);
+  const proofBytes = new Uint8Array(r.readBytes(proofLen));
   const contextExtension = parseContextExtension(r, treeVersion, valDefTypes);
   return { boxId, spendingProof: { proofBytes, contextExtension } };
 }
 
 export function serializeInput(input: Input, w: ByteWriter, treeVersion: number): void {
+  if (input.boxId.length !== 32) {
+    throw new RangeError(`serializeInput: boxId must be 32 bytes, got ${input.boxId.length}`);
+  }
   w.writeBytes(input.boxId);
   // ProverResult.scala:34 writes the proof length with putUShort, which requires it to be at most 0xFFFF.
   if (input.spendingProof.proofBytes.length > 0xffff) {

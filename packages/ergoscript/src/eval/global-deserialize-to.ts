@@ -56,7 +56,10 @@ export function evalGlobalDeserializeTo(
     throw new EvalError('Global.deserializeTo expects Coll[Byte]', 'predef-input-not-byte-array')
   }
 
-  const tpe = explicitTypeArgs['T']!
+  const tpe = explicitTypeArgs['T']
+  if (!tpe) {
+    throw new EvalError('SGlobal.deserializeTo requires explicit type arg T', 'global-deserialize-failed')
+  }
   assertRuntimeType(tpe)
   ctx.addPerItemCost(100, 32, 32, arg.items.length)
   const bytes = collByteToUint8Array(arg, 'Global.deserializeTo')

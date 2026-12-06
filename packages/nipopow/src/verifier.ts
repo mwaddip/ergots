@@ -145,6 +145,11 @@ export function verifyParsedProof(proof: NipopowProof, opts: VerifyOptions = {})
   // configuration defect, not a property of this particular proof, so it
   // should surface identically regardless of what proof was passed.
   const { epochLength, useLastEpochs } = resolveDifficultyParams(opts);
+  const checkPoW = opts.checkPoW ?? true;
+  const v2ActivationHeight = opts.v2ActivationHeight ?? V2_ACTIVATION_HEIGHT_MAINNET;
+  if (typeof v2ActivationHeight !== 'number' || !Number.isFinite(v2ActivationHeight) || v2ActivationHeight < 0) {
+    throw new RangeError(`v2ActivationHeight must be a finite non-negative number, got ${String(v2ActivationHeight)}`);
+  }
 
   // Audit NIP-09: enforce the same scalar shape invariants that parseProof
   // does (NIP-03 m > 0, NIP-04 k > 0) for hand-built proofs that bypass the
@@ -176,9 +181,6 @@ export function verifyParsedProof(proof: NipopowProof, opts: VerifyOptions = {})
     );
   }
 
-  const checkPoW = opts.checkPoW ?? true;
-  const v2ActivationHeight = opts.v2ActivationHeight ?? V2_ACTIVATION_HEIGHT_MAINNET;
-
   // ── Step 1: Connections ────────────────────────────────────────────────────
   if (!hasValidConnections(proof, useLastEpochs)) {
     throw new ProofVerificationError('invalid connections', 'invalid-connections');
@@ -208,8 +210,6 @@ export function verifyParsedProof(proof: NipopowProof, opts: VerifyOptions = {})
   ];
 
   if (allHeaders.length === 0) {
-    // Defensive dead-code guard: NipopowProof always has suffixHead, so this
-    // branch is unreachable for any proof successfully returned by parseProof.
     throw new ProofVerificationError('empty proof headers chain', 'empty-proof');
   }
 

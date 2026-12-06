@@ -87,6 +87,9 @@ export function writeEnvelope(
       // input_to_sign: box_id + (proof = Empty) + extension. The empty proof
       // still serializes as a VLQ length of 0 (Input::sigma_serialize writes
       // `proof.sigma_serialize`, and ProofBytes::Empty emits put_usize_as_u32(0)).
+      if (i.boxId.length !== 32) {
+        throw new RangeError(`writeEnvelope: input boxId must be 32 bytes, got ${i.boxId.length}`);
+      }
       w.writeBytes(i.boxId);
       w.writeVlqU(0);
       serializeContextExtension(i.spendingProof.contextExtension, w, treeVersion);
@@ -109,6 +112,9 @@ export function writeEnvelope(
   const idToIndex = new Map<string, number>();
   for (const o of tx.outputCandidates) {
     for (const t of o.tokens) {
+      if (t.id.length !== 32) {
+        throw new RangeError(`writeEnvelope: token id must be 32 bytes, got ${t.id.length}`);
+      }
       const k = hex(t.id);
       if (!idToIndex.has(k)) {
         idToIndex.set(k, table.length);

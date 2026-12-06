@@ -142,8 +142,8 @@ function base58Decode(s: string): Uint8Array;
 
 Base58 (Bitcoin alphabet) codec. Exposed primarily for testing and tooling; address users should prefer `addressFromErgoTree` / `ergoTreeFromAddress` which include the prefix byte and checksum.
 
-- **`base58Encode`:** Leading zero bytes map to leading `'1'` characters (the standard Bitcoin convention). Empty input yields the empty string.
-- **`base58Decode`:** Throws `AddressDecodeError` with `code: 'bad-base58'` on any non-alphabet character. Empty input yields an empty `Uint8Array`.
+- **`base58Encode`:** Leading zero bytes map to leading `'1'` characters (the standard Bitcoin convention). Empty input yields the empty string. Throws `AddressDecodeError` with `code: 'too-long'` if input exceeds the max address byte length.
+- **`base58Decode`:** Throws `AddressDecodeError` with `code: 'bad-base58'` on any non-alphabet character or `code: 'too-long'` if input exceeds the max address string length. Empty input yields an empty `Uint8Array`.
 
 ### `parseSValue` / `serializeSValue` / `parseSType` / `serializeSType`
 
@@ -233,7 +233,7 @@ Bare `SigmaBoolean` wire round-trip (opcode + payload — the inner proposition 
 |---|---|---|
 | `MAX_TREE_SIZE` | `1_048_576` | Max input bytes for `parseTree` (1 MB; defensive cap against adversarial input) |
 | `MAX_PROPOSITION_SIZE` | `4096` | The tree's read window (JVM `SigmaConstants.MaxPropositionBytes`): a read that begins past `start + 4096` degrades a size-flagged tree and rejects an unsized one |
-| `VERSION` | `'0.3.0'` | Package version string |
+| `VERSION` | `'0.5.0'` | Package version string |
 
 ---
 

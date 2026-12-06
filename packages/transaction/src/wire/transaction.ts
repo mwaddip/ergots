@@ -145,7 +145,7 @@ export function parseTransactionFromReader(
   }
   const tokenTable: Uint8Array[] = [];
   for (let i = 0; i < nTokens; i++) {
-    tokenTable.push(r.readBytes(32));
+    tokenTable.push(new Uint8Array(r.readBytes(32)));
   }
 
   // outputs -- VLQ count, then each candidate body resolving token indices against `tokenTable`.

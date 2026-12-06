@@ -736,7 +736,7 @@ function registerHandlers(): void {
         'method-call-type-mismatch'
       )
     }
-    return { kind: 'GroupElement', value: GROUP_GENERATOR_BYTES }
+    return { kind: 'GroupElement', value: new Uint8Array(GROUP_GENERATOR_BYTES) }
   } })
 
   // Global.xor (106:2) delegates to the opcode's costing implementation
@@ -769,8 +769,11 @@ function registerHandlers(): void {
           'method-not-implemented'
         )
       }
-      // parse guarantees T for 106:9 (PropertyCall/MethodCall explicit type arg).
-      return { kind: 'Option', elem: explicitTypeArgs['T']!, value: args[0]! }
+      const elem = explicitTypeArgs['T']
+      if (!elem) {
+        throw new EvalError('SGlobal.some requires explicit type arg T', 'method-call-type-mismatch')
+      }
+      return { kind: 'Option', elem, value: args[0]! }
     },
     runtimeDescriptor: 'option-result',
     minVersion: 3,
@@ -797,8 +800,11 @@ function registerHandlers(): void {
           'method-not-implemented'
         )
       }
-      // parse guarantees T for 106:10 (PropertyCall explicit type arg).
-      return { kind: 'Option', elem: explicitTypeArgs['T']!, value: null }
+      const elem = explicitTypeArgs['T']
+      if (!elem) {
+        throw new EvalError('SGlobal.none requires explicit type arg T', 'method-call-type-mismatch')
+      }
+      return { kind: 'Option', elem, value: null }
     },
     runtimeDescriptor: 'option-result',
     minVersion: 3,

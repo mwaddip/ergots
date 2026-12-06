@@ -239,7 +239,13 @@ export class ByteReader {
    * the byte layout in the parser.
    */
   slice(start: number, end: number): Uint8Array {
-    if (start < 0 || end < start || end > this.bytes.length) {
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start < 0 ||
+      end < start ||
+      end > this.bytes.length
+    ) {
       throw new ReaderError(
         `slice(${start}, ${end}) out of bounds for buffer length ${this.bytes.length}`,
         'slice-out-of-bounds'

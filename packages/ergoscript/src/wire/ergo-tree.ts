@@ -30,7 +30,7 @@
 import type { ErgoTree, ParsedErgoTree, TreeHeader, SType, SValue, Expr } from '../mir/types'
 import { isUnparsedTree, NOTYPE_JVM, SANY_JVM } from '../mir/types'
 import { exprTpe } from '../mir/expr-tpe'
-import { ByteReader, ByteWriter, ReaderError, readVlqU32 } from '@ergots/scorex'
+import { ByteReader, ReaderError, readVlqU32 } from '@ergots/scorex'
 import { parseSType, STypeParseError } from './parse-stype'
 import { serializeSType } from './serialize-stype'
 import { parseSValue, SValueParseError } from './parse-svalue'
@@ -354,7 +354,7 @@ export function parseTreeFromReader(
       }
       throw new ErgoTreeParseError(`declared size runs past the end (${numBytes} > ${r.remaining})`, 'body-size-overflow', { cause: err })
     }
-    const unparsedBytes = r.readBytes(numBytes).slice()
+    const unparsedBytes = new Uint8Array(r.readBytes(numBytes))
     return { header, unparsedBytes, error: err instanceof Error ? err : new Error(String(err)) }
   } finally {
     openTrees.set(r, depth - 1)
@@ -387,7 +387,7 @@ export function parseErgoTreeBytes(
 ): Uint8Array {
   const treeStart = r.position
   const tree = parseTreeFromReader(r, { checkType: true }, valDefTypes)   // JVM ErgoBoxCandidate.scala:194 (checkType = true)
-  const span = r.slice(treeStart, r.position).slice()
+  const span = new Uint8Array(r.slice(treeStart, r.position))
   seedBoxTree(span, tree)
   return span
 }
@@ -454,7 +454,13 @@ export function serializeTree(tree: ErgoTree, maxLength?: number): Uint8Array {
     if (maxLength !== undefined && tree.unparsedBytes.length > maxLength) {
       throw new WriterLimitError(maxLength, tree.unparsedBytes.length)
     }
-    return tree.unparsedBytes
+    if (tree.unparsedBytes.length > MAX_TREE_SIZE) {
+      throw new ErgoTreeSerializeError(
+        `serialized tree size ${tree.unparsedBytes.length} exceeds MAX_TREE_SIZE ${MAX_TREE_SIZE}`,
+        'oversized',
+      )
+    }
+    return new Uint8Array(tree.unparsedBytes)
   }
 
   // Defensive: verify bits 0–4 of rawHeader (version, size flag, segregation flag) match the
@@ -500,47 +506,51 @@ export function serializeTree(tree: ErgoTree, maxLength?: number): Uint8Array {
     )
   }
 
-  // Two-pass: build the (constants + body) bytes first so we know the
-  // size to emit when hasSize is set. Even when hasSize is false the
-  // two-pass approach is cleaner — it avoids interleaving size-tracking
-  // logic with the emission path.
-  // When maxLength is set, reserve 1 byte for the header so inner aborts
-  // mid-serialization before allocating beyond maxLength.
-  const inner =
-    maxLength !== undefined
-      ? new BoundedByteWriter(Math.max(0, maxLength - 1))
-      : new ByteWriter()
-  if (tree.header.constantSegregation) {
-    inner.writeVlqU(tree.constants.length)
-    for (let i = 0; i < tree.constants.length; i++) {
-      serializeSType(tree.constantTypes[i]!, inner)
-      serializeSValue(tree.constantTypes[i]!, tree.constants[i]!, tree.header.version, inner)
-    }
-  }
-  serializeExpr(tree.body, inner, tree.header.version)
-  const innerBytes = inner.toBytes()
-
-  const outer = maxLength !== undefined ? new BoundedByteWriter(maxLength) : new ByteWriter()
-  outer.writeU8(tree.header.rawHeader)
-  if (tree.header.hasSize) {
-    outer.writeVlqU(innerBytes.length)
-  }
-  outer.writeBytes(innerBytes)
-  const bytes = outer.toBytes()
-
-  // Audit ERG-04 / ERG-05: the serializer must not emit a size or a constants count that
-  // parseTree refuses outright: its MAX_TREE_SIZE envelope cap, and the constants count's
-  // SAFE_NEW_ARRAY_MAX (the JVM's safeNewArray, core/.../sigma/util/package.scala:7-18).
-  if (bytes.length > MAX_TREE_SIZE) {
-    throw new ErgoTreeSerializeError(
-      `serialized tree size ${bytes.length} exceeds MAX_TREE_SIZE ${MAX_TREE_SIZE}`,
-      'oversized',
-    )
-  }
   if (tree.constants.length > SAFE_NEW_ARRAY_MAX) {
     throw new ErgoTreeSerializeError(
       `constants count ${tree.constants.length} exceeds ${SAFE_NEW_ARRAY_MAX} (the parse bound, JVM safeNewArray)`,
       'too-many-constants',
+    )
+  }
+
+  // Two-pass: build the (constants + body) bytes first so we know the
+  // size to emit when hasSize is set. Reserve 1 byte for the header so
+  // inner aborts mid-serialization before allocating beyond the cap.
+  const effectiveMax = maxLength !== undefined ? maxLength : MAX_TREE_SIZE
+  const inner = new BoundedByteWriter(Math.max(0, effectiveMax - 1))
+  let bytes: Uint8Array
+  try {
+    if (tree.header.constantSegregation) {
+      inner.writeVlqU(tree.constants.length)
+      for (let i = 0; i < tree.constants.length; i++) {
+        serializeSType(tree.constantTypes[i]!, inner)
+        serializeSValue(tree.constantTypes[i]!, tree.constants[i]!, tree.header.version, inner)
+      }
+    }
+    serializeExpr(tree.body, inner, tree.header.version)
+    const innerBytes = inner.toBytes()
+
+    const outer = new BoundedByteWriter(effectiveMax)
+    outer.writeU8(tree.header.rawHeader)
+    if (tree.header.hasSize) {
+      outer.writeVlqU(innerBytes.length)
+    }
+    outer.writeBytes(innerBytes)
+    bytes = outer.toBytes()
+  } catch (err) {
+    if (maxLength === undefined && err instanceof WriterLimitError) {
+      throw new ErgoTreeSerializeError(
+        `serialized tree size exceeds MAX_TREE_SIZE ${MAX_TREE_SIZE}`,
+        'oversized',
+      )
+    }
+    throw err
+  }
+
+  if (bytes.length > MAX_TREE_SIZE) {
+    throw new ErgoTreeSerializeError(
+      `serialized tree size ${bytes.length} exceeds MAX_TREE_SIZE ${MAX_TREE_SIZE}`,
+      'oversized',
     )
   }
   return bytes

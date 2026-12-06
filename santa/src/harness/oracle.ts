@@ -3,7 +3,7 @@
 
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { Grading, type Json, type JsonObject, isObject, structuralEqual, verdictJson } from "./grading.js";
 import { discover, parseScope, select } from "./selection.js";
 
@@ -37,7 +37,9 @@ function selections(doc: JsonObject): void {
   const files = list(doc, "files");
   const want = cases(doc);
   // a path the tree cannot hold (absolute, or climbing out with `..`) is refused before anything is written
-  const leaves = (rel: string): boolean => rel === "" || rel.startsWith("/") || rel.split("/").some((p) => p === "" || p === "." || p === "..");
+  const leaves = (rel: string): boolean =>
+    rel === "" || rel.startsWith("/") || rel.includes("\\") || isAbsolute(rel) ||
+    rel.split("/").some((p) => p === "" || p === "." || p === "..");
   const bad = files.map((f) => (typeof f.path === "string" ? f.path : "")).find(leaves);
   if (bad !== undefined) throw new Error(`a file path that leaves the tree: ${JSON.stringify(bad)}`);
   const root = mkdtempSync(join(tmpdir(), "santa-selection-"));

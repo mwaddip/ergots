@@ -14,7 +14,9 @@
     "directory": "packages/transaction"
   },
   "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
-  "files": ["dist", "src", "README.md"],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "src", "README.md", "LICENSE"],
   "scripts": {
     "build": "tsup",
     "prepublishOnly": "npm run build",
@@ -27,5 +29,7 @@
     "@ergots/ergoscript": "0.5.0",
     "@ergots/scorex": "0.3.0"
   },
-  "devDependencies": { "@types/node": "^22.0.0", "jsdom": "^29.1.1", "tsup": "^8.5.1", "typescript": "^5.5.0", "vitest": "^2.0.0" }
+  "devDependencies": { "@types/node": "^22.0.0", "jsdom": "^29.1.1", "tsup": "^8.5.1", "typescript": "^5.5.0", "vitest": "^2.0.0" },
+  "engines": { "node": ">=20" },
+  "keywords": ["ergo", "transaction", "validation", "serialization", "blockchain", "browser"]
 }

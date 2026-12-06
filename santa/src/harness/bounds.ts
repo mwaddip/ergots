@@ -27,8 +27,11 @@ export type Outcome =
 export function budget(doc: Json): Budget | null {
   if (!isObject(doc) || doc.limits === undefined) return null;
   const l = doc.limits;
-  const ok = (v: Json | undefined): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
-  if (!isObject(l) || !ok(l.memory_mb) || !ok(l.wall_s)) throw new Error(`a malformed \`limits\`: ${JSON.stringify(l)}`);
+  const okMem = (v: Json | undefined): v is number =>
+    typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v * 2048 <= Number.MAX_SAFE_INTEGER;
+  const okWall = (v: Json | undefined): v is number =>
+    typeof v === "number" && Number.isSafeInteger(v) && v > 0 && v * 1000 <= Number.MAX_SAFE_INTEGER;
+  if (!isObject(l) || !okMem(l.memory_mb) || !okWall(l.wall_s)) throw new Error(`a malformed \`limits\`: ${JSON.stringify(l)}`);
   return { memoryMb: l.memory_mb, wallS: l.wall_s };
 }
 
@@ -39,7 +42,10 @@ const read = (p: string): string | null => { try { return readFileSync(p, "utf8"
 /** /proc/<pid>/stat after the command's ")": state, ppid, pgrp, … */
 const statFields = (pid: string): string[] | null => {
   const s = read(`/proc/${pid}/stat`);
-  return s === null ? null : s.slice(s.lastIndexOf(")") + 1).trim().split(/\s+/);
+  if (s === null) return null;
+  const close = s.lastIndexOf(")");
+  if (close < 0) return null;
+  return s.slice(close + 1).trim().split(/\s+/);
 };
 const pids = (): string[] => { try { return readdirSync("/proc").filter((n) => /^\d+$/.test(n)); } catch { return []; } };
 
@@ -57,7 +63,10 @@ export function groupMemory(pgid: number): { nowKib: number; peakKib: number } {
   return { nowKib, peakKib };
 }
 
-const killGroup = (pgid: number): void => { try { process.kill(-pgid, "SIGKILL"); } catch { /* already gone */ } };
+const killGroup = (pgid: number): void => {
+  if (!Number.isInteger(pgid) || pgid <= 1) return;
+  try { process.kill(-pgid, "SIGKILL"); } catch { /* already gone */ }
+};
 
 /** The out-of-memory signatures of the runtimes SANTA's runners use: Node's heap exhaustion (SIGABRT), the JVM's
  *  (an OutOfMemoryError, exit 3, or a native commit failure), Rust's allocation-failure abort. */
@@ -78,9 +87,13 @@ export function runChild(cmd: string[], b: Budget, stderr: string, peakReport: s
   // bash prints the child's pid, its group id; after the child, it kills what the child left in its group (the group
   // outlives its reaped leader while it has members)
   const wrapper = 'set -m; ulimit -d "$1"; shift; "$@" >/dev/null & c=$!; echo $c; wait $c; s=$?; kill -KILL -- -$c 2>/dev/null; exit $s';
-  const bash = spawn("bash", ["-c", wrapper, "bash", String(backstopMb(b) * 1024), ...cmd],
-    { stdio: ["ignore", "pipe", fd] });
-  closeSync(fd);
+  let bash: ReturnType<typeof spawn>;
+  try {
+    bash = spawn("bash", ["-c", wrapper, "bash", String(backstopMb(b) * 1024), ...cmd],
+      { stdio: ["ignore", "pipe", fd] });
+  } finally {
+    closeSync(fd);
+  }
   const deadline = performance.now() + b.wallS * 1000; // monotonic: a wall-clock step moves no deadline
   const over = (kib: number): boolean => kib > b.memoryMb * 1024;
   return new Promise((resolve) => {
@@ -93,7 +106,14 @@ export function runChild(cmd: string[], b: Budget, stderr: string, peakReport: s
       if (child !== null) return;
       said += d;
       const nl = said.indexOf("\n");
-      if (nl >= 0) child = Number(said.slice(0, nl)) || null;
+      if (nl >= 0) {
+        const rawPid = said.slice(0, nl).trim();
+        const parsed = /^[1-9]\d*$/.test(rawPid) ? Number(rawPid) : null;
+        if (parsed !== null && Number.isSafeInteger(parsed) && parsed > 1) {
+          child = parsed;
+          if (verdict !== null) killGroup(child);
+        }
+      }
     });
     const stop = (o: Outcome): void => {
       if (verdict !== null) return;
@@ -118,6 +138,7 @@ export function runChild(cmd: string[], b: Budget, stderr: string, peakReport: s
     const done = (o: Outcome): void => {
       clearTimeout(timer);
       interrupt?.removeEventListener("abort", onAbort);
+      if (child !== null) killGroup(child);
       resolve(o);
     };
     bash.on("error", (e) => done({ kind: "crashed", note: `cannot start the bounded child: ${e.message}` }));

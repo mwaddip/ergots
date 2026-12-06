@@ -266,9 +266,9 @@ export function autolykosHitForMessage(
 export function autolykosHitForMessageWithChecks(
   k: number, msg: Uint8Array, nonce: Uint8Array, h: Uint8Array, N: number,
 ): bigint {
-  if (k < 2) throw new PowHitInvalidParamsError(`powHit requires k >= 2, got ${k}`);
+  if (!Number.isInteger(k) || k < 2) throw new PowHitInvalidParamsError(`powHit requires integer k >= 2, got ${k}`);
   if (k > 32) throw new PowHitInvalidParamsError(`powHit requires k <= 32, got ${k}`);
-  if (N < 16) throw new PowHitInvalidParamsError(`powHit requires N >= 16, got ${N}`);
+  if (!Number.isSafeInteger(N) || N < 16) throw new PowHitInvalidParamsError(`powHit requires safe integer N >= 16, got ${N}`);
   return autolykosHitForMessage(k, msg, nonce, h, N);
 }
 

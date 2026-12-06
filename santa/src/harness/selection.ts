@@ -1,7 +1,7 @@
 // The scope a runner declares (runner.json) and selection (SANTA's runner-integration §2, §4.1): which vector files of a
 // SANTA checkout the runner grades. Node's standard library only.
 
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type Json, isObject } from "./grading.js";
 
@@ -67,14 +67,23 @@ export interface VectorFile { rel: string; tier: string; version: string; proven
  *  entry is listed (a dangling link among them fails loudly when it is read). */
 export function discover(vectors: string): VectorFile[] {
   const rels: string[] = [];
+  const visitedDirs = new Set<string>();
   const isDir = (p: string): boolean => { try { return statSync(p).isDirectory(); } catch { return false; } };
   const walk = (dir: string, prefix: string): void => {
-    let names: string[];
-    try { names = readdirSync(dir); } catch { return; }
-    for (const name of names) {
-      const full = join(dir, name), rel = prefix ? `${prefix}/${name}` : name;
-      if (isDir(full)) walk(full, rel);
-      else if (name.endsWith(".json") && rel !== "grading.json") rels.push(rel);
+    let canonical: string;
+    try { canonical = realpathSync(dir); } catch { return; }
+    if (visitedDirs.has(canonical)) return;
+    visitedDirs.add(canonical);
+    try {
+      let names: string[];
+      try { names = readdirSync(dir); } catch { return; }
+      for (const name of names) {
+        const full = join(dir, name), rel = prefix ? `${prefix}/${name}` : name;
+        if (isDir(full)) walk(full, rel);
+        else if (name.endsWith(".json") && rel !== "grading.json") rels.push(rel);
+      }
+    } finally {
+      visitedDirs.delete(canonical);
     }
   };
   walk(vectors, "");

@@ -4,7 +4,8 @@ import { boxIdOf, boxTreeOf, reduceWith, verifySignature, isUnparsedTree, estima
 import { TxValidationError } from '../errors';
 import { MAX_BOX_SIZE, MAX_SCRIPT_SIZE, INTERPRETER_INIT_COST, resolveParameters } from '../params';
 import { hex, bytesEqual, I64_MAX } from './_bytes';
-import { transactionId, signingMessage } from '../wire/signing-message';
+import { blake2b256 } from '@ergots/scorex';
+import { signingMessage } from '../wire/signing-message';
 import { promoteCandidate, buildInputContext, JIT_COST_PER_BLOCK_COST } from '../context';
 import { storageRentVerdict, rentOutputIndicesDistinct, STORAGE_CONTRACT_COST } from './storage-rent';
 import { serializeBox } from './_box';
@@ -48,6 +49,9 @@ export function computeBoxId(box: ErgoBox): Uint8Array { return boxIdOf(box); }
  *  the negative-height rule applies at every version but 1. `params.blockVersion` is already
  *  that signed byte when the caller is `validateStateful`; a direct caller passes it so. */
 export function checkStructural(tx: ErgoLikeTransaction, deps: StatefulDeps, params: ChainParameters): void {
+  if (tx.inputs.length === 0) {
+    throw new TxValidationError('transaction must have at least one input', 'inputs-empty');
+  }
   // 1 — input-box provisioning (ordered): count + computed box id, inputs then data-inputs.
   // Rule 108 (txPositiveAssets, ErgoTransaction.scala:403-405): check every output token amount
   // is strictly positive BEFORE output box serialization (a negative token amount cannot be VLQ-encoded).
@@ -145,9 +149,6 @@ export function checkStructural(tx: ErgoLikeTransaction, deps: StatefulDeps, par
   }
   const outTok = new Map<string, bigint>();
   for (let i = 0; i < tx.outputCandidates.length; i++) for (const t of tx.outputCandidates[i]!.tokens) {
-    if (t.amount <= 0n) {
-      throw new TxValidationError(`output ${i} token ${hex(t.id)} amount ${t.amount} must be positive`, 'token-amount-invalid', { outputIndex: i });
-    }
     const next = (outTok.get(hex(t.id)) ?? 0n) + t.amount;
     if (next > I64_MAX) throw new TxValidationError(`output token ${hex(t.id)} amount overflows i64`, 'token-amount-invalid', { outputIndex: i });
     outTok.set(hex(t.id), next);
@@ -225,8 +226,8 @@ export function validateStateful(tx: ErgoLikeTransaction, deps: StatefulDeps): n
 
   const { headers, genesisStateDigest, preHeader } = deps.stateContext;
   const maxBlockCost = params.maxBlockCost;   // block-cost budget (JVM ErgoLikeContext costLimit / 10)
-  const txId = transactionId(tx);
   const msg = signingMessage(tx);
+  const txId = blake2b256(msg);
   const outputs = tx.outputCandidates.map((c, i) => {
     const box = promoteCandidate(c, txId, i);
     box.retainedBytes = serializeBox(box);
