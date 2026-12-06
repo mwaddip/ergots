@@ -116,7 +116,7 @@ describe('SAvlTree.insertOrUpdate — V3 dispatcher-gating cost parity', () => {
   // specifically (v3 - v2) > 0.
   //
   // The V2 reject cost is the envelope cost: methodCall(4) + receiver Const +
-  // args Consts, accumulated before the minVersion gate at method-call.ts:144.
+  // args Consts, accumulated before the minVersion gate in `evalCall` (`method-call.ts`).
   // The fixture's `expected_cost: 0` on the v2-reject entry is a sentinel (the
   // fixture-driven oracle test above skips cost assertion on throw entries);
   // the actual numeric cost-at-throw is asserted here instead.
@@ -134,7 +134,7 @@ describe('SAvlTree.insertOrUpdate — V3 dispatcher-gating cost parity', () => {
 
     // Capture the V2 reject cost: evaluateWith throws but the EvalContext
     // accumulates cost up to the throw (cost-before-throw semantics from
-    // 2h-c.2 dispatcher; see method-call.ts:116-150).
+    // `evalCall` in `method-call.ts`).
     const v2Tree = scenarioTree(v2Reject)
     const v2Ctx = makeContext(rehydrateEvalOpts(v2Reject.opts_json))
     const err = captureEvalError(() => evaluateWith(v2Tree, v2Ctx))

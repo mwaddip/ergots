@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { ByteReader, parseHeader } from '@ergots/scorex'
 import { collEquals, collOverArray, fromData } from '../../src/coll'
-import { evaluateWith } from '../../src/eval/evaluate'
-import { evalExpr } from '../../src/eval/eval'
 import { Env } from '../../src/eval/env'
+import { evalExpr } from '../../src/eval/eval'
+import { evaluateWith } from '../../src/eval/evaluate'
 import { makeContext } from '../../src/eval/eval-context'
 import { primitiveValueEqual } from '../../src/eval/bin-op/relation'
 import { jvmTypeEquals } from '../../src/mir/jvm-types'
@@ -316,9 +316,10 @@ describe('Coll.equals pair-shape rules (CollsOverArrays.scala:142-154,162-176,27
     evalVector('0b1f930c58010204ad0c58010204d9010158950100860204020404860205020404', true, 104)
   })
   it('control: Coll[AvlTree]().map(_.keyLength) == Coll[Int]() uses concrete EQ_COA_Int cost (54)', () => {
-    // Coll[AvlTree]().map(_.keyLength) == Coll[Int]() at tree v0:
-    // SAvlTree.keyLength (100:3) is catalogued as SInt, so both sides have
-    // elem SInt and take the JVM bulk EQ_COA_Int path (comparer cost 18, total 54).
+    // Source-derived from DataValueComparer.scala:221-225 & transformers.scala:40-48:
+    // Coll[AvlTree]().map(_.keyLength) == Coll[Int]() at tree v0 resolves SAvlTree.keyLength (100:3)
+    // to SInt via evalStaticExprType, so both sides have elem SInt and take the JVM bulk EQ_COA_Int
+    // path: Const(5) + FuncValue(5) + MapCollection(20+1) + Const(5) + MatchType(1) + EQ_COA_Int(15+2) = 54.
     const { tree, ctx } = vectorContext('0093ad0c6400d9010164db640372011000')
     expect(evaluateWith(tree, ctx)).toEqual({ kind: 'Boolean', value: true })
     expect(ctx.jitCost).toBe(54)
@@ -355,6 +356,30 @@ describe('Coll.equals pair-shape rules (CollsOverArrays.scala:142-154,162-176,27
     expect(evalExpr(expr, Env.empty(), ctx)).toEqual({ kind: 'Boolean', value: true })
     // ConcreteCollection(20) + FuncValue(5) + MapCollection(20+1=21) + Const(5) + MatchType(1) + EQ_COA_Int(15+2=17) = 69
     expect(ctx.jitCost).toBe(69)
+  })
+  it('rejects Coll[Box]().map(_.R4) before MapCollection cost because SBox.R4 returns unbound Option[T]', () => {
+    // Source-derived from methods.scala:1270-1286 & Evaluation.scala:50,54-55:
+    // SBox.R4 (99:13) has signature SBox => Option[T] with no explicit type args, so T stays
+    // unbound and MapCollection.eval refuses stypeToRType(Option[T]) before charging MapCollection.
+    const expr: Expr = {
+      tag: 'Map',
+      input: { tag: 'Collection', kind: 'Exprs', elemTpe: { tag: 'SBox' }, items: [] },
+      mapper: {
+        tag: 'FuncValue',
+        args: [{ id: 1, tpe: { tag: 'SBox' } }],
+        body: {
+          tag: 'PropertyCall',
+          typeId: 99,
+          methodId: 13,
+          obj: { tag: 'ValUse', valId: 1, tpe: { tag: 'SBox' } },
+          explicitTypeArgs: {},
+        },
+      },
+    }
+    const ctx = makeContext({ treeVersion: 0, activatedScriptVersion: 0 })
+    expect(captureEvalError(() => evalExpr(expr, Env.empty(), ctx)).code).toBe('unsupported-value-type')
+    // ConcreteCollection(20) + FuncValue(5) = 25 (before MapCollection per-item cost).
+    expect(ctx.jitCost).toBe(25)
   })
   it('collEquals rejects PairOfCols vs CollOverArray below tree v3 and accepts at v3+', () => {
     const pairTpe: SType = { tag: 'STuple', items: [{ tag: 'SInt' }, { tag: 'SInt' }] }

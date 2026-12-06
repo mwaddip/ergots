@@ -7,7 +7,7 @@
  * surface (2⁶³ → Long(-2⁶³), u64-max → Long(-1)). ErgoBox.value / token
  * amounts stay RAW unbounded-bigint internally (serialize byte-identity);
  * only the SLong VIEW applies BigInt.asIntN(64,·) — same model as the F2
- * SHeader/SPreHeader timestamp fix (method-call.ts:338).
+ * SHeader/SPreHeader timestamp fix (`method-call.ts`, `SPreHeader.timestamp`).
  *
  * Covers the four view sites; site 3 (R2 token tuples via
  * extract-register-as.ts tokensToCollTupleSValue) is NOT covered by the

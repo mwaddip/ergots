@@ -37,8 +37,8 @@ export function evalCollection(e: Collection, env: Env, ctx: EvalContext): SValu
     )
   }
   // kind === 'Exprs': values.scala:890 allocates Array.ofDim(len)(tElement.classTag)
-  // before evaluating items; each item is checkType-verified (:894) and stored into the
-  // typed array (:895) before the next item runs.
+  // via Evaluation.stypeToRType before evaluating items; each item is checkType-verified
+  // (:894) and stored into the typed array (:895) before the next item runs.
   const arrayClass = arrayClassOf(e.elemTpe)
   const items: SValue[] = []
   for (const item of e.items) {

@@ -88,7 +88,7 @@ describe('SPreHeader.minerPk handler', () => {
     const err = captureEvalError(() => evalPropertyCall(e, Env.empty(), ctx))
     expect(err).toBeInstanceOf(EvalError)
     // SPreHeader handlers reuse 'method-not-implemented' per compact taxonomy
-    // option 1 — mirrors SPreHeader.timestamp at method-call.ts:244.
+    // option 1 — mirrors SPreHeader.timestamp in `method-call.ts`.
     expect(err.code).toBe('method-not-implemented')
     // 4 (dispatcher) + 1 (Context arm) + 10 (handler before throw) = 15
     expect(ctx.jitCost).toBe(15)

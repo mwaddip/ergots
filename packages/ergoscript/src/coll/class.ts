@@ -20,12 +20,11 @@
  */
 
 import type { SType, SValue } from '../mir/types'
-import { SANY_JVM } from '../mir/types'
+import { NOTYPE_JVM, SANY_JVM } from '../mir/types'
 
 /**
  * A typed refusal from the module when `stypeToRType` has no runtime type for
- * the item type handed in: top-level `STypeVar`, `SFunc` of arity other than
- * one or with type parameters, and any `SType` tag the module does not know.
+ * a descriptor or one of its components.
  *
  * Mirrors the JVM's `sys.error` arm of `Evaluation.stypeToRType`
  * (`core/shared/src/main/scala/sigma/Evaluation.scala:54-55` at 6.0.7). The
@@ -158,11 +157,16 @@ export type CollValue = Extract<SValue, { kind: 'Coll' }>
  * `collRType(AnyType)` — `Coll`. Every `SColl` is `CollType`, whose class tag
  * is `Coll[A]`: array class `Coll`.
  *
- * Throws for a type `stypeToRType` refuses (`_ =>` arm at :53-54): an
- * `STypeVar`, an `SFunc` of another arity than one, a type the reference
- * does not know.
+ * Resolves component types before returning the enclosing class tag.
  */
 export function arrayClassOf(elem: SType): ArrayClass {
+  return arrayClassOfWalk(elem, undefined)
+}
+
+function arrayClassOfWalk(elem: SType, seen: Set<SType> | undefined): ArrayClass {
+  if (elem === NOTYPE_JVM) {
+    throw new CollTypeRefused('stypeToRType refuses NoType', 'NoType')
+  }
   switch (elem.tag) {
     case 'SBoolean':
       return 'boolean'
@@ -200,21 +204,47 @@ export function arrayClassOf(elem: SType): ArrayClass {
       return 'Global'
     case 'SString':
       return 'String'
-    case 'SColl':
+    case 'SColl': {
+      const s = seen ?? new Set<SType>()
+      if (!s.has(elem)) {
+        arrayClassOfWalk(elem.elem, s)
+        s.add(elem)
+      }
       return 'Coll'
-    case 'SOption':
+    }
+    case 'SOption': {
+      const s = seen ?? new Set<SType>()
+      if (!s.has(elem)) {
+        arrayClassOfWalk(elem.elem, s)
+        s.add(elem)
+      }
       return 'Option'
-    case 'STuple':
+    }
+    case 'STuple': {
+      const s = seen ?? new Set<SType>()
+      if (!s.has(elem)) {
+        for (const item of elem.items) arrayClassOfWalk(item, s)
+        s.add(elem)
+      }
       return elem.items.length === 2 ? 'Tuple2' : 'Coll'
+    }
     case 'SFunc':
-      if (elem.args.length === 1 && elem.tpeParams.length === 0) return 'Function1'
+      if (elem.args.length === 1 && elem.tpeParams.length === 0) {
+        const s = seen ?? new Set<SType>()
+        if (!s.has(elem)) {
+          arrayClassOfWalk(elem.args[0]!, s)
+          arrayClassOfWalk(elem.result, s)
+          s.add(elem)
+        }
+        return 'Function1'
+      }
       throw new CollTypeRefused(
-        `arrayClassOf: stypeToRType refuses SFunc of arity ${elem.args.length}`,
+        `stypeToRType refuses SFunc with ${elem.args.length} arguments and ${elem.tpeParams.length} type parameters`,
         'SFunc',
       )
     case 'STypeVar':
       throw new CollTypeRefused(
-        `arrayClassOf: stypeToRType refuses STypeVar(${elem.name})`,
+        `stypeToRType refuses STypeVar(${elem.name})`,
         'STypeVar',
       )
     default: {
@@ -314,7 +344,7 @@ export function dataClass(elem: SType): CollClass {
     const [a, b] = elem.items as [SType, SType]
     return { shape: 'pairs', ls: dataClassSide(a), rs: dataClassSide(b) }
   }
-  return { shape: 'array', specialised: false, array: arrayClassOf(elem) }
+  return { shape: 'array', specialised: false, array: arrayClassOf(dataItemType(elem)) }
 }
 
 /**

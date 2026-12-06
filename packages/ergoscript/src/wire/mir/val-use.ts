@@ -22,6 +22,7 @@
  */
 
 import type { SType, ValUse } from '../../mir/types'
+import { recordValUseFromStore } from '../../mir/expr-tpe'
 import { ByteReader, ByteWriter, readVlqU32 } from '@ergots/scorex'
 import { ExprParseError, ExprSerializeError } from '../errors'
 
@@ -46,7 +47,9 @@ export function parseValUse(
       'val-use-unknown-id'
     )
   }
-  return { tag: 'ValUse', valId, tpe }
+  const node: ValUse = { tag: 'ValUse', valId, tpe }
+  recordValUseFromStore(node, valDefTypes)
+  return node
 }
 
 /**

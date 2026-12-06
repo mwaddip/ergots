@@ -2,9 +2,8 @@
  * `MethodCall` + `PropertyCall` dispatcher — routes to per-method handlers
  * via a (typeId, methodId) registry.
  *
- * `evalMethodCall` and `evalPropertyCall` evaluate the receiver before charging
- * the 4-unit `MethodCall` overhead (`values.scala:1361-1393`), then evaluate
- * arguments left-to-right before dispatching.
+ * The JVM evaluates the receiver, charges 4, resolves any fixed-method
+ * descriptors, then evaluates the arguments (`values.scala:1361-1399`).
  *
  * The registry is module-internal. Handlers are registered inline below the
  * dispatcher definition (in this same file) — keeping co-location simple
@@ -42,19 +41,18 @@
  *                                  ctx.preHeader === undefined; code originated in global-vars.ts / get-var.ts.
  */
 
-import type { ErgoBox, MethodCall, PropertyCall, SType, SValue } from '../mir/types'
-import { isOwnSAny } from '../mir/jvm-types'
+import type { ErgoBox, Expr, MethodCall, PropertyCall, SType, SValue } from '../mir/types'
 import type { Header } from '@ergots/scorex'
 import { GROUP_GENERATOR_BYTES } from './_group-generator'
 import type { Env } from './env'
 import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { activatedScriptVersion } from './_activated-version'
+import { hasSAny } from '../mir/stype-helpers'
+import { specializeMethodRange } from '../mir/method-signatures'
+import { MAP_SIGNATURE, canSpecializeMapper, evalStaticExprType } from './_eval-call-tpe'
 import { evalExpr } from './eval'
-import { exprTpe } from '../mir/expr-tpe'
-import { evalMappedCollection } from './coll-map'
 import { assertCheckedNode } from './_check-type'
-import { SCOLL_BYTE, creationInfoTupleSValue } from './_box-synthesis'
 import { boxBytesOf, boxIdOf } from './_box-id'
 import { serializeBoxBytesWithoutRef } from '../wire/ergo-box-bytes'
 import { STypeSerializeError } from '../wire/serialize-stype'
@@ -80,10 +78,11 @@ import {
 } from './savltree'
 import { evalSCollFlatMap } from './scoll-flat-map'
 import { xorWithCosting } from './xor'
+import { evalMappedCollection } from './coll-map'
 import { evalCollReverse, evalCollGet, evalCollStartsWith, evalCollEndsWith } from './scoll-v6'
 import {
+  assertRuntimeType,
   byteColl,
-  collOverArray,
   fromArray,
   getOrElse as collGetOrElse,
   indices as collIndices,
@@ -99,8 +98,8 @@ import { evalGlobalDecodeNbits } from './global-decode-nbits'
 import { evalGlobalPowHit } from './global-pow-hit'
 import { evalGlobalSerialize } from './global-serialize'
 import { numericV6Handlers } from './_numeric-v6'
-import { getRegisterEntry } from './extract-register-as'
-import { hasTypeVar, sTypeEquals } from '../mir/stype-helpers'
+import { readBoxRegister } from './extract-register-as'
+import { sTypeEquals } from '../mir/stype-helpers'
 import { evalSOptionMap } from './soption-map'
 import { evalSOptionFilter } from './soption-filter'
 import { umod, umodInverse } from './_ubi-modular'
@@ -124,11 +123,8 @@ import {
 } from './sheader'
 
 // Module-level SType singletons used in handler helpers.
-// Coll[STuple[SColl[Byte], Long]] — return type for tokensCollOf.
 // SBox — element type for dataInputsCollOf.
 // SHeader — element type for headersCollOf.
-const SLONG: SType = { tag: 'SLong' }
-const STUPLE_COLLBYTE_LONG: SType = { tag: 'STuple', items: [SCOLL_BYTE, SLONG] }
 const SBOX: SType = { tag: 'SBox' }
 const SHEADER: SType = { tag: 'SHeader' }
 
@@ -148,6 +144,7 @@ export type HandlerFn = (
 interface HandlerEntry {
   handler: HandlerFn
   minVersion?: number // optional ErgoTreeVersion gate; undefined = always callable
+  runtimeDescriptor?: 'type-argument' | 'option-result'
 }
 
 function handlerKey(typeId: number, methodId: number): string {
@@ -190,34 +187,41 @@ function widenReflectiveArguments(key: string, args: SValue[]): void {
 }
 
 export function evalMethodCall(e: MethodCall, env: Env, ctx: EvalContext): SValue {
-  const obj = evalExpr(e.obj, env, ctx)
-  ctx.addCost(4) // sigma-state 6.0.7 values.scala:1361-1363
-  const args = e.args.map((a) => evalExpr(a, env, ctx))
-  return dispatch(e.typeId, e.methodId, obj, args, ctx, e.explicitTypeArgs, { mc: e, env })
+  return evalCall(e, e.args, env, ctx, { mc: e, env })
 }
 
 /** The JVM uses MethodCall.eval for a zero-argument property (values.scala:1351,1361-1389). */
 export function evalPropertyCall(e: PropertyCall, env: Env, ctx: EvalContext): SValue {
-  const obj = evalExpr(e.obj, env, ctx)
-  ctx.addCost(4) // PropertyCallSerializer.scala:51 constructs the same JVM MethodCall node.
-  // v6 P4: forward e.explicitTypeArgs (now a REQUIRED field, always present —
-  // `{}` for all pre-v6-P4 PropertyCall nodes; populated for SGlobal.none[T]
-  // 106:10, the first PropertyCall-opcode method with a wire type-arg).
-  return dispatch(e.typeId, e.methodId, obj, [], ctx, e.explicitTypeArgs, undefined)
+  return evalCall(e, [], env, ctx, undefined)
 }
 
-/** Dispatch evaluated operands, including reflective lookup refusals (values.scala:1381-1389, SMethod.scala:139-161). */
-function dispatch(
-  typeId: number,
-  methodId: number,
-  obj: SValue,
-  args: SValue[],
+/**
+ * Shared call evaluation mirroring JVM `MethodCall.eval` (`values.scala:1360-1391`) and
+ * `SMethod.evalMethod` / `invokeFixed` descriptor conversion (`SMethod.scala:108-114`):
+ * evaluate receiver, charge overhead 4, resolve fixed-method type descriptors, evaluate args,
+ * then dispatch the handler (including reflective-eval misses).
+ */
+function evalCall(
+  e: MethodCall | PropertyCall,
+  argExprs: Expr[],
+  env: Env,
   ctx: EvalContext,
-  explicitTypeArgs: Record<string, SType>,
   extra: { mc: MethodCall; env: Env } | undefined
 ): SValue {
+  const obj = evalExpr(e.obj, env, ctx)
+  ctx.addCost(4)
+  const { typeId, methodId, explicitTypeArgs } = e
   const key = handlerKey(typeId, methodId)
   const entry = HANDLERS.get(key)
+  // MethodCall.eval resolves fixed-method descriptors after the overhead and
+  // before evaluating arguments or charging the method's own cost.
+  if (entry?.runtimeDescriptor !== undefined && (ctx.treeVersion ?? 0) >= (entry.minVersion ?? 0)) {
+    const tpe = explicitTypeArgs['T']
+    if (tpe !== undefined) {
+      assertRuntimeType(entry.runtimeDescriptor === 'option-result' ? { tag: 'SOption', elem: tpe } : tpe)
+    }
+  }
+  const args = argExprs.map((arg) => evalExpr(arg, env, ctx))
   if (entry === undefined) {
     rejectUnboundJvmMethod(typeId, methodId, ctx)
     throw new EvalError(
@@ -279,37 +283,44 @@ function registerHandlers(): void {
     assertCheckedNode(extra.mc.args[1]!, fallback, ctx)
     return collGetOrElse(obj, index.value, fallback)
   } })
-  HANDLERS.set(handlerKey(12, 3), { handler: (obj, args, ctx, _typeArgs, extra) => {
-    const mapper = args[0]
-    if (obj.kind !== 'Coll' || args.length !== 1 || mapper?.kind !== 'Lambda' || mapper.closure.argIds.length !== 1) {
-      throw new EvalError('Coll.map requires a collection and unary function', 'method-call-type-mismatch')
-    }
-    if (extra === undefined) {
-      throw new EvalError('Coll.map requires extra={mc, env}; got undefined (programming error)', 'method-not-implemented')
-    }
-    const tv = ctx.treeVersion ?? 0
-    const tpe = exprTpe(extra.mc, tv)
-    let outElemTpe: SType | null
-    if (tpe.tag === 'SColl') {
-      if (hasTypeVar(tpe.elem)) {
-        throw new EvalError('Coll.map requires a resolved collection result type', 'unsupported-value-type')
+  // Coll.map (12:3): JVM `map_eval` (`methods.scala:862-866`) converts `mc.tpe.elemType`
+  // from the specialised call (`SMethod.scala:177-199`, `MethodCallSerializer.scala:84-96`).
+  // Recover the receiver and mapper JVM static types via `evalStaticExprType` (using the
+  // eval-only signature table and parse-order `ValUse` bindings) so incompatible mapper
+  // argument types keep `OV` unspecialised and reject via `assertRuntimeType` before
+  // `MapCollection.costKind` is charged. Falls back to the mapper's declared range when an
+  // operand still carries an unrecoverable ergots-own `SAny`.
+  HANDLERS.set(handlerKey(12, 3), {
+    handler: (obj, args, ctx, _typeArgs, extra) => {
+      const mapper = args[0]
+      if (obj.kind !== 'Coll' || args.length !== 1 || mapper?.kind !== 'Lambda' || mapper.closure.argIds.length !== 1) {
+        throw new EvalError('Coll.map requires a collection and unary function', 'method-call-type-mismatch')
       }
-      outElemTpe = tpe.elem
-    } else if (isOwnSAny(tpe)) {
-      // Uncatalogued receiver fell back to ergots' own SAny stand-in; mirror
-      // MapCollection's mapper-range read (`coll-map.ts`) so nested calls keep working.
-      const mapperTpe = exprTpe(extra.mc.args[0]!, tv)
-      if (mapperTpe.tag === 'SFunc' && hasTypeVar(mapperTpe.result)) {
-        throw new EvalError('Coll.map requires a resolved collection result type', 'unsupported-value-type')
+      if (extra === undefined) {
+        throw new EvalError('Coll.map requires extra={mc, env}; got undefined (programming error)', 'method-not-implemented')
       }
-      outElemTpe = mapperTpe.tag === 'SFunc' ? mapperTpe.result : null
-    } else {
-      throw new EvalError('Coll.map requires a resolved collection result type', 'unsupported-value-type')
-    }
-    return evalMappedCollection(obj, mapper.closure, outElemTpe, ctx)
-  } })
+      const tv = ctx.treeVersion ?? 0
+      const mc = extra.mc
+      const mapperExpr = mc.args[0]!
+      const effectiveReceiverTpe = evalStaticExprType(mc.obj, tv)
+      const mapperTpe = evalStaticExprType(mapperExpr, tv)
+      let outElemTpe: SType | null
+      if (!hasSAny(effectiveReceiverTpe) && canSpecializeMapper(mapperTpe)) {
+        const specialized = specializeMethodRange(
+          MAP_SIGNATURE,
+          effectiveReceiverTpe,
+          [mapperTpe],
+          mc.explicitTypeArgs,
+        )
+        outElemTpe = specialized.tag === 'SColl' ? specialized.elem : null
+      } else {
+        outElemTpe = mapperTpe.tag === 'SFunc' ? mapperTpe.result : null
+      }
+      return evalMappedCollection(obj, mapper, outElemTpe, ctx)
+    },
+  })
   // SBox.tokens (PropertyCall, typeId=99, methodId=8)
-  // Source: ergotree-interpreter/src/eval/sbox.rs:72-79 — TOKENS_EVAL_FN
+  // Source: JVM `CBox.scala:56-58` (`tokens` reads register R2 via `getReg`).
   // Cost 15 (Pattern A within handler). Returns Coll[(Coll[Byte], Long)].
   HANDLERS.set(handlerKey(99, 8), { handler: (obj, _args, ctx, _explicitTypeArgs) => {
     ctx.addCost(15)
@@ -319,7 +330,7 @@ function registerHandlers(): void {
         'method-not-implemented' // reuse per error taxonomy option 1 (spec: error-taxonomy decision)
       )
     }
-    return tokensCollOf(obj.value)
+    return readBoxRegister(obj.value, 2)!.value
   } })
 
   // ---- SBox accessor METHOD-forms (PropertyCall, typeId=99, methodIds 1..6) — v6 batch-6 (Ask 19) ----
@@ -412,7 +423,7 @@ function registerHandlers(): void {
       throw new EvalError(`SBox.creationInfo expects a Box obj; got '${obj.kind}'`, 'method-not-implemented')
     }
     // Tuple[Int, Coll[Byte]] = (creationHeight as i32, txId ++ BE-u16 index).
-    return creationInfoTupleSValue(obj.value)
+    return readBoxRegister(obj.value, 3)!.value
   } })
 
   // SContext.dataInputs (PropertyCall, typeId=101, methodId=1)
@@ -761,6 +772,7 @@ function registerHandlers(): void {
       // parse guarantees T for 106:9 (PropertyCall/MethodCall explicit type arg).
       return { kind: 'Option', elem: explicitTypeArgs['T']!, value: args[0]! }
     },
+    runtimeDescriptor: 'option-result',
     minVersion: 3,
   })
 
@@ -788,6 +800,7 @@ function registerHandlers(): void {
       // parse guarantees T for 106:10 (PropertyCall explicit type arg).
       return { kind: 'Option', elem: explicitTypeArgs['T']!, value: null }
     },
+    runtimeDescriptor: 'option-result',
     minVersion: 3,
   })
 
@@ -802,14 +815,16 @@ function registerHandlers(): void {
   // Source: JVM sigma/ast/methods.scala:1906-1955. PerItemCost(100,32,32) on
   // input byte-count. Parses Coll[Byte] as a data value of type T
   // (DataSerializer.deserialize path, NOT ErgoTree body). Trailing bytes ignored.
-  // MaxTreeDepth(110) enforced on T's nesting depth. V3-gated.
+  // The byte reader enforces MaxTreeDepth(110) as it reads the data. V3-gated.
   HANDLERS.set(handlerKey(106, 4), { handler: evalGlobalDeserializeTo, minVersion: 3 })
 
   // SGlobal.fromBigEndianBytes (MethodCall, typeId=106, methodId=5) — v6 P5b-1.
   // Source: JVM sigma/ast/methods.scala:1925-1932. FixedCost(JitCost(10)).
   // Decodes a big-endian Coll[Byte] into a value of type T (inverse of P1 toBytes).
   // BigInt/UBI arms added in P5b-1 T5. V3-gated.
-  HANDLERS.set(handlerKey(106, 5), { handler: evalGlobalFromBigEndianBytes, minVersion: 3 })
+  HANDLERS.set(handlerKey(106, 5), {
+    handler: evalGlobalFromBigEndianBytes, runtimeDescriptor: 'type-argument', minVersion: 3,
+  })
 
   // SGlobal.encodeNbits (MethodCall, typeId=106, methodId=6) — v6 P5b-2.
   // Source: JVM sigma/ast/methods.scala:1939. FixedCost(JitCost(25)). V3-gated.
@@ -934,11 +949,7 @@ function registerHandlers(): void {
         )
       }
       const i = idx.value
-      // CBox.getReg runtime-index bound: i<0 || i>=10 → None. (The
-      // ExtractRegisterAs NODE's 'register-id-out-of-range' never applies
-      // here — its register id is a parse-time byte, this one is runtime.)
-      if (i < 0 || i > 9) return { kind: 'Option', elem, value: null }
-      const entry = getRegisterEntry(obj.value, i)
+      const entry = readBoxRegister(obj.value, i)
       if (entry === undefined) return { kind: 'Option', elem, value: null }
       if (!sTypeEquals(entry.tpe, elem)) {
         throw new EvalError(
@@ -948,6 +959,7 @@ function registerHandlers(): void {
       }
       return { kind: 'Option', elem, value: entry.value }
     },
+    runtimeDescriptor: 'type-argument',
     minVersion: 3,
   })
 
@@ -1016,7 +1028,12 @@ function registerHandlers(): void {
   // Charges `PerItemCost(60, 10, 8)` on output length after building the flattened
   // result; per-element argument checking runs inside the closure (`values.scala:1074`).
   HANDLERS.set(handlerKey(12, 15), {
-    handler: (obj, args, ctx) => evalSCollFlatMap(obj, args, ctx),
+    handler: (obj, args, ctx, explicitTypeArgs, extra) => {
+      if (extra === undefined) {
+        throw new EvalError('SColl.flatMap requires extra={mc, env}; got undefined (programming error)', 'method-not-implemented')
+      }
+      return evalSCollFlatMap(obj, args, ctx, explicitTypeArgs, extra.mc, extra.env)
+    },
   })
 
   // SColl.patch (MethodCall, typeId=12, methodId=19). V0+.
@@ -1505,10 +1522,9 @@ function registerHandlers(): void {
   // Source (JVM): methods.scala:1755-1765 — (SContext, SShort, SByte) →
   // Option[T], GetVar.costKind = FixedCost(JitCost(10))
   // (transformers.scala:585-590), v6Methods-only (:1773-1775).
-  // Eval = CContext.getVarFromInput (CContext.scala:76-83): TOTAL — OOB input
-  // index, missing var, and TYPE-MISMATCH all → None; NEVER throws. Deliberate
-  // JVM asymmetry vs self-getVar ('get-var-type-mismatch' throw) and
-  // Box.getReg ('register-type-mismatch' throw) — spec §3.3.
+  // CContext.getVarFromInput (CContext.scala:76-83) resolves the stored type
+  // of a present variable. Missing input, missing variable or type mismatch
+  // returns None.
   // ctx.inputExtensions absent = empty (the dataInputs convention).
   HANDLERS.set(handlerKey(101, 12), {
     handler: (obj, args, ctx, explicitTypeArgs) => {
@@ -1549,11 +1565,14 @@ function registerHandlers(): void {
       // -1. Our values Map is keyed by the unsigned wire byte (0-255), so
       // normalize the signed Byte SValue into that domain.
       const entry = ctx.inputExtensions?.[inputIdx.value]?.values.get(varId.value & 0xff)
-      if (entry === undefined || !sTypeEquals(entry.tpe, elem)) {
+      if (entry === undefined) return { kind: 'Option', elem, value: null }
+      assertRuntimeType(entry.tpe)
+      if (!sTypeEquals(entry.tpe, elem)) {
         return { kind: 'Option', elem, value: null }
       }
       return { kind: 'Option', elem, value: entry.value }
     },
+    runtimeDescriptor: 'type-argument',
     minVersion: 3,
   })
 
@@ -1713,37 +1732,6 @@ function registerHandlers(): void {
 }
 
 registerHandlers()
-
-// ---------- SBox.tokens helper ----------
-
-/**
- * Convert ErgoBox.tokens to a Coll[(Coll[Byte], Long)] SValue.
- *
- * JVM `CBox.tokens`
- * (`data/shared/src/main/scala/sigma/data/CBox.scala:56-58`)
- * reads R2: `this.getReg[Coll[(Coll[Byte], Long)]](ErgoBox.R2.asIndex).get`.
- * For an ErgoBoxCandidate, R2 is built by
- * `data/shared/src/main/scala/org/ergoplatform/ErgoBoxCandidate.scala:73-76`
- * as `Constant(additionalTokens.map(identity).asWrappedType, STokensRegType)`:
- * the `.map(identity)` on a `Coll[(Coll[Byte], Long)]` of pair item type
- * returns a plain `CollOverArray` directly via
- * `core/shared/src/main/scala/sigma/data/CollsOverArrays.scala:317-324`
- * (`PairOfCols.map`) or `:63-65` (`CollOverArray.map`), both ending
- * `new CollOverArray(res, builder)` or `builder.fromArray(res)` at an
- * ERASED reference V — not routed through `fromBoxedPairs`. Shape
- * `'array'`, plain, array class `'Tuple2'` (`CollsOverArrays.scala:11`). Each
- * token id is specialised: the JVM's token id is a `Colls.fromArray` on an
- * `Array[Byte]` under the concrete `Byte` type.
- */
-function tokensCollOf(box: ErgoBox): SValue {
-  const items: SValue[] = box.tokens.map((t) => ({
-    kind: 'Tuple',
-    items: [byteColl(t.id, true), { kind: 'Long', value: BigInt.asIntN(64, t.amount) }],
-  }))
-  return collOverArray(STUPLE_COLLBYTE_LONG, items)
-}
-
-// ---------- SContext.dataInputs helper ----------
 
 /**
  * Convert an ErgoBox[] to a Coll[Box] SValue. JVM `CContext.dataInputs` is

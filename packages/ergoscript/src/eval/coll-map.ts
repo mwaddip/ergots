@@ -10,21 +10,24 @@
  * receiver) or through a direct aastore (pairs receiver), and a failure is
  * `EvalError('coll-class-cast')` or `EvalError('coll-array-store')`.
  *
- * Cost (Mixed pattern — outer `PerItemCost` + per-iter):
+ * Cost (Mixed pattern: outer `PerItemCost` + per-iter):
  *   Outer, AFTER input/mapper eval, BEFORE the loop:
- *     `addPerItemCost(20, 1, 10, inputColl.length)` — JVM
+ *     `addPerItemCost(20, 1, 10, inputColl.length)` (JVM
  *     `MapCollection.eval` `transformers.scala:44`: `addSeqCostNoOp(
  *       MapCollection.costKind, inputV.length)`; `costKind = PerItemCost(20,
- *       1, 10)` (`transformers.scala:52-53`).
+ *       1, 10)` at `transformers.scala:52-53`).
  *   Per-iter, inside the closure, BEFORE body eval:
- *     `addCost(5)` — JVM `FuncValue.eval` `values.scala:1076`:
- *     `addFixedCost(AddToEnvironmentDesc_CostKind, ...)` = 5.
+ *     `addCost(5)` (JVM `FuncValue.eval` `values.scala:1076`:
+ *     `addFixedCost(AddToEnvironmentDesc_CostKind, ...)` = 5).
  *
- * Eval order (Mixed pattern):
+ * Eval order (Mixed pattern; shared with 12:3 `Coll.map` via `evalMappedCollection`):
  *   1. Eval input  → must be Coll (throws `'coll-input-not-coll'`).
  *   2. Eval mapper → must be Lambda (throws `'lambda-not-callable'`).
- *   3. Outer cost: `addPerItemCost(20, 1, 10, n)`.
- *   4. Per item: `assertCheckedValue(argTpe, item, treeVersion)` (JVM
+ *   3. `assertRuntimeType(outElemTpe)` (JVM `Evaluation.stypeToRType(mapper.tpe.tRange)`,
+ *      `transformers.scala:43`, `methods.scala:862-866`); refusal `'unsupported-value-type'`,
+ *      before any outer cost is charged.
+ *   4. Outer cost: `addPerItemCost(20, 1, 10, n)`.
+ *   5. Per item: `assertCheckedValue(argTpe, item, treeVersion)` (JVM
  *      `FuncValue.eval`'s `Value.checkType(arg0._2, vArg)`, `values.scala:1074`,
  *      `SType.scala:187-213`), `addCost(5)`, `env.extend(argId, item)`, eval body,
  *      `assertCheckedNode(body, res)` (JVM `values.scala:1080` `checkType(body, res)`:
@@ -49,27 +52,26 @@
  *   gives the first lambda's `SFunc` type (`values.scala:1066-1083` of
  *   `If.eval` reads this in order).
  *
- *   We derive `outElem` from `exprTpe(e.mapper, ctx.treeVersion ?? 0)` on
- *   every MIR mapper shape whose static type is an `SFunc`. For a mapper
- *   whose `exprTpe` is `SAny` (unresolved method return types), the static
- *   range is unknown; we take the first result's runtime type for the
- *   result's `elem`, and the receiver's `elem` for an empty output — the
- *   store then runs through `arrayClassOf(outElem)` with that fallback.
+ *   We derive `outElem` from `evalStaticExprType(e.mapper, ctx.treeVersion ?? 0)`
+ *   on every MIR mapper shape whose static type is an `SFunc` (and 12:3 `Coll.map`
+ *   passes its specialised range into `evalMappedCollection`). For a mapper
+ *   whose static range still carries ergots' own `SAny` (unresolved operand),
+ *   we take the first result's runtime type for the result's `elem`, and the
+ *   receiver's `elem` for an empty output — the store then runs through
+ *   `arrayClassOf(outElem)` with that fallback.
  */
 
-import type { Closure, Map, SType, SValue } from '../mir/types'
-import { NOTYPE_JVM } from '../mir/types'
+import type { Map, SType, SValue } from '../mir/types'
 import type { Env } from './env'
 import { EvalError, type EvalContext } from './eval-context'
 import { evalExpr } from './eval'
 import { extractFuncValue } from './_coll-helpers'
 import { assertArgTypeResolved } from './_lambda'
 import { assertCheckedNode, assertCheckedValue } from './_check-type'
-import { exprTpe } from '../mir/expr-tpe'
+import { evalStaticExprType } from './_eval-call-tpe'
 import { hasSAny } from '../mir/stype-helpers'
 import { sValueType } from './svalue-type'
-import { mapped, empty } from './_coll'
-import type { CollValue } from './_coll'
+import { assertRuntimeType, mapped, empty } from './_coll'
 
 // Outer cost: add_per_item_jit_cost(base=20, per_chunk=1, chunk_size=10, n)
 // Sigma-rust ref: coll_map.rs:72
@@ -91,74 +93,48 @@ const COLL_MAP_PER_ITER = 5
  * @throws EvalError `'cost-limit-exceeded'` if any cost charge exceeds the limit.
  */
 export function evalMap(e: Map, env: Env, ctx: EvalContext): SValue {
-  // 1. Eval input and mapper — Pattern B ordering (eval children first, outer cost after).
   const inputVal = evalExpr(e.input, env, ctx)
   const mapperVal = evalExpr(e.mapper, env, ctx)
-  if (inputVal.kind !== 'Coll') {
-    throw new EvalError(`expected Coll SValue, got ${inputVal.kind}`, 'coll-input-not-coll')
-  }
-  const closure = extractFuncValue(mapperVal)
-
-  // Derive outElemTpe from `exprTpe(e.mapper, v)` on every mapper whose
+  // Derive outElemTpe from the expression's static type for every mapper whose
   // static type is an SFunc (not just a FuncValue MIR node). JVM
   // `MapCollection.eval` reads `mapper.tpe.tRange` with no gate on the MIR
   // shape (`transformers.scala:43`): for an If of two lambdas the type is
   // the true branch's lambda type (`If.tpe = trueBranch.tpe`), so the range
-  // is known at every well-typed shape.
-  const mapperTpe = exprTpe(e.mapper, ctx.treeVersion ?? 0)
-  return evalMappedCollection(inputVal, closure, mapperTpe.tag === 'SFunc' ? mapperTpe.result : null, ctx)
+  // is known at every well-typed shape. `evalStaticExprType` preserves
+  // unresolved method type variables so `assertRuntimeType` rejects them.
+  const mapperTpe = evalStaticExprType(e.mapper, ctx.treeVersion ?? 0)
+  const outElemTpe: SType | null = mapperTpe.tag === 'SFunc' ? mapperTpe.result : null
+  return evalMappedCollection(inputVal, mapperVal, outElemTpe, ctx)
 }
 
 /**
- * Mirrors `Evaluation.stypeToRType(mapper.tpe.tRange)` (`transformers.scala:40-45`,
- * `methods.scala:862-866`, `Evaluation.scala:18-56`): recursively rejects any type
- * variable (`STypeVar`), `NoType` (`NOTYPE_JVM`), or non-unary / polymorphic `SFunc`
- * before charging `MapCollection`'s per-item cost.
+ * Shared map execution for `MapCollection` (`transformers.scala:38-46`, where `outElemTpe` is
+ * `mapper.tpe.tRange`) and `Coll.map` 12:3 (`methods.scala:862-866`, where `outElemTpe` is
+ * `mc.tpe.elemType` from `SMethod.specializeFor`).
  */
-function assertMapRangeSupported(tpe: SType): void {
-  if (tpe === NOTYPE_JVM) {
-    throw new EvalError('Map: stypeToRType refuses NoType (Evaluation.scala:54-55)', 'unsupported-value-type')
-  }
-  switch (tpe.tag) {
-    case 'STypeVar':
-      throw new EvalError(
-        `Map: stypeToRType refuses unresolved type variable '${tpe.name}' (Evaluation.scala:54-55)`,
-        'unsupported-value-type',
-      )
-    case 'SColl':
-    case 'SOption':
-      assertMapRangeSupported(tpe.elem)
-      return
-    case 'STuple':
-      for (const item of tpe.items) assertMapRangeSupported(item)
-      return
-    case 'SFunc':
-      if (tpe.args.length !== 1 || (tpe.tpeParams !== undefined && tpe.tpeParams.length > 0)) {
-        throw new EvalError(
-          `Map: stypeToRType refuses non-unary or polymorphic SFunc (Evaluation.scala:54-55)`,
-          'unsupported-value-type',
-        )
-      }
-      assertMapRangeSupported(tpe.args[0]!)
-      assertMapRangeSupported(tpe.result)
-      return
-    default:
-      return
-  }
-}
-
-/** Shared collection map body (methods.scala:862-866, transformers.scala:38-53). */
 export function evalMappedCollection(
-  inputColl: CollValue,
-  closure: Closure,
+  inputVal: SValue,
+  mapperVal: SValue,
   outElemTpe: SType | null,
   ctx: EvalContext,
 ): SValue {
-  if (outElemTpe !== null) {
-    assertMapRangeSupported(outElemTpe)
+  // 2. Guard: input must be Coll.
+  if (inputVal.kind !== 'Coll') {
+    throw new EvalError(`expected Coll SValue, got ${inputVal.kind}`, 'coll-input-not-coll')
   }
-  // 4. Outer cost: add_per_item_jit_cost(20, 1, 10, n) — BEFORE the loop.
-  // Sigma-rust coll_map.rs:72: ctx.add_per_item_jit_cost(20, 1, 10, normalized_input_vals.len())?;
+  const inputColl = inputVal
+
+  // 3. Guard: mapper must be a callable Lambda with at least one arg.
+  const closure = extractFuncValue(mapperVal)
+
+  // 3a. Convert output element type via `Evaluation.stypeToRType` BEFORE charging
+  // MapCollection's per-item cost (`transformers.scala:40-45`, `methods.scala:862-866`).
+  if (outElemTpe !== null) {
+    assertRuntimeType(outElemTpe)
+  }
+
+  // 4. Outer cost: PerItemCost(20, 1, 10) on inputColl.items.length, BEFORE the loop
+  // (`transformers.scala:44`, `methods.scala:865`).
   ctx.addPerItemCost(
     COLL_MAP_OUTER_BASE,
     COLL_MAP_OUTER_PER_CHUNK,
@@ -205,11 +181,12 @@ export function evalMappedCollection(
   // runs at it in `mapped` (which the module turns into the correct class
   // via `arrayClassOf(outElem)`).
   //
-  // Prefer the static outElemTpe (= `exprTpe(mapper).result` = JVM
-  // `mapper.tpe.tRange`, `transformers.scala:38-46`, `values.scala:1050-1064`).
-  // If that is wholly concrete (no SAny at any depth), use it. Otherwise
-  // recover the concrete elem from the first runtime item; for an empty output
-  // with an unknown mapper range, keep ergots' own unresolved SAny.
+  // Prefer the static outElemTpe (= `evalStaticExprType(mapper).result` = JVM
+  // `mapper.tpe.tRange`, `transformers.scala:38-46`, `values.scala:1050-1064`, or
+  // the specialised 12:3 range). If that carries no ergots-own `SAny` placeholder
+  // at any depth (`!hasSAny(outElemTpe)`), use it. Otherwise recover the concrete
+  // elem from the first runtime item; for an empty output with an unknown mapper
+  // range, keep ergots' own unresolved SAny.
   const staticConcrete = outElemTpe !== null && !hasSAny(outElemTpe)
   const outElem: SType =
     staticConcrete
@@ -218,14 +195,14 @@ export function evalMappedCollection(
         ? sValueType(outItems[0]!)
         : (outElemTpe ?? { tag: 'SAny' })
 
-  // Where the mapper's static range type is not concrete (either `exprTpe`
-  // is not `SFunc`, or it is `SFunc` but the range holds `SAny` at any
-  // depth) and the output is empty, the result is the empty collection of
-  // unknown class. The JVM has the real range at this call and gives the
-  // result its array; ergots cannot name it. A class made from the
-  // receiver's item type is a guess like any other, so this arm takes the
-  // one fact that `outElemTpe` encoded (`staticConcrete`) rather than a
-  // second test on `outElem`.
+  // Where the static output element type is not concrete (either
+  // `evalStaticExprType` did not resolve an `SFunc` range / 12:3 range, or
+  // `outElemTpe` holds ergots-own `SAny` at any depth) and the output is empty,
+  // the result is the empty collection of unknown class. The JVM has the real
+  // range at this call and gives the result its array; ergots cannot name it. A
+  // class made from the receiver's item type is a guess like any other, so this
+  // arm takes the one fact that `outElemTpe` encoded (`staticConcrete`) rather
+  // than a second test on `outElem`.
   if (outItems.length === 0 && !staticConcrete) {
     return empty(outElem)
   }

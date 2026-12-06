@@ -5,8 +5,8 @@
  * on input byte-count (`deserializeCostKind`); V3-gated; delegates to
  * `DataSerializer.deserialize(tpe, reader)` (data-value path, NOT ErgoTree body).
  *
- * Cost is charged BEFORE parsing, even on parse failure (matches JVM
- * `addSeqCost` call at line 1951 preceding `deserializeTo(ctx)` at 1953).
+ * The JVM resolves the result RType before charging by byte count, then reads
+ * the bytes (`methods.scala:1948-1954`).
  *
  * Faithfulness pins:
  *   - Trailing bytes are intentionally NOT checked (JVM does not check
@@ -27,6 +27,7 @@ import { ByteReader } from '@ergots/scorex'
 import { parseSValue } from '../wire/parse-svalue'
 import { knownActivatedVersion } from './_activated-version'
 import { collByteToUint8Array } from './_byte-coll'
+import { assertRuntimeType } from './_coll'
 import { EvalError, type EvalContext } from './eval-context'
 import type { SType, SValue } from '../mir/types'
 
@@ -50,13 +51,15 @@ export function evalGlobalDeserializeTo(
     )
   }
 
-  const bytes = collByteToUint8Array(args[0]!, 'Global.deserializeTo')
+  const arg = args[0]!
+  if (arg.kind !== 'Coll') {
+    throw new EvalError('Global.deserializeTo expects Coll[Byte]', 'predef-input-not-byte-array')
+  }
 
-  // Cost charged before parse — matches JVM addSeqCost ordering.
-  // Charged even if the subsequent parse throws.
-  ctx.addPerItemCost(100, 32, 32, bytes.length)
-
-  const T = explicitTypeArgs['T']!
+  const tpe = explicitTypeArgs['T']!
+  assertRuntimeType(tpe)
+  ctx.addPerItemCost(100, 32, 32, arg.items.length)
+  const bytes = collByteToUint8Array(arg, 'Global.deserializeTo')
 
   try {
     // Trailing bytes are intentionally NOT checked — the JVM ignores them
@@ -78,7 +81,7 @@ export function evalGlobalDeserializeTo(
     // version parses outside any version context.
     const r = new ByteReader(bytes)
     r.activatedVersion = knownActivatedVersion(ctx)
-    return parseSValue(T, ctx.treeVersion ?? 0, r, new Map())
+    return parseSValue(tpe, ctx.treeVersion ?? 0, r, new Map())
   } catch (e) {
     throw new EvalError(
       `Global.deserializeTo failed: ${(e as Error).message}`,

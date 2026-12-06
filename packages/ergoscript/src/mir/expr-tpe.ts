@@ -16,7 +16,7 @@
  * The arms without a JVM citation mirror sigma-rust's `Expr::tpe` (`ergotree-ir/src/mir/expr.rs:252-325`).
  */
 
-import type { BinOp, ByIndex, Expr, MethodCall, PropertyCall, SType, STypeVar } from './types'
+import type { BinOp, ByIndex, Expr, MethodCall, PropertyCall, SType, STypeVar, ValUse } from './types'
 import { NOTYPE_JVM, SANY_JVM } from './types'
 import { isJvmNumeric, isOwnSAny, numericTypeIndex } from './jvm-types'
 import {
@@ -52,6 +52,45 @@ export function recordCallType(e: MethodCall | PropertyCall, t: SType): void {
 /** The type recorded for `e` by `recordCallType`, if any. */
 export function recordedCallType(e: Expr): SType | undefined {
   return callTypes.get(e)
+}
+
+/**
+ * Parse-order definition linked to a `ValUse` node, mirroring JVM `ValDefTypeStore`
+ * (`ValDefTypeStore.scala:9-12`, `ValDefSerializer.scala:48`, `FuncValueSerializer.scala:41`,
+ * `ValUseSerializer.scala:19`). The store is flat and updated in parse order, independent
+ * of runtime lexical `Env` scoping. Keyed by `ValUse` node so the `Expr` shape does not
+ * change; `ValUse` has no children so `mapChildren` returns the same node across rebuilds.
+ */
+export type ValUseBinding =
+  | { kind: 'expr'; expr: Expr }
+  | { kind: 'type'; tpe: SType }
+
+const valStoreBindings = new WeakMap<Map<number, SType>, Map<number, ValUseBinding>>()
+const valUseSources = new WeakMap<ValUse, ValUseBinding>()
+
+/** Record a parse-order binding in the parallel table attached to `store` (`ValDef` / `FuncValue`). */
+export function recordValStoreBinding(
+  store: Map<number, SType>,
+  id: number,
+  binding: ValUseBinding,
+): void {
+  let table = valStoreBindings.get(store)
+  if (table === undefined) {
+    table = new Map()
+    valStoreBindings.set(store, table)
+  }
+  table.set(id, binding)
+}
+
+/** Link `node` to the latest parse-order binding for `node.valId` in `store` (`ValUseSerializer.scala:19`). */
+export function recordValUseFromStore(node: ValUse, store: Map<number, SType>): void {
+  const binding = valStoreBindings.get(store)?.get(node.valId)
+  if (binding !== undefined) valUseSources.set(node, binding)
+}
+
+/** The parse-order binding recorded for `ValUse` `e`, if any. */
+export function recordedValUseSource(e: ValUse): ValUseBinding | undefined {
+  return valUseSources.get(e)
 }
 
 /**
