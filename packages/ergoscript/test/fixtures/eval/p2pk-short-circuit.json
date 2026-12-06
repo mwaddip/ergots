@@ -1,15 +1,15 @@
 {
-  "description": "P2PK short-circuit: Const(SSigmaProp, ProveDlog(pk)) charges 50 JitCost via EVAL_SIGMA_PROP_CONSTANT (sigma-rust eval.rs:138-158). TS: tryTrivialReduce in src/eval/evaluate.ts fires at the root and charges 50 directly, bypassing evalConst.",
+  "description": "P2PK SigmaProp constant cost: evaluateWith mirrors JVM CErgoTreeEvaluator.eval (Const = 5 JitCost, values.scala:380), while reduceWith mirrors Interpreter.fullReduction (SigmaPropConstant fast path = 50 JitCost / 5 block cost, Interpreter.scala:210-217).",
   "entries": [
     {
-      "name": "p2pk-sigma-prop-const-cost-50",
+      "name": "p2pk-sigma-prop-const",
       "tree_bytes_hex": "0008cd0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
       "opts_json": {},
       "expected_value_json": {
         "kind": "SigmaProp",
         "raw_hex": "cd0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
       },
-      "expected_cost": 50
+      "expected_cost": 5
     }
   ]
 }

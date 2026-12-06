@@ -62,9 +62,9 @@ Constants are taken from the JVM `Interpreter.estimateCryptoVerifyCost` (`sigmas
 
 **Divergence note:** the vendored sigma-rust `crypto_cost.rs` omits the `+15` (`ToBytes_ProofTreeConjecture`) for `Cthreshold` — its own test asserts 11978 for 2-of-3-dlog where the JVM (and ergots) give 11993. ergots follows the JVM. Consumed by `@ergots/transaction`'s `validateStateful` block-cost model.
 
-## SigmaProp-constant trivial-reduce (eval cost)
+## SigmaProp-constant trivial-reduce (reduction cost)
 
-A tree whose root body is a plain `Const(SSigmaProp, _)` or a `ConstPlaceholder` resolving to a SigmaProp short-circuits with a flat `ctx.addCost(50)` (`EVAL_SIGMA_PROP_CONSTANT`), mirroring sigma-rust's `trivial_reduce` at `eval.rs:138-158, 268-278`. The short-circuit fires in `tryTrivialReduce(tree, ctx)` at the entry of `evaluate()` / `evaluateWith()` / `reduceWith()` — NOT inside `evalConst`. Without it, bare P2PK trees undercharge by 10× vs sigma-rust. (This is an eval-time cost behavior; `verifySignature` itself charges no cost — see the note above.)
+Under `reduceWith()`, a tree without a Deserialize node whose root body is `Const(SSigmaProp, _)` or a `ConstPlaceholder` resolving to a `SigmaProp` takes `tryTrivialReduce(tree, ctx)` at a flat `ctx.addCost(50)` (5 block cost, `Eval_SigmaPropConstant.costKind.cost.toBlockCost`) before `validateSelfExtension`, matching JVM `Interpreter.fullReduction` (`Interpreter.scala:210-217`). Under `evaluate()` and `evaluateWith()` (`CErgoTreeEvaluator.eval`), evaluation dispatches directly to `evalConst` (5 JitCost, `values.scala:380`) or `evalConstPlaceholder` (1 JitCost, `values.scala:421`) after `validateSelfExtension`. (`verifySignature` itself charges no cost; see the note above.)
 
 ## Types
 

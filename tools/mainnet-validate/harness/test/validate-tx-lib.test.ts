@@ -39,7 +39,7 @@ const blockWith = (overrides: Partial<BlockBundle> = {}): BlockBundle => ({
   ...overrides,
 });
 
-it('passes the block budget left after each validated transaction to the next', () => {
+it('threads accumulatedCost across validated transactions while keeping maxBlockCost constant', () => {
   const fragments = (height: number) => JSON.parse(readFileSync(
     new URL('./fixtures/rest/h' + height + '-validation-fragments.json', import.meta.url), 'utf8',
   )) as { headerBytes: string; transactions: { signingMessage: string }[] };
@@ -58,12 +58,14 @@ it('passes the block budget left after each validated transaction to the next', 
     lastHeader: previous, rollingHeaders: [previous], network: 'mainnet', v2ActivationHeight: 417792,
   };
   const validate = vi.mocked(validateStateful);
-  validate.mockClear().mockReturnValueOnce(47).mockReturnValueOnce(83).mockReturnValueOnce(20);
+  validate.mockClear().mockReturnValueOnce(47).mockReturnValueOnce(130).mockReturnValueOnce(150);
 
   validateBlock(block, state, () => 3, validateTxLib);
 
+  expect(validate.mock.calls.map(([, deps]) => deps.accumulatedCost))
+    .toEqual([0, 47, 130]);
   expect(validate.mock.calls.map(([, deps]) => deps.stateContext.parameters?.maxBlockCost))
-    .toEqual([150, 103, 20]);
+    .toEqual([150, 150, 150]);
 });
 
 describe('buildStatefulDeps', () => {
@@ -90,13 +92,14 @@ describe('buildStatefulDeps', () => {
       v2ActivationHeight: 0,
     };
 
-    const deps = buildStatefulDeps(tx, block, state, 2_000_000);
+    const deps = buildStatefulDeps(tx, block, state, 0);
     expect(deps.inputBoxes.length).toBe(1);
     expect(deps.dataInputBoxes.length).toBe(0);
     // preceding = slice(1) = [99, 98]; preHeader from rollingHeaders[0] = height 100
     expect(deps.stateContext.headers.map((h) => h.height)).toEqual([99, 98]);
     expect(deps.stateContext.preHeader.height).toBe(100);
     expect(deps.stateContext.parameters?.maxBlockCost).toBe(2_000_000);
+    expect(deps.accumulatedCost).toBe(0);
   });
 
   it("carries the voted block version through to stateContext.parameters.blockVersion", () => {
@@ -121,9 +124,10 @@ describe('buildStatefulDeps', () => {
       v2ActivationHeight: 0,
     };
 
-    const deps = buildStatefulDeps(tx, block, state, 1_234_567);
+    const deps = buildStatefulDeps(tx, block, state, 12_345);
     expect(deps.stateContext.parameters?.blockVersion).toBe(5);
     expect(deps.stateContext.parameters?.maxBlockCost).toBe(1_234_567);
+    expect(deps.accumulatedCost).toBe(12_345);
   });
 
   // A hand-built box whose R4 is an empty `Coll[Int => Int]` — a register
@@ -165,7 +169,7 @@ describe('buildStatefulDeps', () => {
       network: 'mainnet',
       v2ActivationHeight: 0,
     };
-    expect(() => buildStatefulDeps(tx, block, state, 2_000_000)).toThrow();
+    expect(() => buildStatefulDeps(tx, block, state, 0)).toThrow();
   });
 
   it("when the bundle carries no parameters, falls back to the walk's network launch value", () => {
@@ -179,8 +183,8 @@ describe('buildStatefulDeps', () => {
       network: 'mainnet', v2ActivationHeight: 0,
     };
     const stateTestnet: WalkerState = { ...stateMainnet, network: 'testnet' };
-    expect(buildStatefulDeps(tx, block, stateMainnet, 1_000_000).stateContext.parameters?.blockVersion).toBe(1);
-    expect(buildStatefulDeps(tx, block, stateTestnet, 1_000_000).stateContext.parameters?.blockVersion).toBe(4);
+    expect(buildStatefulDeps(tx, block, stateMainnet, 0).stateContext.parameters?.blockVersion).toBe(1);
+    expect(buildStatefulDeps(tx, block, stateTestnet, 0).stateContext.parameters?.blockVersion).toBe(4);
   });
 });
 
@@ -239,7 +243,7 @@ describe('validateTxLib: parse context from the section', () => {
     // `lib-parse-failed`. The TxBundle's input `boxId` is a 32-zero placeholder.
     const { tx, block, state } = bundleFor(V4_TX_HEX, 3, new Uint8Array(32));
     try {
-      validateTxLib(tx, block, state, 0, 1_000_000);
+      validateTxLib(tx, block, state, 0, 0);
     } catch (e) {
       // Any error must NOT be the parse one — the call got past the parse.
       expect(e).toBeInstanceOf(HarnessError);
@@ -251,7 +255,7 @@ describe('validateTxLib: parse context from the section', () => {
   it("section v4 refuses a v4 output tree: parse under (3, 3) raises lib-parse-failed", () => {
     const { tx, block, state } = bundleFor(V4_TX_HEX, 4, new Uint8Array(32));
     try {
-      validateTxLib(tx, block, state, 0, 1_000_000);
+      validateTxLib(tx, block, state, 0, 0);
       // The call must throw before reaching validateStateful.
       expect.fail('expected validateTxLib to throw lib-parse-failed');
     } catch (e) {

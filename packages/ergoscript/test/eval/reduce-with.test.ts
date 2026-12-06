@@ -190,18 +190,18 @@ describe('reduceWith: the substituted body is evaluated as it is', () => {
 })
 
 describe('reduceWith: a tree without a Deserialize node', () => {
-  it.each<[string, SpendName]>([
-    ['A5', 'A5'], // a SigmaProp-constant tree: the flat 50 JitCost
-    ['A6', 'A6'], // P2PK
-    ['Q1', 'SEG_TRUE'], // the same two with the constant segregated: the root is a placeholder
-    ['Q3', 'SEG_P2PK'],
-  ])('%s costs 5, at either activation, as evaluateWith does', (_row, name) => {
+  it.each<[string, SpendName, number]>([
+    ['A5', 'A5', 5], // a SigmaProp-constant tree: reduceWith flat 50 JitCost, evaluateWith Const 5
+    ['A6', 'A6', 5], // P2PK: reduceWith flat 50 JitCost, evaluateWith Const 5
+    ['Q1', 'SEG_TRUE', 1], // segregated placeholder root: reduceWith flat 50 JitCost, evaluateWith ConstPlaceholder 1
+    ['Q3', 'SEG_P2PK', 1],
+  ])('%s costs 5 block units in reduceWith at either activation, and %i JitCost in evaluateWith', (_row, name, evalJit) => {
     expect(blockCost(name, 3)).toBe(5)
     expect(blockCost(name, 2)).toBe(5)
     const spend: Spend = SPENDS[name]
     const { tree, ctx } = spendContext(spend, 3)
     expect(sigmaHex(evaluateWith(tree, ctx))).toBe(spend.sigma)
-    expect(ctx.jitCost).toBe(50)
+    expect(ctx.jitCost).toBe(evalJit)
   })
 
   it('needs no pre-header', () => {

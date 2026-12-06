@@ -206,7 +206,7 @@ describe('runtime type conversion', () => {
     return parseTree(bytes) as ParsedErgoTree
   }
 
-  it('skips self-extension type conversion on the SigmaPropConstant P2PK short-circuit', () => {
+  it('skips self-extension type conversion on the SigmaPropConstant P2PK short-circuit in reduceWith', () => {
     // Source-derived from Interpreter.scala:210-217 and ErgoLikeContext.scala:158-162.
     const p2pk = v0Tree({
       tag: 'Const',
@@ -216,6 +216,51 @@ describe('runtime type conversion', () => {
     const ctx = makeContext({ extension: UNCONVERTIBLE_EXT })
     expect(reduceWith(p2pk, ctx)).toMatchObject({ kind: 'SigmaProp', value: { tag: 'ProveDlog' } })
     expect(ctx.jitCost).toBe(50)
+  })
+
+  it('converts self-extension types on a SigmaPropConstant tree in evaluateWith', () => {
+    // Source-derived from CErgoTreeEvaluator.scala:556-564 and ErgoLikeContext.scala:158-162.
+    const p2pk = v0Tree({
+      tag: 'Const',
+      tpe: { tag: 'SSigmaProp' },
+      value: { kind: 'SigmaProp', value: { tag: 'ProveDlog', h: GROUP_GENERATOR_BYTES } },
+    })
+    expect(() => evaluateWith(p2pk, makeContext({ extension: UNCONVERTIBLE_EXT })))
+      .toThrow(expect.objectContaining({ code: 'unsupported-value-type' }))
+  })
+
+  it('skips self-extension type conversion on a segregated SigmaProp placeholder in reduceWith, converts in evaluateWith', () => {
+    // Source-derived from Interpreter.scala:210-217 and CErgoTreeEvaluator.scala:556-564.
+    const segBytes = serializeTree({
+      header: { version: 0, hasSize: false, constantSegregation: true, rawHeader: 0x10 },
+      constantTypes: [{ tag: 'SSigmaProp' }],
+      constants: [{ kind: 'SigmaProp', value: { tag: 'ProveDlog', h: GROUP_GENERATOR_BYTES } }],
+      body: { tag: 'ConstPlaceholder', id: 0, tpe: { tag: 'SSigmaProp' } },
+    })
+    const segTree = parseTree(segBytes) as ParsedErgoTree
+
+    const reduceCtx = makeContext({ constants: segTree.constants, extension: UNCONVERTIBLE_EXT })
+    expect(reduceWith(segTree, reduceCtx)).toMatchObject({ kind: 'SigmaProp', value: { tag: 'ProveDlog' } })
+    expect(reduceCtx.jitCost).toBe(50)
+
+    const evalCtx = makeContext({ constants: segTree.constants, extension: UNCONVERTIBLE_EXT })
+    expect(() => evaluateWith(segTree, evalCtx))
+      .toThrow(expect.objectContaining({ code: 'unsupported-value-type' }))
+  })
+
+  it('converts self-extension types on a DeserializeContext tree decoding SigmaPropConstant in evaluateWith', () => {
+    const dcTree = v0Tree({ tag: 'DeserializeContext', id: 2, tpe: { tag: 'SSigmaProp' } })
+    const extValues = new Map<number, { tpe: SType; value: SValue }>(UNCONVERTIBLE_EXT.values)
+    extValues.set(2, {
+      tpe: { tag: 'SColl', elem: { tag: 'SByte' } },
+      value: {
+        kind: 'Coll',
+        elem: { tag: 'SByte' },
+        items: [{ kind: 'Byte', value: 0x08 }, { kind: 'Byte', value: -45 }], // Const(SSigmaProp, TrueProp) = 08 d3
+      },
+    })
+    expect(() => evaluateWith(dcTree, makeContext({ extension: { values: extValues } })))
+      .toThrow(expect.objectContaining({ code: 'unsupported-value-type' }))
   })
 
   it('converts self-extension types when evaluating a non-trivial proposition', () => {

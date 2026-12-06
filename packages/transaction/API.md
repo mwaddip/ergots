@@ -61,13 +61,13 @@ import {
 | `parseBlockTransactions` | function | Parse a block's transactions section → `BlockTransactions` (header id, block version, transactions) |
 | `serializeBlockTransactions` | function | `BlockTransactions` → section wire bytes |
 | `validateStateless` | function | Stateless checks (non-empty, no dup inputs, output sum no overflow) |
-| `validateStateful` | function | Full structural + per-input verify; requires `StatefulDeps` with `stateContext.parameters.blockVersion`; returns the transaction's block cost |
+| `validateStateful` | function | Full structural + per-input verify; requires `StatefulDeps` with `stateContext.parameters.blockVersion` and optional `accumulatedCost` (default 0); returns the cumulative block cost (`accumulatedCost + tx cost`) |
 | `TxParseError` | class | Typed parse / serialize error; `.code: TxParseErrorCode` |
 | `TxParseErrorCode` | type | `'token-table-index-out-of-range' \| 'count-out-of-range' \| 'extension-id-out-of-range' \| 'extension-v6-type' \| 'output-tree-not-reencodable'` |
 | `TxValidationError` | class | Typed validation error; `.code: TxValidationErrorCode`; `.location?: TxValidationLocation` |
 | `TxValidationErrorCode` | type | 22-variant union (see Error handling section) |
 | `TxValidationLocation` | type | `{ inputIndex?, outputIndex?, boxId?, cause? }` |
-| `StatefulDeps` | interface | Input boxes + data-input boxes + state context |
+| `StatefulDeps` | interface | Input boxes + data-input boxes + state context + optional `accumulatedCost` (block cost so far, default 0) |
 | `StateContext` | interface | Script-visible headers, genesis state digest, pre-header, and chain parameters with required `blockVersion` |
 | `ChainParameters` | interface | The voted `blockVersion` and the cost/size constants (the latter default in `DEFAULT_PARAMETERS`) |
 | `DEFAULT_PARAMETERS` | const | `Omit<ChainParameters, 'blockVersion'>` — the seven economic defaults; a caller always names `blockVersion` |
@@ -262,6 +262,7 @@ interface StatefulDeps {
   inputBoxes: ErgoBox[];       // ordered to match tx.inputs (same length)
   dataInputBoxes: ErgoBox[];   // ordered to match tx.dataInputs (same length)
   stateContext: StateContext;
+  accumulatedCost?: number;    // prior block cost in block-cost units; defaults to 0
 }
 interface StateContext {
   headers: Header[];           // 0 to 9 preceding headers, newest-first
@@ -293,16 +294,16 @@ Supply the exact headers the script sees. For a confirmed block, drop the block'
 4. Value conservation (`Σ inputs === Σ outputs`).
 5. Per-output well-formedness: dust, future height, monotonic height (post-v3), negative height (post-v1), box/script size ≤ 4096, and the output's bytes written at tree version 1 (`output-not-serializable`, see "Error handling"). The box size (for the dust minimum and the size cap) is the output box's serialization, with its tree re-encoded; the script size is the tree's bytes as received.
 6. Token conservation: amount overflow, not-conserved, invalid minted token.
-7. Init/structural cost (block units) seeds the cumulative block-cost accumulator (`runningBlock`); reject if it alone exceeds `maxBlockCost`.
+7. `accumulatedCost` (default `0`, must be a non-negative safe integer) plus init/structural cost (block units) seeds the cumulative block-cost accumulator (`runningBlock`); reject if `accumulatedCost + initBlock` exceeds `maxBlockCost`.
 8. Per-input (block-cost, JVM-faithful), either:
    - **Storage rent** (the rent branch of the JVM's `ErgoInterpreter.verify`, ergo v6.0.6). It applies when the box is at least 1,051,200 blocks old, the proof is empty, and the extension holds var 127. If var 127 is not a `Short` or does not index an output, the input falls back to the spend check. Otherwise `checkExpiredBox`'s verdict is final: false throws `script-reduced-false` without consulting the script; true costs 50 block units (then `runningBlock > maxBlockCost` rejects). The recreation's registers are compared as the JVM compares stored register nodes: a Box-valued register by the nested box's id over its original bytes, and a `Tuple` expression never equal to a Constant. The storage fee is `storageFeeFactor × box bytes` as a 32-bit `Int` product, so it wraps for boxes of 1718 bytes and more at the default factor, as in the JVM. The box bytes are `boxBytesOf(box)`: a parsed box's bytes as received, as the JVM's `ErgoBox.bytes`.
    - **Spend check**, after the rent branch and `boxTreeOf(selfBox.ergoTreeBytes)`: `checkSoftForkCondition(tree, activatedVersionOfBlock(blockVersion))` from `@ergots/ergoscript`. On `'accept-unverified'` the input adds 0 to `runningBlock` (the JVM returns `(true, context.initCost)` and ergo-core starts each input at `initCost = 0`), runs no reduction, verifies no proof, and the loop continues. On `'proceed'` the input takes the **script path**: the box's tree under the box rules → reduce (`reduceWith` from `@ergots/ergoscript`, the JVM's `Interpreter.fullReduction`; for a tree with a Deserialize node its cost includes the interpreter's charges for the tree's bytes and for each decoded script; the context's `activatedScriptVersion` is set to the same activated version so the reduction-time readers follow the voted version) → `SigmaProp` check → accumulate `floor(reductionJit/10) + floor(estimateCryptoCost(result.value)/10)` (reject if `runningBlock > maxBlockCost`) → `verifySignature`. A tree whose version is above the activated version at or below 3 raises `EvalError('tree-version-above-activated')` from `checkSoftForkCondition`; a tree that degraded cannot be evaluated: the spend rejects with `EvalError('unparsed-ergotree')`, as in the JVM.
 
 **Errors surface unwrapped:** Only the validator's own structural verdicts are `TxValidationError`. `EvalError` (incl. `'cost-limit-exceeded'` fired during eval, and `'tree-version-above-activated'` from the spend check), `VerifyError`, and wire-parse errors propagate as-is. See the "Error handling" section.
 
-**Returns:** the transaction's block cost: the init cost plus every input's cost, the figure the JVM's `ErgoTransaction.validateStateful` returns for an accumulated cost of 0. To validate a block as the JVM does, give each transaction the budget the block has left (`maxBlockCost` less the block's cost so far, as `parameters.maxBlockCost`) and add the returned cost to the block's. The JVM bounds every input by that remainder, so summing costs that were each checked against the full limit accepts blocks the JVM rejects.
+**Returns:** the cumulative block cost (`accumulatedCost + transaction cost`), matching the JVM's `ErgoTransaction.validateStateful` (`ErgoTransaction.scala:356-364`). For a single transaction (`accumulatedCost` omitted or `0`), this equals the transaction's own block cost (init cost plus every input's cost). To validate a block as the JVM does (`ErgoState.scala:140-157`), keep `stateContext.parameters.maxBlockCost` at the block's full limit, start `accumulatedCost` at `0`, and pass each call's returned cost as the next transaction's `deps.accumulatedCost`.
 
-**Throws:** `TypeError` when `stateContext.parameters.blockVersion` is not an integer; `TxValidationError` (structural, including `'output-not-serializable'`); `EvalError` (script eval / cost overrun, `'unparsed-ergotree'`, or `'tree-version-above-activated'` from the spend check); `ExprTpeError` (a type read at an eval-time `checkType` site); `VerifyError` (crypto layer); `ReaderError` / ergoscript parse and serialize errors (malformed ergoTree bytes, or a value that cannot be written; see "Unwrapped errors").
+**Throws:** `TypeError` when `stateContext.parameters.blockVersion` is not an integer; `RangeError` when `accumulatedCost` is supplied and is not a non-negative safe integer; `TxValidationError` (structural, including `'output-not-serializable'`); `EvalError` (script eval / cost overrun, `'unparsed-ergotree'`, or `'tree-version-above-activated'` from the spend check); `ExprTpeError` (a type read at an eval-time `checkType` site); `VerifyError` (crypto layer); `ReaderError` / ergoscript parse and serialize errors (malformed ergoTree bytes, or a value that cannot be written; see "Unwrapped errors").
 
 ---
 
@@ -595,7 +596,7 @@ type TxValidationErrorCode =
   // per-input / cost
   | 'non-sigmaprop-result'
   | 'script-reduced-false'   // also a false storage-rent verdict (the JVM fails the same rule)
-  | 'cost-limit-exceeded';   // init-cost overrun OR per-input block-cost (eval+crypto, or 50 for rent) overrun; see note
+  | 'cost-limit-exceeded';   // accumulatedCost+initCost overrun OR per-input block-cost (eval+crypto, or 50 for rent) overrun; see note
 ```
 
 **The voted `blockVersion`.** `validateStateful` reads `stateContext.parameters.blockVersion` as the JVM's `Byte` (settings/Parameters.scala:80), an integer wrapped as `.toByte` wraps it. A call whose `blockVersion` is not an integer throws a `TypeError` before anything is validated: a caller compiled without the types meets the missing field there. The byte decides the height rules (`creation-height-in-future`, `creation-height-below-max-input`, `creation-height-negative`), and `activatedVersionOfBlock(blockVersion)` from `@ergots/ergoscript` arms the spend check and each input's `activatedScriptVersion`.
@@ -604,7 +605,7 @@ type TxValidationErrorCode =
 
 **`'output-not-serializable'`.** An output's bytes must be writable at tree version 1 (the JVM's default write of an output's bytes, outside any version context): `validateStateful` calls `serializeBoxAtTreeVersion(box, 1)` from `@ergots/ergoscript` on every output. Any failure wraps as this code with `location.outputIndex` and `location.cause` set. It covers a register whose declared type contains an `SFunc` (the JVM's writer has no case for an `SFunc` below tree version 3, `STypeSerializeError('sfunc-tree-version-too-low')`), a creation height whose bit 31 is set (`SValueSerializeError('sbox-creation-height-out-of-range')`), and the write-side carve-outs ergots refuses on hand-built values. Checked before the dust rule, so a sized output whose register carries a function type rejects here before it would be dusted.
 
-**Note on `cost-limit-exceeded`:** This code appears in `TxValidationError` when the per-tx init/structural cost alone exceeds `maxBlockCost`, OR when the per-input block-cost accumulator (eval + sigma-verification cost, each `floor(jit/10)`; 50 for a storage-rent input) exceeds `maxBlockCost` after an input. A mid-reduction overrun instead propagates `EvalError('cost-limit-exceeded')` unwrapped (from inside `reduceWith`). Callers must catch both.
+**Note on `cost-limit-exceeded`:** This code appears in `TxValidationError` when `accumulatedCost + initCost` exceeds `maxBlockCost` (or overflows safe integers), OR when the per-input block-cost accumulator (eval + sigma-verification cost, each `floor(jit/10)`; 50 for a storage-rent input) exceeds `maxBlockCost` after an input. A mid-reduction overrun instead propagates `EvalError('cost-limit-exceeded')` unwrapped (from inside `reduceWith`). Callers must catch both.
 
 ### Unwrapped errors
 

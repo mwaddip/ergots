@@ -219,7 +219,7 @@ describe('cost-equivalence halt path (Layer 4 — phase 2j-a, direct invocation)
         const input = makeInput({
             spentBoxBytes: sboxBytes(p2pkErgoTreeBytes(PK_BYTES)),
             signatureBytes: SIGNATURE_BYTES,
-            oracleCost: 999n, // mismatch vs P2PK actual cost 50
+            oracleCost: 999n, // mismatch vs P2PK actual cost 5
             oracleSucceeded: true,
             oracleError: null,
         });
@@ -234,8 +234,8 @@ describe('cost-equivalence halt path (Layer 4 — phase 2j-a, direct invocation)
         // Structured payload survived classifyError + writeErrorReport.
         expect(report.evaluateCost).toEqual({
             expected: 999,
-            actual: 50,
-            delta: 949,
+            actual: 5,
+            delta: 994,
         });
 
         // Location identifies the per-input site. `txId` was added in
@@ -274,7 +274,7 @@ describe('cost-equivalence halt path (Layer 4 — phase 2j-a, direct invocation)
         // Flat oracle-mismatch fields populated; evaluateCost left undefined.
         expect(report.oracleError).toBe('simulated oracle eval error');
         expect(report.ourError).toBeNull();
-        expect(report.ourEvaluateCost).toBe(50);
+        expect(report.ourEvaluateCost).toBe(5);
         expect(report.evaluateCost).toBeUndefined();
 
         expect(report.location.txIndex).toBe(0);

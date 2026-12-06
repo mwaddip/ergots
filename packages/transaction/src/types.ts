@@ -51,5 +51,7 @@ export interface StatefulDeps {
   inputBoxes: ErgoBox[];      // ordered to match tx.inputs; lib asserts each boxId
   dataInputBoxes: ErgoBox[];  // ordered to match tx.dataInputs
   stateContext: StateContext;
+  /** Computational cost already accumulated in the enclosing block (block-cost units; defaults to 0). */
+  accumulatedCost?: number;
 }
 export type { SType, SValue, ContextExtension, ErgoBox, PreHeader, Header };

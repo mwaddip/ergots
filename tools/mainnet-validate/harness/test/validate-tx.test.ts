@@ -183,10 +183,10 @@ function makeState(rolling: Header[]): WalkerState {
 /**
  * Build an input bundle wrapping the supplied spent-box + signature.
  *
- * Oracle defaults (`oracleCost: 50n`, `oracleSucceeded: true`,
- * `oracleError: null`) match a bare P2PK eval (50 = EVAL_SIGMA_PROP_CONSTANT
- * short-circuit cost). Existing tests that use plain P2PK inputs see the
- * cost-diff sub-step pass through without throwing.
+ * Synthetic unit-test defaults (`oracleCost: 5n`, `oracleSucceeded: true`,
+ * `oracleError: null`) match `evaluateWith` on a bare P2PK tree (`Const` = 5
+ * JitCost per `CErgoTreeEvaluator.eval`, `values.scala:380`) so unit tests
+ * pass through the cost-diff check without throwing.
  */
 function makeInput(opts: {
     spentBoxBytes: Uint8Array;
@@ -201,7 +201,7 @@ function makeInput(opts: {
         spentBoxBytes: opts.spentBoxBytes,
         signatureBytes: opts.signatureBytes,
         contextExtension: opts.contextExtension ?? [],
-        oracleCost: opts.oracleCost ?? 50n,
+        oracleCost: opts.oracleCost ?? 5n,
         oracleSucceeded: opts.oracleSucceeded ?? true,
         oracleError: opts.oracleError ?? null,
     };
@@ -444,8 +444,8 @@ describe('validateTx — null block.parameters fallback', () => {
         const block = { ...makeBundle(tx), parameters: null };
         const state = makeState([fakeHeader(100), fakeHeader(99)]);
 
-        // 50 jitCost for the P2PK short-circuit << 1_000_000 default,
-        // so this should not trip `cost-limit-exceeded`.
+        // 5 JitCost for bare P2PK under evaluateWith << 1_000_000 default,
+        // so this stays well under `cost-limit-exceeded`.
         expect(() => validateTx(tx, block, state, 0)).not.toThrow();
     });
 });
@@ -583,9 +583,9 @@ describe('validateBlock orchestrator', () => {
 
 describe('validateTx — cost-equivalence sub-step (phase 2j-a)', () => {
     /**
-     * Tests below all use a bare P2PK tree (cost 50 = `EVAL_SIGMA_PROP_CONSTANT`
-     * short-circuit). Oracle inputs are synthesized to exercise the
-     * tri-modal diff:
+     * Tests below all use a bare P2PK tree (`evaluateWith` charges 5 JitCost
+     * via `evalConst`, matching `CErgoTreeEvaluator.eval`). Oracle inputs are
+     * synthesized to exercise the tri-modal diff:
      *
      *   1. cost matches               → no throw
      *   2. cost mismatch              → 'evaluate-cost' / 'cost-drift'
@@ -599,12 +599,12 @@ describe('validateTx — cost-equivalence sub-step (phase 2j-a)', () => {
     const ergoTree = p2pkErgoTreeBytes(PK_BYTES);
     const sbox = sboxBytes(ergoTree);
 
-    it('cost matches (P2PK 50 vs oracleCost 50n) → no throw', () => {
+    it('cost matches (P2PK 5 vs oracleCost 5n) -> no throw', () => {
         const tx = makeTx([
             makeInput({
                 spentBoxBytes: sbox,
                 signatureBytes: SIGNATURE_BYTES,
-                oracleCost: 50n,
+                oracleCost: 5n,
                 oracleSucceeded: true,
                 oracleError: null,
             }),
@@ -615,7 +615,7 @@ describe('validateTx — cost-equivalence sub-step (phase 2j-a)', () => {
         expect(() => validateTx(tx, block, state, 0)).not.toThrow();
     });
 
-    it('cost mismatch (oracleCost 999n vs ours 50) → throws cost-drift', () => {
+    it('cost mismatch (oracleCost 999n vs ours 5) -> throws cost-drift', () => {
         const tx = makeTx([
             makeInput({
                 spentBoxBytes: sbox,
@@ -638,7 +638,7 @@ describe('validateTx — cost-equivalence sub-step (phase 2j-a)', () => {
         const he = captured as HarnessError;
         expect(he.phase).toBe('evaluate-cost');
         expect(he.code).toBe('cost-drift');
-        expect(he.evaluateCost).toEqual({ expected: 999, actual: 50, delta: 949 });
+        expect(he.evaluateCost).toEqual({ expected: 999, actual: 5, delta: 994 });
         expect(he.location?.txIndex).toBe(0);
         expect(he.location?.inputIndex).toBe(0);
     });
@@ -668,10 +668,10 @@ describe('validateTx — cost-equivalence sub-step (phase 2j-a)', () => {
         expect(he.code).toBe('ours-succeeded-oracle-errored');
         expect(he.oracleError).toBe('simulated oracle eval error');
         expect(he.ourError).toBeNull();
-        expect(he.ourEvaluateCost).toBe(50);
+        expect(he.ourEvaluateCost).toBe(5);
     });
 
-    it('ours errored (jitCostLimit=1 trips), oracle OK → throws ours-errored-oracle-succeeded', () => {
+    it('ours errored (jitCostLimit=0 trips), oracle OK -> throws ours-errored-oracle-succeeded', () => {
         const tx = makeTx([
             makeInput({
                 spentBoxBytes: sbox,
@@ -681,9 +681,8 @@ describe('validateTx — cost-equivalence sub-step (phase 2j-a)', () => {
                 oracleError: null,
             }),
         ]);
-        // jitCostLimit=1 forces our evaluator to trip 'cost-limit-exceeded'
-        // on the P2PK 50-cost short-circuit charge.
-        const block = makeBundle(tx, 100, 1);
+        // maxBlockCost=0 sets jitCostLimit=0 so evalConst's 5 JitCost trips 'cost-limit-exceeded'.
+        const block = makeBundle(tx, 100, 0);
         const state = makeState([fakeHeader(100), fakeHeader(99)]);
 
         let captured: unknown = null;
@@ -699,8 +698,8 @@ describe('validateTx — cost-equivalence sub-step (phase 2j-a)', () => {
         expect(he.oracleError).toBeNull();
         expect(he.ourError).toMatch(/cost-limit-exceeded/);
         // ctx.jitCost is post-add per facts/ergoscript-eval.md addCost
-        // semantics: 50 was added before the limit check fired.
-        expect(he.ourEvaluateCost).toBe(50);
+        // semantics: 5 was added before the limit check fired.
+        expect(he.ourEvaluateCost).toBe(5);
     });
 
     it('oracleCost > MAX_SAFE_INTEGER → throws cost-overflow', () => {

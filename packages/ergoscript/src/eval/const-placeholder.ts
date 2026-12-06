@@ -17,13 +17,13 @@
  *         Ok(Value::from(constant.v.clone()))
  *     }
  *
- * Cost: ConstantPlaceholder = Fixed(1) per Scala. Note this is markedly
- * cheaper than the Const arm's Fixed(5); both are charged by their own arm
- * regardless of which payload they wrap. Sigma-rust's `reduce_to_crypto`
- * adds a `trivial_reduce` short-circuit for SigmaProp constants
- * (eval.rs:262-278) that flat-rates the whole tree at JitCost 50, but that
- * fires before any arm eval — we replicate it in `evaluate.ts:tryTrivialReduce`
- * rather than inside the arm itself. Pure ConstPlaceholder eval is always 1.
+ * Cost: `ConstantPlaceholder` charges 1 JitCost (`values.scala:421`),
+ * regardless of the resolved value type, including a root `SSigmaProp`
+ * placeholder under `evaluate` / `evaluateWith`. The flat 50 JitCost (5 block
+ * cost) fast path for a non-deserialize `SigmaPropConstant` root applies only
+ * in `reduceWith` (`evaluate.ts:tryTrivialReduce`, mirroring
+ * `Interpreter.fullReduction`, `Interpreter.scala:210-217`). Pure
+ * `ConstPlaceholder` evaluation always charges 1.
  *
  * Our `ctx.constants` mirrors sigma-rust's `Context.constants` (set via
  * `with_constants(...)` on the lazy-resolution path); the public

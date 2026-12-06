@@ -27,14 +27,10 @@
  * yields exactly 6 × 4 = 24 JitCost — matching the observed
  * `evaluateCost.delta`.
  *
- * Architecture context: the prior `evaluate.ts:88-95` "architectural
- * divergence" note claimed cost-equivalence on the assumption that the
- * substitute path's only consumer of `ConstPlaceholder` was the
- * `tryTrivialReduceExpr` P2PK 50-cost short-circuit (validated by
- * `dc_const_sigmaprop_inner` in `deserialize-context.json`, which never
- * reaches `evalExpr`). The general post-substitute path — a non-trivial body
- * with CPs reaching `evalExpr` — was missed and produced this 4-per-CP
- * undercharge.
+ * Architecture context: segregated trees with a Deserialize node eagerly
+ * substitute `ConstPlaceholder` -> `Const` before `substituteDeserialize`
+ * (`ErgoTree.proposition`), so surviving constants charge `Const` (5 JitCost)
+ * rather than lazy `ConstPlaceholder` (1 JitCost).
  *
  * Test shape:
  *   Hand-built segregated `ErgoTree` (constructed via the public type;
