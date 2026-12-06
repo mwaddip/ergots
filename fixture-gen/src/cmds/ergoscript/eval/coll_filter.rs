@@ -49,7 +49,7 @@
 //!      (synthetic: Filter struct direct construction)
 //!   9. coll_filter_lambda_not_callable — condition is non-Lambda → 'lambda-not-callable'
 //!      (synthetic: raw bytes — Filter::new requires condition to be SFunc)
-//!  10. coll_filter_lambda_result_type_mismatch — body returns Int → 'lambda-result-type-mismatch'
+//!  10. coll_filter_lambda_result_int_for_boolean — concrete SBoolean body returns Int → 'checked-value-class'
 //!      (If-trick: condition body is If(x==1, true, x) where exprTpe→SBoolean but x=2 returns Int)
 //!
 //! FILTER opcode = LAST_CONSTANT_CODE(112) + new_op_code(69) = 181 = 0xB5
@@ -324,8 +324,8 @@ pub fn generate() -> anyhow::Result<CollFilterFixtureFile> {
         });
     }
 
-    // ── 10. coll_filter_lambda_result_type_mismatch ──────────────────────────
-    // [1, 2].filter(x => if (x == 1) { true } else { x }) → 'lambda-result-type-mismatch'
+    // ── 10. coll_filter_lambda_result_int_for_boolean ────────────────────────
+    // [1, 2].filter(x => if (x == 1) { true } else { x }) → 'checked-value-class'
     //
     // The condition body is `If(x==1, true, x)`. Its compile-time type (true-branch type)
     // is SBoolean (since `If::tpe` returns the true-branch type → Const(true).tpe() → SBoolean).
@@ -335,8 +335,8 @@ pub fn generate() -> anyhow::Result<CollFilterFixtureFile> {
     //   - item x=1: condition true  → returns Boolean(true) → type SBoolean = expected → OK → kept
     //   - item x=2: condition false → returns Int(2)        → type SInt ≠ SBoolean → THROWS
     //
-    // TS: Filter body must return Boolean. Runtime mismatch on x=2 triggers
-    // 'lambda-result-type-mismatch'.
+    // TS: Filter body has concrete static type SBoolean; runtime Int on x=2 triggers
+    // Value.checkType → 'checked-value-class' (own-SAny body uses 'lambda-result-type-mismatch').
     //
     // Filter::new validates t_dom[0] == input_elem SInt and t_range == SBoolean →
     // If's tpe is SBoolean, so Filter::new accepts this. We use the standard build path.
@@ -367,12 +367,12 @@ pub fn generate() -> anyhow::Result<CollFilterFixtureFile> {
         let (_tree, hex) = build_tree(expr)?;
 
         entries.push(CollFilterFixture {
-            name: "coll_filter_lambda_result_type_mismatch".into(),
+            name: "coll_filter_lambda_result_int_for_boolean".into(),
             tree_bytes_hex: hex,
             opts_json: json!({}),
             expected_value_json: json!(null),
             expected_cost: 0,
-            expected_error_code: json!("lambda-result-type-mismatch"),
+            expected_error_code: json!("checked-value-class"),
         });
     }
 

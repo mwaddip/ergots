@@ -16,7 +16,11 @@
  * string) so 2c callers continue passing `'arith-overflow'` while the new
  * Downcast arm passes `'downcast-overflow'`.
  */
-import type { SValue } from '../../mir/types'
+import type { BinOp, Expr, SType, SValue } from '../../mir/types'
+import { isOwnSAny } from '../../mir/jvm-types'
+import { exprTpe, recordedRelationUpcast } from '../../mir/expr-tpe'
+import { ExprTpeError } from '../../mir/expr-tpe-error'
+import type { EvalContext } from '../eval-context'
 import { EvalError } from '../eval-context'
 
 export const NUMERIC_KINDS = ['Byte', 'Short', 'Int', 'Long', 'BigInt'] as const
@@ -89,6 +93,153 @@ export const UPCAST_COST_OTHER_TARGET = 10
 /** Upcast JIT cost by target kind: 30 for a BigInt target, else 10. */
 export function upcastCost(target: NumericKind): number {
   return target === 'BigInt' ? UPCAST_COST_BIGINT_TARGET : UPCAST_COST_OTHER_TARGET
+}
+
+/** Map any concrete numeric SType (signed or SUnsignedBigInt) to its runtime SValue kind, or null. */
+export function staticNumericKind(t: SType): SValue['kind'] | null {
+  switch (t.tag) {
+    case 'SByte': return 'Byte'
+    case 'SShort': return 'Short'
+    case 'SInt': return 'Int'
+    case 'SLong': return 'Long'
+    case 'SBigInt': return 'BigInt'
+    case 'SUnsignedBigInt': return 'UnsignedBigInt'
+    default: return null
+  }
+}
+
+/** Map a concrete signed SNumericType to its runtime NumericKind, or null. */
+export function staticSignedNumericKind(t: SType): NumericKind | null {
+  switch (t.tag) {
+    case 'SByte': return 'Byte'
+    case 'SShort': return 'Short'
+    case 'SInt': return 'Int'
+    case 'SLong': return 'Long'
+    case 'SBigInt': return 'BigInt'
+    default: return null
+  }
+}
+
+/** Map a NumericKind back to its SType singleton. */
+export function numericKindToSType(k: NumericKind): SType {
+  switch (k) {
+    case 'Byte': return { tag: 'SByte' }
+    case 'Short': return { tag: 'SShort' }
+    case 'Int': return { tag: 'SInt' }
+    case 'Long': return { tag: 'SLong' }
+    case 'BigInt': return { tag: 'SBigInt' }
+  }
+}
+
+function tryExprTpe(e: Expr, treeVersion: number): SType | null {
+  try {
+    return exprTpe(e, treeVersion)
+  } catch (err) {
+    if (err instanceof ExprTpeError) return null
+    throw err
+  }
+}
+
+export type PreV3UpcastPlan =
+  | { kind: 'upcast-left'; target: NumericKind; targetType: SType }
+  | { kind: 'upcast-right'; target: NumericKind; targetType: SType }
+  | { kind: 'own-sany-fallback' }
+  | { kind: 'none' }
+
+/**
+ * Determine whether JVM `DeserializationSigmaBuilder.applyUpcast`
+ * (`SigmaBuilder.scala:674-683,757-763`) wrapped the narrower operand of a
+ * binary operation in an `Upcast` node at deserialize time.
+ *
+ * Below ErgoTree v3, two DIFFERENT concrete signed `SNumericType`s wrap the
+ * narrower-typed operand in `Upcast(_, t1 max t2)`. For a relation whose parse
+ * recorded `recordedRelationUpcast(e)` (`wire/check-build.ts:160-163`, preserved
+ * across `Deserialize*` rewrites by `_substitute-deserialize.ts:356-357`), that
+ * recorded choice takes precedence so a post-substitution own-`SAny` or equal-width
+ * operand still executes the inserted `Upcast` and pays its cost. If either static
+ * type is ergots' own uncatalogued `SAny` stand-in with no recorded choice, fall
+ * back to runtime-kind coercion. From v3 (or when static types are equal /
+ * non-numeric, including JVM `SAny`), no implicit `Upcast` is inserted.
+ */
+export function planPreV3ImplicitUpcast(
+  e: BinOp,
+  treeVersion: number,
+): PreV3UpcastPlan {
+  if (treeVersion >= 3) return { kind: 'none' }
+  const recorded = recordedRelationUpcast(e)
+  const leftTpe = tryExprTpe(e.left, treeVersion)
+  const rightTpe = tryExprTpe(e.right, treeVersion)
+  if (recorded === 'left') {
+    const rn = rightTpe !== null ? staticSignedNumericKind(rightTpe) : null
+    if (rn !== null) return { kind: 'upcast-left', target: rn, targetType: numericKindToSType(rn) }
+    if (rightTpe === null || isOwnSAny(rightTpe)) return { kind: 'own-sany-fallback' }
+  } else if (recorded === 'right') {
+    const ln = leftTpe !== null ? staticSignedNumericKind(leftTpe) : null
+    if (ln !== null) return { kind: 'upcast-right', target: ln, targetType: numericKindToSType(ln) }
+    if (leftTpe === null || isOwnSAny(leftTpe)) return { kind: 'own-sany-fallback' }
+  } else if (recorded === 'unknown') {
+    return { kind: 'own-sany-fallback' }
+  }
+  if (leftTpe === null || rightTpe === null) return { kind: 'none' }
+  if (isOwnSAny(leftTpe) || isOwnSAny(rightTpe)) return { kind: 'own-sany-fallback' }
+  const ln = staticSignedNumericKind(leftTpe)
+  const rn = staticSignedNumericKind(rightTpe)
+  if (ln !== null && rn !== null && ln !== rn) {
+    const target = widerKind(ln, rn)
+    const targetType = numericKindToSType(target)
+    return ln !== target
+      ? { kind: 'upcast-left', target, targetType }
+      : { kind: 'upcast-right', target, targetType }
+  }
+  return { kind: 'none' }
+}
+
+/**
+ * Shared signed-numeric widening core used by both explicit `evalUpcast`
+ * (`eval/upcast.ts`) and implicit pre-v3 `applyImplicitNumericUpcast`
+ * (`trees.scala:402-407`, `SType.scala:402-514`). Callers charge `upcastCost`
+ * first; this helper checks runtime numeric kind, rejects narrowing widths,
+ * enforces the v3 gate on `BigInt -> BigInt`, and widens to `target`.
+ */
+export function upcastSignedNumeric(
+  v: SValue,
+  target: NumericKind,
+  ctx: EvalContext,
+): SValue {
+  if (!isNumeric(v.kind)) {
+    throw new EvalError(
+      `Upcast: operand kind must be numeric, got '${v.kind}'`,
+      'bin-op-not-numeric',
+    )
+  }
+  if (NUMERIC_WIDTH[target] < NUMERIC_WIDTH[v.kind]) {
+    throw new EvalError(
+      `Upcast: cannot upcast ${v.kind} to narrower type ${target}`,
+      'bin-op-not-numeric',
+    )
+  }
+  if (v.kind === 'BigInt' && target === 'BigInt' && (ctx.treeVersion ?? 0) < 3) {
+    throw new EvalError(
+      `Upcast: BigInt -> BigInt no-op requires tree version >= V3, got ${ctx.treeVersion ?? 0}`,
+      'tree-version-too-low',
+    )
+  }
+  return bigIntToValue(target, valueToBigInt(v))
+}
+
+/**
+ * Evaluate the implicit `Upcast(operand, target)` inserted by
+ * `DeserializationSigmaBuilder.applyUpcast` (`trees.scala:402-407`,
+ * `SType.scala:402-514`): always charges the Upcast node cost, then delegates
+ * to `upcastSignedNumeric`.
+ */
+export function applyImplicitNumericUpcast(
+  v: SValue,
+  target: NumericKind,
+  ctx: EvalContext,
+): SValue {
+  ctx.addCost(upcastCost(target))
+  return upcastSignedNumeric(v, target, ctx)
 }
 
 // ---------------------------------------------------------------------------

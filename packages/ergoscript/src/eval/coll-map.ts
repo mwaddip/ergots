@@ -221,7 +221,7 @@ export function evalMappedCollection(
     // FuncValue.eval (values.scala:1074): Value.checkType reads the arg's declared type and the
     // value's class against the item, before the AddToEnvironmentDesc 5 is charged and before
     // the body is evaluated. Per-element ⇒ an empty input never checks. See eval/_check-type.ts.
-    assertCheckedValue(closure.argTpes[0]!, item)
+    assertCheckedValue(closure.argTpes[0]!, item, ctx.treeVersion ?? 0)
     // Per-iter cost: 5 for `AddToEnvironmentDesc` (JVM values.scala:1076).
     ctx.addCost(COLL_MAP_PER_ITER)
     const bodyEnv = closure.capturedEnv.extend(argId, item)
@@ -238,17 +238,17 @@ export function evalMappedCollection(
   // via `arrayClassOf(outElem)`).
   //
   // Prefer the static outElemTpe (= `exprTpe(mapper).result` = JVM
-  // `mapper.tpe.tRange`, `values.scala:1050-1064`). If that is wholly
-  // concrete (no SAny at any depth), use it. Otherwise recover the concrete
-  // elem from the first runtime item; for an empty output fall back to the
-  // static type (incl. its SAny) or the receiver's elem.
+  // `mapper.tpe.tRange`, `transformers.scala:38-46`, `values.scala:1050-1064`).
+  // If that is wholly concrete (no SAny at any depth), use it. Otherwise
+  // recover the concrete elem from the first runtime item; for an empty output
+  // with an unknown mapper range, keep ergots' own unresolved SAny.
   const staticConcrete = outElemTpe !== null && !hasSAny(outElemTpe)
   const outElem: SType =
     staticConcrete
       ? outElemTpe!
       : outItems.length > 0
         ? sValueType(outItems[0]!)
-        : (outElemTpe ?? inputColl.elem)
+        : (outElemTpe ?? { tag: 'SAny' })
 
   // Where the mapper's static range type is not concrete (either `exprTpe`
   // is not `SFunc`, or it is `SFunc` but the range holds `SAny` at any

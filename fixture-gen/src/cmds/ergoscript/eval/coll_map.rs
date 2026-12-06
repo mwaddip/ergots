@@ -44,14 +44,14 @@
 //!      (synthetic: Map struct direct with mismatched mapper_sfunc.t_dom)
 //!   8. coll_map_lambda_not_callable      — Map(Coll[Int], Const(42)) → 'lambda-not-callable'
 //!      (synthetic: raw bytes — Map::new requires mapper to be SFunc)
-//!   9. coll_map_lambda_result_type_mismatch — [1,2].map(x => if(x==1){x}{true}) → 'lambda-result-type-mismatch'
+//!   9. coll_map_lambda_result_boolean_into_int_array — [1,2].map(x => if(x==1){x}{true}) → 'checked-value-class'
 //!      (If body: true-branch SInt, false-branch Boolean; exprTpe → SInt; runtime x=2 returns Boolean)
 //!
 //! Entries 5, 8 use raw bytes to bypass Map::new type validation.
 //! Entry 7 uses Map struct direct construction (fields are pub) to set mapper_sfunc.t_dom
 //!   to SLong while the input is Coll[Int], forcing 'coll-elem-tpe-mismatch'.
 //! Entry 9 uses an If body (If::tpe = true-branch type = SInt) with a false branch
-//!   that returns Boolean at runtime, triggering 'lambda-result-type-mismatch' on item 2.
+//!   that returns Boolean at runtime, triggering Value.checkType → 'checked-value-class' on item 2.
 //! MAP opcode = LAST_CONSTANT_CODE(112) + new_op_code(61) = 173 = 0xAD
 
 use ergotree_interpreter::eval::test_util::try_eval_out;
@@ -326,8 +326,8 @@ pub fn generate() -> anyhow::Result<CollMapFixtureFile> {
         });
     }
 
-    // ── 9. coll_map_lambda_result_type_mismatch ──────────────────────────────
-    // [1, 2].map(x => if (x == 1) { x } else { true }) → 'lambda-result-type-mismatch'
+    // ── 9. coll_map_lambda_result_boolean_into_int_array ─────────────────────
+    // [1, 2].map(x => if (x == 1) { x } else { true }) → 'checked-value-class'
     //
     // The mapper body is `If(x==1, x, true)`. Its compile-time type (true-branch type)
     // is SInt (since `If::tpe` returns the true-branch type and `ValUse(1,SInt)` → SInt).
@@ -338,8 +338,8 @@ pub fn generate() -> anyhow::Result<CollMapFixtureFile> {
     //   - item x=2: condition false → returns Boolean(true) → type SBoolean ≠ SInt → THROWS
     //
     // The TS port derives `outElemTpe = exprTpe(FuncValue).result = exprTpe(If).result
-    //   = exprTpe(trueBranch) = SInt`. The runtime mismatch on the false branch triggers
-    // 'lambda-result-type-mismatch'.
+    //   = exprTpe(trueBranch) = SInt`. Value.checkType on the concrete SInt body rejects the
+    //   false branch's runtime Boolean with 'checked-value-class'.
     //
     // Map::new validates mapper type against input elem: t_dom=[SInt], input=Coll[Int] → OK.
     // We do NOT call sigma-rust try_eval_out — it would error because sigma-rust's
@@ -375,12 +375,12 @@ pub fn generate() -> anyhow::Result<CollMapFixtureFile> {
         let (_tree, hex) = build_tree(expr)?;
 
         entries.push(CollMapFixture {
-            name: "coll_map_lambda_result_type_mismatch".into(),
+            name: "coll_map_lambda_result_boolean_into_int_array".into(),
             tree_bytes_hex: hex,
             opts_json: json!({}),
             expected_value_json: json!(null),
             expected_cost: 0,
-            expected_error_code: json!("lambda-result-type-mismatch"),
+            expected_error_code: json!("checked-value-class"),
         });
     }
 

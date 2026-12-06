@@ -61,6 +61,6 @@ export function evalConstPlaceholder(
   // resolved constant's declared type (parser couples them: `e.tpe === constantTypes[id]`), so
   // there is no `exprTpe` read. See eval/_check-type.ts.
   const v = ctx.constants[e.id]!
-  assertCheckedValue(e.tpe, v)
+  assertCheckedValue(e.tpe, v, ctx.treeVersion ?? 0)
   return v
 }

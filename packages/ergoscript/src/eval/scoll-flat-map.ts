@@ -5,6 +5,7 @@
  */
 
 import type { MethodCall, SType, SValue } from '../mir/types'
+import { NOTYPE_JVM, SANY_JVM } from '../mir/types'
 import { EvalError } from './eval-context'
 import type { EvalContext } from './eval-context'
 import type { Env } from './env'
@@ -28,8 +29,10 @@ const FLATMAP_OUTER_CHUNK_SIZE = 8
  * @throws EvalError `'lambda-not-callable'` if the method or lambda arity is invalid.
  * @throws EvalError `'coll-elem-tpe-mismatch'` if mc.args[0] is FuncValue and
  *         its arg tpe differs from input.elem (skipped for non-FuncValue lambdas).
- * @throws EvalError `'lambda-result-type-mismatch'` if the body has an
- *         incompatible static type or an invocation returns a non-collection.
+ * @throws EvalError `'checked-value-class'` if a concrete-typed body yields a mismatched runtime value;
+ *         `'lambda-result-type-mismatch'` if `exprTpe(closure.body, ctx.treeVersion ?? 0)`
+ *         is neither `SColl` nor `SAny`, or an own-`SAny` itemRes is not Coll, or sub-coll
+ *         elem mismatch (when outElem is concrete post-refinement).
  * @throws EvalError `'coll-length-limit-exceeded'` if construction exceeds the limit.
  * @throws EvalError `'cost-limit-exceeded'` if the outer cost charge trips it.
  */
@@ -132,7 +135,7 @@ export function evalSCollFlatMap(
     // FuncValue.eval (values.scala:1074): Value.checkType reads the arg's declared type and the
     // value's class against the item, before the AddToEnvironmentDesc 5 is charged and before
     // the body is evaluated. Per-element ⇒ an empty input never checks. See eval/_check-type.ts.
-    assertCheckedValue(closure.argTpes[0]!, item)
+    assertCheckedValue(closure.argTpes[0]!, item, ctx.treeVersion ?? 0)
     // Per-element lambda-arg binding cost: 5 (ADD_TO_ENV_COST). JVM applies the
     // FuncValue once per element, each application charging AddToEnvironmentDesc
     // = 5 to bind the arg before the body eval (`values.scala:1047`). Binding
@@ -149,7 +152,7 @@ export function evalSCollFlatMap(
         'lambda-result-type-mismatch'
       )
     }
-    if (outElem.tag === 'SAny') {
+    if (outElem.tag === 'SAny' && outElem !== SANY_JVM && outElem !== NOTYPE_JVM) {
       // First-iter refinement: adopt the runtime Coll's elem type.
       outElem = itemRes.elem
     }

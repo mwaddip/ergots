@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { ByteReader, parseHeader } from '@ergots/scorex'
 import { collEquals, collOverArray, fromData } from '../../src/coll'
 import { evaluateWith } from '../../src/eval/evaluate'
+import { evalExpr } from '../../src/eval/eval'
+import { Env } from '../../src/eval/env'
 import { makeContext } from '../../src/eval/eval-context'
 import { primitiveValueEqual } from '../../src/eval/bin-op/relation'
 import { jvmTypeEquals } from '../../src/mir/jvm-types'
-import type { SType, SValue } from '../../src/mir/types'
+import type { Expr, SType, SValue } from '../../src/mir/types'
 import { captureEvalError, hexToBytes, parseParsedTree } from '../_helpers'
 
 const SAMPLE_HEADER_HEX =
@@ -313,13 +315,46 @@ describe('Coll.equals pair-shape rules (CollsOverArrays.scala:142-154,162-176,27
   it('control: costed EQ(X, Ylie) is true@104', () => {
     evalVector('0b1f930c58010204ad0c58010204d9010158950100860204020404860205020404', true, 104)
   })
-  it('control: empty mapped collection equals Coll[Int]() at JVM bulk cost 54', () => {
+  it('control: Coll[AvlTree]().map(_.keyLength) == Coll[Int]() uses concrete EQ_COA_Int cost (54)', () => {
     // Coll[AvlTree]().map(_.keyLength) == Coll[Int]() at tree v0:
-    // with 100:3 (SAvlTree.keyLength: SInt) catalogued, the mapped collection has
-    // concrete element type SInt and takes the JVM bulk EQ_COA_Int path (cost 18, total 54).
+    // SAvlTree.keyLength (100:3) is catalogued as SInt, so both sides have
+    // elem SInt and take the JVM bulk EQ_COA_Int path (comparer cost 18, total 54).
     const { tree, ctx } = vectorContext('0093ad0c6400d9010164db640372011000')
     expect(evaluateWith(tree, ctx)).toEqual({ kind: 'Boolean', value: true })
     expect(ctx.jitCost).toBe(54)
+  })
+  it('control: empty mapped collection with unresolved own-SAny item type uses right concrete cost', () => {
+    // Caller-built PropertyCall outside the 199-pair catalog yields ergots'
+    // own unresolved SAny. It passes the item-type check and picks the
+    // concrete right operand's EQ_COA_Int cost (1 + 17 = 18; total 69).
+    const expr: Expr = {
+      tag: 'BinOp',
+      op: { kind: 'Relation', op: 'Eq' },
+      left: {
+        tag: 'Map',
+        input: { tag: 'Collection', kind: 'Exprs', elemTpe: { tag: 'SHeader' }, items: [] },
+        mapper: {
+          tag: 'FuncValue',
+          args: [{ id: 1, tpe: { tag: 'SHeader' } }],
+          body: {
+            tag: 'PropertyCall',
+            typeId: 104,
+            methodId: 99,
+            obj: { tag: 'ValUse', valId: 1, tpe: { tag: 'SHeader' } },
+            explicitTypeArgs: {},
+          },
+        },
+      },
+      right: {
+        tag: 'Const',
+        tpe: { tag: 'SColl', elem: { tag: 'SInt' } },
+        value: { kind: 'Coll', elem: { tag: 'SInt' }, items: [] },
+      },
+    }
+    const ctx = makeContext({ treeVersion: 0, activatedScriptVersion: 0 })
+    expect(evalExpr(expr, Env.empty(), ctx)).toEqual({ kind: 'Boolean', value: true })
+    // ConcreteCollection(20) + FuncValue(5) + MapCollection(20+1=21) + Const(5) + MatchType(1) + EQ_COA_Int(15+2=17) = 69
+    expect(ctx.jitCost).toBe(69)
   })
   it('collEquals rejects PairOfCols vs CollOverArray below tree v3 and accepts at v3+', () => {
     const pairTpe: SType = { tag: 'STuple', items: [{ tag: 'SInt' }, { tag: 'SInt' }] }
@@ -327,9 +362,9 @@ describe('Coll.equals pair-shape rules (CollsOverArrays.scala:142-154,162-176,27
     const pc = fromData(pairTpe, [item])
     const coa = collOverArray(pairTpe, [item])
     const sameItem = (x: typeof pc, y: typeof pc) => jvmTypeEquals(x.elem, y.elem) !== false
-    expect(collEquals(pc, coa, primitiveValueEqual, sameItem, 2)).toBe(false)
-    expect(collEquals(coa, pc, primitiveValueEqual, sameItem, 2)).toBe(false)
-    expect(collEquals(pc, coa, primitiveValueEqual, sameItem, 3)).toBe(true)
-    expect(collEquals(coa, pc, primitiveValueEqual, sameItem, 3)).toBe(true)
+    expect(collEquals(pc, coa, (a, b) => primitiveValueEqual(a, b, 2), sameItem, 2)).toBe(false)
+    expect(collEquals(coa, pc, (a, b) => primitiveValueEqual(a, b, 2), sameItem, 2)).toBe(false)
+    expect(collEquals(pc, coa, (a, b) => primitiveValueEqual(a, b, 3), sameItem, 3)).toBe(true)
+    expect(collEquals(coa, pc, (a, b) => primitiveValueEqual(a, b, 3), sameItem, 3)).toBe(true)
   })
 })

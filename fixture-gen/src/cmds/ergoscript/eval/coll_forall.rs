@@ -42,7 +42,7 @@
 //!   5. coll_forall_sg_n12                    — n=12, all true, proves outer chunking
 //!   6. coll_forall_elem_tpe_mismatch         — input SInt, declared elem SLong → 'coll-elem-tpe-mismatch'
 //!   7. coll_forall_lambda_not_callable       — condition is non-Lambda → 'lambda-not-callable'
-//!   8. coll_forall_lambda_result_type_mismatch — body returns Int → 'lambda-result-type-mismatch'
+//!   8. coll_forall_lambda_result_int_for_boolean — concrete SBoolean body returns Int → 'checked-value-class'
 //!   9. coll_forall_not_coll                  — input is SInt → 'coll-input-not-coll'
 //!  10. coll_forall_cost_limit                — jitCostLimit too low → 'cost-limit-exceeded'
 
@@ -295,8 +295,8 @@ pub fn generate() -> anyhow::Result<CollForAllFixtureFile> {
         });
     }
 
-    // ── 8. coll_forall_lambda_result_type_mismatch ───────────────────────────
-    // [2, 1].forall(x => if (x == 1) { true } else { x }) → 'lambda-result-type-mismatch'
+    // ── 8. coll_forall_lambda_result_int_for_boolean ─────────────────────────
+    // [2, 1].forall(x => if (x == 1) { true } else { x }) → 'checked-value-class'
     //
     // The condition body is `If(x==1, true, x)`. Its compile-time type (true-branch type)
     // is SBoolean (If::tpe returns true-branch type → Const(true).tpe() → SBoolean).
@@ -309,8 +309,8 @@ pub fn generate() -> anyhow::Result<CollForAllFixtureFile> {
     // ForAll (unlike Exists) short-circuits on false, NOT on true.
     // x=2 gives false-branch = x (SInt), which is a type mismatch.
     //
-    // TS: ForAll body must return Boolean. Runtime mismatch on x=2 triggers
-    // 'lambda-result-type-mismatch'.
+    // TS: ForAll body has concrete static type SBoolean; runtime Int on x=2 triggers
+    // Value.checkType → 'checked-value-class' (own-SAny body uses 'lambda-result-type-mismatch').
     //
     // ForAll::new validates t_range == SBoolean (If's tpe is SBoolean), so the
     // standard build path accepts this. We do NOT call sigma-rust try_eval_out —
@@ -338,12 +338,12 @@ pub fn generate() -> anyhow::Result<CollForAllFixtureFile> {
         let (_tree, hex) = build_tree(expr)?;
 
         entries.push(CollForAllFixture {
-            name: "coll_forall_lambda_result_type_mismatch".into(),
+            name: "coll_forall_lambda_result_int_for_boolean".into(),
             tree_bytes_hex: hex,
             opts_json: json!({}),
             expected_value_json: json!(null),
             expected_cost: 0,
-            expected_error_code: json!("lambda-result-type-mismatch"),
+            expected_error_code: json!("checked-value-class"),
         });
     }
 

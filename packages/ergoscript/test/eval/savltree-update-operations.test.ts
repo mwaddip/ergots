@@ -106,10 +106,7 @@ describe('SAvlTree.updateOperations — edge cases', () => {
     expect(ctx.jitCost).toBe(59)
   })
 
-  it("throws 'method-call-type-mismatch' when arg is not Byte", () => {
-    // args[0] is a Long Const — evalExpr yields { kind: 'Long' }, which fails
-    // the args[0]!.kind !== 'Byte' check (savltree.ts) →
-    // 'method-call-type-mismatch'.
+  it('refuses a Long during reflective Byte binding', () => {
     const e: MethodCall = {
       tag: 'MethodCall',
       typeId: 100,
@@ -129,14 +126,14 @@ describe('SAvlTree.updateOperations — edge cases', () => {
     expect(err).toBeInstanceOf(EvalError)
     expect(err.code).toBe('method-call-type-mismatch')
     expect(err.message).toContain('Byte')
-    // 5 (obj Const) + 4 (call overhead) + 5 (arg Const) + 45 (updateOperations) = 59.
+    // 5 (Const obj) + 4 (dispatcher) + 5 (Const arg) + 45 (handler) = 59 (FixedCost(45) charged before argument binding; values.scala:1361-1392).
     expect(ctx.jitCost).toBe(59)
   })
 
   it("throws 'cost-limit-exceeded' if jitCostLimit < 59 (Pattern A charges before shape check)", () => {
     // Verify the addCost(45) charge fires BEFORE any shape check — even on a
     // would-be-failing receiver, cost-limit-exceeded wins because cost is
-    // first. Set jitCostLimit=50: dispatcher 4 + Const obj 5 + Const arg 5
+    // first. Set jitCostLimit=50: Const obj 5 + dispatcher 4 + Const arg 5
     // = 14, then handler addCost(45) → 59 > 50 → 'cost-limit-exceeded'.
     // The receiver is intentionally a Long (would-fail receiver-defense),
     // demonstrating that cost trips first.

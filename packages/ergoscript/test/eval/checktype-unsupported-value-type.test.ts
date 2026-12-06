@@ -197,7 +197,7 @@ describe('checkType class — per-seam unit coverage', () => {
     expect(err.code).toBe('unsupported-value-type')
   })
 
-  it('a unary SFunc (Int => Int) declared type does NOT reject', () => {
+  it('a unary SFunc (Int => Int) declared type accepts a unary Lambda', () => {
     // Positive control for the SFunc branch: arity-1 is representable.
     const unaryFunc: SType = {
       tag: 'SFunc',
@@ -207,9 +207,30 @@ describe('checkType class — per-seam unit coverage', () => {
     }
     const expr: Expr = { tag: 'ValUse', valId: 0, tpe: unaryFunc }
     const ctx = makeContext()
-    const env = Env.empty().extend(0, { kind: 'Int', value: 0 })
-    // Must not throw 'unsupported-value-type'; ValUse returns the bound value.
+    const lambdaVal = {
+      kind: 'Lambda' as const,
+      closure: {
+        argIds: [1],
+        argTpes: [{ tag: 'SInt' as const }],
+        body: { tag: 'ValUse' as const, valId: 1, tpe: { tag: 'SInt' as const } },
+        capturedEnv: Env.empty(),
+      },
+    }
+    const env = Env.empty().extend(0, lambdaVal)
     const value = evalExpr(expr, env, ctx)
-    expect(value).toEqual({ kind: 'Int', value: 0 })
+    expect(value).toEqual(lambdaVal)
+  })
+
+  it('a unary SFunc (Int => Int) declared type rejects a non-Lambda with checked-value-class', () => {
+    const unaryFunc: SType = {
+      tag: 'SFunc',
+      args: [{ tag: 'SInt' }],
+      result: { tag: 'SInt' },
+      tpeParams: [],
+    }
+    const expr: Expr = { tag: 'ValUse', valId: 0, tpe: unaryFunc }
+    const ctx = makeContext()
+    const env = Env.empty().extend(0, { kind: 'Int', value: 0 })
+    expect(captureEvalError(() => evalExpr(expr, env, ctx)).code).toBe('checked-value-class')
   })
 })

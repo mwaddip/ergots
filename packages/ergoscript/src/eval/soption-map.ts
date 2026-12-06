@@ -90,7 +90,7 @@ export function evalSOptionMap(
   // value's class against the Some payload, before the AddToEnvironmentDesc 5 is charged and
   // before the body is evaluated. A None input never applies the lambda, so this never fires on
   // None either (matches the JVM). See eval/_check-type.ts.
-  assertCheckedValue(closure.argTpes[0]!, obj.value)
+  assertCheckedValue(closure.argTpes[0]!, obj.value, ctx.treeVersion ?? 0)
   // Lambda-arg env binding: ADD_TO_ENV_COST (5) per FuncValue application —
   // JVM AddToEnvironmentDesc; same class as apply.ts:74 / scoll-flat-map.ts
   // per-element charge. F3.5 (SANTA Option.map vectors: Some 65 incl. the 5;

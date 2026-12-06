@@ -142,6 +142,10 @@ describe('SColl.startsWith (12:31)', () => {
     const e: MethodCallExpr = { tag: 'MethodCall', obj: constExpr(longColl(1), { tag: 'SColl', elem: SLONG }), args: [constExpr(collOf([{ kind: 'Int', value: 1 }], SINT), { tag: 'SColl', elem: SINT })], typeId: 12, methodId: 31, explicitTypeArgs: {} }
     expect(evalMethodCall(e, Env.empty(), v3())).toEqual(bool(true))
   })
+  it('non-numeric mismatched element kind → false, not throw', () => {
+    const e: MethodCallExpr = { tag: 'MethodCall', obj: constExpr(longColl(1), { tag: 'SColl', elem: SLONG }), args: [constExpr(collOf([{ kind: 'Boolean', value: true }], { tag: 'SBoolean' }), { tag: 'SColl', elem: { tag: 'SBoolean' } })], typeId: 12, methodId: 31, explicitTypeArgs: {} }
+    expect(evalMethodCall(e, Env.empty(), v3())).toEqual(bool(false))
+  })
 })
 
 describe('SColl.endsWith (12:32)', () => {
@@ -176,5 +180,9 @@ describe('SColl.endsWith (12:32)', () => {
   it('a generic Long receiver matches an Int suffix by boxed numeric value', () => {
     const e: MethodCallExpr = { tag: 'MethodCall', obj: constExpr(longColl(1), { tag: 'SColl', elem: SLONG }), args: [constExpr(collOf([{ kind: 'Int', value: 1 }], SINT), { tag: 'SColl', elem: SINT })], typeId: 12, methodId: 32, explicitTypeArgs: {} }
     expect(evalMethodCall(e, Env.empty(), v3())).toEqual(bool(true))
+  })
+  it('non-numeric mismatched element kind → false, not throw', () => {
+    const e: MethodCallExpr = { tag: 'MethodCall', obj: constExpr(longColl(1), { tag: 'SColl', elem: SLONG }), args: [constExpr(collOf([{ kind: 'Boolean', value: true }], { tag: 'SBoolean' }), { tag: 'SColl', elem: { tag: 'SBoolean' } })], typeId: 12, methodId: 32, explicitTypeArgs: {} }
+    expect(evalMethodCall(e, Env.empty(), v3())).toEqual(bool(false))
   })
 })

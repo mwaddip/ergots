@@ -176,7 +176,15 @@ export interface ErgoBox {
  * `parseSValue(SAvlTree, …)` / `serializeSValue(SAvlTree, …)` shipped.
  */
 export interface AvlTreeData {
-  /** Root hash (32 bytes) + tree-height byte = exactly 33 bytes. */
+  /**
+   * Root hash (32 bytes) + tree-height byte = 33 bytes on the wire.
+   * Every `AvlTree.updateDigest` call stores its argument `CollValue` in a
+   * private WeakMap (`eval/_avltree-adapter.ts`); reading `.digest` as
+   * `Uint8Array` casts those elements to bytes and always throws
+   * `EvalError('coll-class-cast')` when the stored collection's backing array
+   * is not byte-class (including a `Coll[Any]` holding Bytes; also applies to
+   * `serializeSValue` / `Global.serialize` on a script-produced tree).
+   */
   digest: Uint8Array
   /** Enabled-operations bitfield (u8). */
   treeFlags: number

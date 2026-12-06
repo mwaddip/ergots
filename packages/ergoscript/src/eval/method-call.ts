@@ -1155,8 +1155,6 @@ function registerHandlers(): void {
         'method-call-type-mismatch'
       )
     }
-    const n = obj.items.length
-    ctx.addPerItemCost(20, 2, 10, n)
     if (args.length !== 2) {
       throw new EvalError(
         `SColl.updateMany expects 2 args; got ${args.length}`,
@@ -1176,6 +1174,8 @@ function registerHandlers(): void {
         'method-call-type-mismatch'
       )
     }
+    const n = obj.items.length
+    ctx.addPerItemCost(20, 2, 10, n)
     if (indexesArg.items.length !== valuesArg.items.length) {
       throw new EvalError(
         `SColl.updateMany: indexes/values length mismatch ` +

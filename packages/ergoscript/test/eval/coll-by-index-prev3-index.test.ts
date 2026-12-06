@@ -310,6 +310,7 @@ describe('a statically Int index takes an Int value only', () => {
       scalarArg(T.Int, byte(1)),
       0x00,
       '00d193dad9010104b210020a0e720100010201040e',
+      'checked-value-class',
     ],
     [
       'a Short argument to (x: Int) => Coll(5, 7)(x)',
@@ -317,6 +318,7 @@ describe('a statically Int index takes an Int value only', () => {
       scalarArg(T.Int, short(1)),
       0x00,
       '00d193dad9010104b210020a0e720100010302040e',
+      'checked-value-class',
     ],
     [
       'the element of a Coll[Byte] passed as a Coll[Int]',
@@ -324,6 +326,7 @@ describe('a statically Int index takes an Int value only', () => {
       collArg(T.Int, collBytes([1])),
       0x00,
       '00d193dad9010110b210020a0eb2720104000000010e0101040e',
+      'coll-by-index-index-not-int',
     ],
     [
       'the first item of a (Byte, Byte) passed as an (Int, Int)',
@@ -331,6 +334,7 @@ describe('a statically Int index takes an Int value only', () => {
       pairArg(Tuple(byte(1), byte(1))),
       0x00,
       '00d193dad9010158b210020a0e8c7201010001860202010201040e',
+      'coll-by-index-index-not-int',
     ],
     [
       'a substituted default, (x: Int) => x applied to a Byte',
@@ -338,6 +342,7 @@ describe('a statically Int index takes an Int value only', () => {
       defaultIndex(Apply(lam(T.Int, ValUse(1, T.Int)), [byte(1)])),
       0x00,
       '00d193b210020a0ed5040401dad9010104720101020100040e',
+      'checked-value-class',
     ],
     [
       'a substituted default, the element of a Coll[Byte] passed as a Coll[Int]',
@@ -345,6 +350,7 @@ describe('a statically Int index takes an Int value only', () => {
       defaultIndex(Apply(lam(T.Coll(T.Int), ByIndex(ValUse(1, T.Coll(T.Int)), int(0))), [collBytes([1])])),
       0x00,
       '00d193b210020a0ed5040401dad9010110b27201040000010e010100040e',
+      'checked-value-class',
     ],
     [
       'an If typed by its true branch, Int, that takes a Byte false branch',
@@ -352,6 +358,7 @@ describe('a statically Int index takes an Int value only', () => {
       sp(EQ(ByIndex(collInt([5, 7]), If(FALSE, int(1), byte(1))), int(7))),
       0x00,
       '00d193b210020a0e9501000402020100040e',
+      'coll-by-index-index-not-int',
     ],
     [
       'a Byte argument to (x: Int) => Coll(5, 7)(x), at v3',
@@ -359,6 +366,7 @@ describe('a statically Int index takes an Int value only', () => {
       scalarArg(T.Int, byte(1)),
       0x0b,
       '0b14d193dad9010104b210020a0e720100010201040e',
+      'checked-value-class',
     ],
     [
       'the element of a Coll[Byte] passed as a Coll[Int], at v3',
@@ -366,6 +374,7 @@ describe('a statically Int index takes an Int value only', () => {
       collArg(T.Int, collBytes([1])),
       0x0b,
       '0b19d193dad9010110b210020a0eb2720104000000010e0101040e',
+      'coll-by-index-index-not-int',
     ],
     [
       'an If typed by its true branch, Int, that takes a Byte false branch, at v3',
@@ -373,11 +382,11 @@ describe('a statically Int index takes an Int value only', () => {
       sp(EQ(ByIndex(collInt([5, 7]), If(FALSE, int(1), byte(1))), int(7))),
       0x0b,
       '0b11d193b210020a0e9501000402020100040e',
+      'coll-by-index-index-not-int',
     ],
-  ])('%s: rejects (the probe: %s)', (_name, _jvm, tree, header, expected) => {
-    // The Byte value behind an Int type is what the value-kind rule accepted, from v0 to v2. (At v3 it was already rejected.)
+  ])('%s: rejects (the probe: %s)', (_name, _jvm, tree, header, expected, expectedCode) => {
     const bytes = probed(tree, header, expected)
-    expect(captureEvalError(() => run(bytes)).code).toBe('coll-by-index-index-not-int')
+    expect(captureEvalError(() => run(bytes)).code).toBe(expectedCode)
   })
 
   it.each([

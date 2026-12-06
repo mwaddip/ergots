@@ -890,11 +890,11 @@ describe.each(AVL_METHODS_ENTRIES)('$name entries — byte-array cast grid', (m)
 })
 
 // ---------------------------------------------------------------------------
-// AvlTree.updateDigest — one-argument method; the byte cast at the arm
-// store (ergots eager-cast for the `AvlTreeData.digest: Uint8Array` field).
+// updateDigest stores a Coll (CAvlTree.scala:31-34, v6.0.7). The byte view
+// follows CAvlTreeVerifier.scala:55-59 and AvlTreeData.scala:73-78.
 // ---------------------------------------------------------------------------
 
-describe('AvlTree.updateDigest — byte-array cast grid', () => {
+describe('AvlTreeData digest byte view', () => {
   const run = (digest: SValue): (() => unknown) => {
     const expr: Expr = {
       tag: 'MethodCall',
@@ -904,11 +904,14 @@ describe('AvlTree.updateDigest — byte-array cast grid', () => {
       args: [getVarGet(1, COLL_BYTE)],
       explicitTypeArgs: {},
     }
-    return () =>
-      runWithVars(expr, [
+    return () => {
+      const tree = runWithVars(expr, [
         { varId: 1, tpe: COLL_BYTE, value: digest },
         { varId: 2, tpe: SAVLTREE, value: anAvlTree() },
       ])
+      if (tree.kind !== 'AvlTree') throw new Error(`expected AvlTree, got ${tree.kind}`)
+      return tree.value.digest
+    }
   }
 
   it(`refuses a Coll[Any] of bytes with 'coll-class-cast'`, () => {

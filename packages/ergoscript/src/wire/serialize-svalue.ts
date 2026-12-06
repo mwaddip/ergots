@@ -492,6 +492,8 @@ export function serializeSValue(t: SType, v: SValue, treeVersion: number, w: Byt
       //                     `keyLength`, for the same reason (`AvlTreeData.scala:78, 85`).
       assertKind(t, v, 'AvlTree')
       const a = v.value
+      // digest.toArray (AvlTreeData.scala:75) runs before the keyLength write (:77); serializeFlags (:74) cannot fail.
+      const digest = a.digest
       if (!Number.isInteger(a.treeFlags) || a.treeFlags < 0 || a.treeFlags > 0xff) {
         throw new SValueSerializeError(
           `SAvlTree treeFlags ${a.treeFlags} out of u8 range`,
@@ -504,7 +506,7 @@ export function serializeSValue(t: SType, v: SValue, treeVersion: number, w: Byt
           'savltree-key-length-out-of-range'
         )
       }
-      w.writeBytes(a.digest)
+      w.writeBytes(digest)
       w.writeU8(a.treeFlags)
       w.writeVlqU(a.keyLength)
       if (a.valueLengthOpt === null) {

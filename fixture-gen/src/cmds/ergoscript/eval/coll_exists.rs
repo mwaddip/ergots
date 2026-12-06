@@ -41,7 +41,7 @@
 //!   5. coll_exists_sg_n12                    — n=12, all false, proves outer chunking
 //!   6. coll_exists_elem_tpe_mismatch         — input SInt, declared elem SLong → 'coll-elem-tpe-mismatch'
 //!   7. coll_exists_lambda_not_callable       — condition is non-Lambda → 'lambda-not-callable'
-//!   8. coll_exists_lambda_result_type_mismatch — body returns Int → 'lambda-result-type-mismatch'
+//!   8. coll_exists_lambda_result_int_for_boolean — concrete SBoolean body returns Int → 'checked-value-class'
 //!   9. coll_exists_not_coll                  — input is SInt → 'coll-input-not-coll'
 //!  10. coll_exists_cost_limit                — jitCostLimit too low → 'cost-limit-exceeded'
 
@@ -292,8 +292,8 @@ pub fn generate() -> anyhow::Result<CollExistsFixtureFile> {
         });
     }
 
-    // ── 8. coll_exists_lambda_result_type_mismatch ───────────────────────────
-    // [1, 2].exists(x => if (x == 1) { true } else { x }) → 'lambda-result-type-mismatch'
+    // ── 8. coll_exists_lambda_result_int_for_boolean ─────────────────────────
+    // [2, 1].exists(x => if (x == 1) { true } else { x }) → 'checked-value-class'
     //
     // The condition body is `If(x==1, true, x)`. Its compile-time type (true-branch type)
     // is SBoolean (If::tpe returns true-branch type → Const(true).tpe() → SBoolean).
@@ -309,8 +309,8 @@ pub fn generate() -> anyhow::Result<CollExistsFixtureFile> {
     //   - item x=2: condition false → returns Int(2) → type SInt ≠ SBoolean → THROWS
     //   (we never reach x=1)
     //
-    // TS: Exists body must return Boolean. Runtime mismatch on x=2 triggers
-    // 'lambda-result-type-mismatch'.
+    // TS: Exists body has concrete static type SBoolean; runtime Int on x=2 triggers
+    // Value.checkType → 'checked-value-class' (own-SAny body uses 'lambda-result-type-mismatch').
     //
     // Exists::new validates t_range == SBoolean (If's tpe is SBoolean), so the
     // standard build path accepts this. We do NOT call sigma-rust try_eval_out —
@@ -338,12 +338,12 @@ pub fn generate() -> anyhow::Result<CollExistsFixtureFile> {
         let (_tree, hex) = build_tree(expr)?;
 
         entries.push(CollExistsFixture {
-            name: "coll_exists_lambda_result_type_mismatch".into(),
+            name: "coll_exists_lambda_result_int_for_boolean".into(),
             tree_bytes_hex: hex,
             opts_json: json!({}),
             expected_value_json: json!(null),
             expected_cost: 0,
-            expected_error_code: json!("lambda-result-type-mismatch"),
+            expected_error_code: json!("checked-value-class"),
         });
     }
 
