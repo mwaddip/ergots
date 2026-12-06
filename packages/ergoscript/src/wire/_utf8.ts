@@ -143,3 +143,10 @@ export function decodeUtf8Lossy(bytes: Uint8Array): string {
   }
   return out
 }
+
+const UTF8_ENCODER = new TextEncoder()
+
+/** Shared UTF-8 string encoder avoiding per-call TextEncoder instantiation. */
+export function utf8Encode(s: string): Uint8Array {
+  return UTF8_ENCODER.encode(s)
+}

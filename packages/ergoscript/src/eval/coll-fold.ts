@@ -69,8 +69,8 @@ import type { Env } from './env'
 import type { EvalContext } from './eval-context'
 import { evalExpr } from './eval'
 import { extractCollItems, extractFuncValue } from './_coll-helpers'
-import { assertArgTypeResolved } from './_lambda'
-import { assertCheckedNode, assertCheckedValue } from './_check-type'
+import { invokeUnaryClosure } from './_lambda'
+import { assertCheckedNode } from './_check-type'
 
 // Outer cost: add_per_item_jit_cost(base=3, per_chunk=1, chunk_size=10, n)
 // Sigma-rust ref: coll_fold.rs:48
@@ -78,10 +78,6 @@ import { assertCheckedNode, assertCheckedValue } from './_check-type'
 const COLL_FOLD_OUTER_BASE = 3
 const COLL_FOLD_OUTER_PER_CHUNK = 1
 const COLL_FOLD_OUTER_CHUNK_SIZE = 10
-
-// Per-iter cost: add_jit_cost(5) per element before body eval
-// Sigma-rust ref: coll_fold.rs:29
-const COLL_FOLD_PER_ITER = 5
 
 /**
  * Evaluate a `Fold` node. Mixed pattern: outer after all three children, per-iter in loop.
@@ -116,46 +112,10 @@ export function evalFold(e: Fold, env: Env, ctx: EvalContext): SValue {
     inputColl.items.length
   )
 
-  const argId = closure.argIds[0]!
-
-  // 5. Loop: per-iter arg checkType + cost + env-extend + body eval + body
-  // checkType. The JVM's `Fold.eval` makes no check of its own here
-  // (`transformers.scala:231`); each iteration runs the JVM's
-  // `FuncValue.eval`-returned closure (`values.scala:1073-1086`), which
-  // checks the argument's class against the declared arg type, binds the
-  // arg under `AddToEnvironmentDesc_CostKind` = 5, evaluates the body, and
-  // checks the body's result class against its static type. The arg check
-  // is the pair-shape check at `SType.scala:200-201` for a 2-item STuple;
-  // it does not recurse into the pair's components, so a body that returns
-  // a value of another kind than the zero passes into the next
-  // iteration's acc as-is and the comparison is left to the body's own
-  // checkType and to whatever consumer reads the result after the fold.
   let acc: SValue = zeroVal
   for (const item of inputColl.items) {
     const tupArg: SValue = { kind: 'Tuple', items: [acc, item] }
-
-    // Reject applying a lambda whose arg type is an unresolved type var (the JVM's
-    // "Unknown type T" throw at stypeToRType, Evaluation.scala:54-55). Per-element,
-    // so an empty input never binds and never throws.
-    assertArgTypeResolved(closure.argTpes[0]!)
-    // FuncValue.eval (values.scala:1074): Value.checkType reads the arg's declared type and the
-    // value's class against the (acc, item) tuple, before the AddToEnvironmentDesc 5 is charged
-    // and before the body is evaluated. Per-element ⇒ an empty input never checks. The arg type
-    // here is a pair STuple(zero, elem); the tuple argument passes the pair-class check by
-    // construction, and the type-driven arm catches a declared `SAny`/`NoType`, a non-pair arg
-    // type (unreachable from parse, defensive for an API-built node) or a non-unary SFunc.
-    // See eval/_check-type.ts.
-    assertCheckedValue(closure.argTpes[0]!, tupArg, ctx.treeVersion ?? 0)
-    // Per-iter cost: 5 for `AddToEnvironmentDesc` (JVM values.scala:1076).
-    ctx.addCost(COLL_FOLD_PER_ITER)
-    const itemEnv = closure.capturedEnv.extend(argId, tupArg)
-
-    const newAcc = evalExpr(closure.body, itemEnv, ctx)
-    // Lambda body (values.scala:1080): Value.checkType reads the body's declared type and the
-    // value's class after each application. See eval/_check-type.ts.
-    assertCheckedNode(closure.body, newAcc, ctx)
-
-    acc = newAcc
+    acc = invokeUnaryClosure(closure, tupArg, ctx)
   }
 
   // 6. Return acc. For empty Coll, returns zeroVal unchanged (foldLeft

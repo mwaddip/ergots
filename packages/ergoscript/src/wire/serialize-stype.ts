@@ -10,6 +10,7 @@
 
 import type { SType, STypeVar } from '../mir/types'
 import { ByteWriter } from '@ergots/scorex'
+import { utf8Encode } from './_utf8'
 
 const PRIM_RANGE = 12 // MaxPrimTypeCode (11) + 1
 
@@ -326,7 +327,7 @@ function serializePair(t1: SType, t2: SType, w: ByteWriter): void {
  * UTF-8 byte length (NOT the JS string length — multi-byte chars matter).
  */
 function serializeSTypeVar(name: string, w: ByteWriter): void {
-  const bytes = new TextEncoder().encode(name)
+  const bytes = utf8Encode(name)
   if (bytes.length > 255) {
     throw new STypeSerializeError(
       `STypeVar name UTF-8 byte length ${bytes.length} exceeds 255 (u8 length field)`,

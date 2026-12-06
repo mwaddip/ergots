@@ -124,7 +124,7 @@ export function maxLevelOf(header: Header): number {
  * cannot re-derive the v1 hit. The compareProofs caller should already
  * be working with v2 proofs for any real Ergo chain post-activation.
  */
-export function powHit(header: Header): bigint {
+function powHit(header: Header): bigint {
   if (header.version === 1) {
     // Autolykos v1: pow_distance is stored in the solution.
     // If present, use it; otherwise return ORDER (max) to indicate level ~= 0.

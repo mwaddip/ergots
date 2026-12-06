@@ -178,6 +178,31 @@ export function parseExpr(
   return expr
 }
 
+/**
+ * Bare Expr opcodes that have no registered serializer in JVM `ValueSerializer`
+ * (rejected by rule 1002 `CheckValidOpCode` with `'opcode-reserved'`).
+ * FlatMap's method and TrivialPropFalse/True inside SigmaBoolean leaves use
+ * their own separate dispatch paths.
+ */
+const RESERVED_OPCODES: ReadonlyMap<number, string> = new Map<number, string>([
+  [OP.OP_UNIT_CONSTANT, 'UnitConstant'],
+  [OP.OP_SELECT_1, 'Select1'],
+  [OP.OP_SELECT_2, 'Select2'],
+  [OP.OP_SELECT_3, 'Select3'],
+  [OP.OP_SELECT_4, 'Select4'],
+  [OP.OP_SELECT_5, 'Select5'],
+  [OP.OP_FLAT_MAP, 'FlatMap'],
+  [OP.OP_SOME_VALUE, 'SomeValue'],
+  [OP.OP_NONE_VALUE, 'NoneValue'],
+  [OP.OP_TRIVIAL_PROP_FALSE, 'TrivialPropFalse'],
+  [OP.OP_TRIVIAL_PROP_TRUE, 'TrivialPropTrue'],
+  [OP.OP_COLL_SHIFT_RIGHT, 'CollShiftRight'],
+  [OP.OP_COLL_SHIFT_LEFT, 'CollShiftLeft'],
+  [OP.OP_COLL_SHIFT_RIGHT_ZEROED, 'CollShiftRightZeroed'],
+  [OP.OP_COLL_ROTATE_LEFT, 'CollRotateLeft'],
+  [OP.OP_COLL_ROTATE_RIGHT, 'CollRotateRight'],
+])
+
 /** The parser of one opcode's payload, after the opcode byte (the JVM's `ValueSerializer.parse`). */
 export type ExprParser = (
   r: ByteReader,
@@ -421,79 +446,12 @@ export function exprParserFor(opcode: number): ExprParser {
     //     the OP_LAST_BLOCK_UTXO_ROOT_HASH arm above.)
     // Distinguished from truly unknown bytes via the `default` arm
     // below which throws 'unknown-opcode'.
-    case OP.OP_UNIT_CONSTANT:
-      throw new ExprParseError(
-        'UnitConstant opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    case OP.OP_SELECT_1:
-      throw new ExprParseError(
-        'Select1 opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    case OP.OP_SELECT_2:
-      throw new ExprParseError(
-        'Select2 opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    case OP.OP_SELECT_3:
-      throw new ExprParseError(
-        'Select3 opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    case OP.OP_SELECT_4:
-      throw new ExprParseError(
-        'Select4 opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    case OP.OP_SELECT_5:
-      throw new ExprParseError(
-        'Select5 opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    case OP.OP_FLAT_MAP:
-      // The bare FlatMap opcode (0xb8) has no serializer at the Expr-dispatch
-      // layer in either reference — the JVM rejects it via `CheckValidOpCode`
-      // (rule 1002) since `getSerializer` returns null, exactly as for the
-      // other reserved opcodes; sigma-rust likewise never dispatches it. The
-      // `flatMap` METHOD reaches us as a MethodCall/PropertyCall (handled
-      // elsewhere), not this bare byte. Mirrored as parse-reject.
-      throw new ExprParseError(
-        'FlatMap opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
     case OP.OP_FUN_DEF:
       // v6 P6: FunDef is a polymorphic `let f[T] = rhs` — a ValDef carrying a
       // type-arg list. Parsed onto the ValDef MIR node with `isFunDef = true`
       // (reads nTpeArgs + type args before rhs). The JVM evaluates it as a
       // ValDef. Was previously parse-rejected ('opcode-reserved').
       return (r, ct, cv, vd, tv) => parseValDef(r, ct, cv, vd, true, tv)
-    case OP.OP_SOME_VALUE:
-      throw new ExprParseError(
-        'SomeValue opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    case OP.OP_NONE_VALUE:
-      throw new ExprParseError(
-        'NoneValue opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    // TrivialPropFalse/True (0xd2/0xd3) exist in TWO namespaces with the same
-    // byte values: here at the Expr-dispatch layer (no serializer → the JVM
-    // rejects via `CheckValidOpCode`, sigma-rust never dispatches → parse-
-    // reject), and at the SigmaBoolean-LEAF layer (`SigmaPropCodes`, read by
-    // `parseSigmaBoolean` ONLY inside a `SigmaPropConstant` payload — a wholly
-    // separate, legitimate code path in `wire/sigma-boolean.ts`, untouched).
-    case OP.OP_TRIVIAL_PROP_FALSE:
-      throw new ExprParseError(
-        'TrivialPropFalse opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    case OP.OP_TRIVIAL_PROP_TRUE:
-      throw new ExprParseError(
-        'TrivialPropTrue opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
     case OP.OP_MOD_Q:
       // The JVM parses the node though it never evaluates it (ValueSerializer.scala:145,
       // ModQSerializer.scala; ast/trees.scala:954-963; FixedCost(JitCost(1))). Its serializer stays
@@ -506,35 +464,18 @@ export function exprParserFor(opcode: number): ExprParser {
     case OP.OP_MINUS_MOD_Q:
       // ModQArithOpSerializer (MinusModQ), ValueSerializer.scala:147. ast/trees.scala:965-970.
       return (r, ct, cv, vd, tv) => parseModQArith('MinusModQ', r, ct, cv, vd, tv)
-    case OP.OP_COLL_SHIFT_RIGHT:
-      throw new ExprParseError(
-        'CollShiftRight opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    case OP.OP_COLL_SHIFT_LEFT:
-      throw new ExprParseError(
-        'CollShiftLeft opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    case OP.OP_COLL_SHIFT_RIGHT_ZEROED:
-      throw new ExprParseError(
-        'CollShiftRightZeroed opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    case OP.OP_COLL_ROTATE_LEFT:
-      throw new ExprParseError(
-        'CollRotateLeft opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    case OP.OP_COLL_ROTATE_RIGHT:
-      throw new ExprParseError(
-        'CollRotateRight opcode reserved in sigma-rust enum but not dispatched by sigma-rust\'s parser; mirrored as parse-reject',
-        'opcode-reserved'
-      )
-    default:
+    default: {
+      const reservedName = RESERVED_OPCODES.get(opcode)
+      if (reservedName !== undefined) {
+        throw new ExprParseError(
+          `${reservedName} opcode reserved with no registered Expr serializer; rejected by CheckValidOpCode`,
+          'opcode-reserved'
+        )
+      }
       throw new ExprParseError(
         `Unknown opcode 0x${opcode.toString(16).padStart(2, '0')}`,
         'unknown-opcode'
       )
+    }
   }
 }

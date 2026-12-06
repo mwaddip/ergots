@@ -39,6 +39,8 @@ import {
   maskToKind,
   widerKind,
   upcastCost,
+  staticNumericKind,
+  staticSignedNumericKind,
   type NumericKind,
 } from './_numeric'
 import { evalUBIArith } from './_ubi-binop'
@@ -88,28 +90,14 @@ function arithCost(op: ArithOp, isBigInt: boolean): number {
  *    concrete signed-numeric static slot throws `'bin-op-kind-mismatch'`.
  */
 function staticArithKind(tpe: SType): NumericKind | 'UnsignedBigInt' | null {
-  switch (tpe.tag) {
-    case 'SByte': return 'Byte'
-    case 'SShort': return 'Short'
-    case 'SInt': return 'Int'
-    case 'SLong': return 'Long'
-    case 'SBigInt': return 'BigInt'
-    case 'SUnsignedBigInt': return 'UnsignedBigInt'
-    default: return null
-  }
+  return staticNumericKind(tpe) as NumericKind | 'UnsignedBigInt' | null
 }
 
 /** Map a pre-v3 `Upcast` target `SNumericType` to its signed `NumericKind` (`SigmaBuilder.scala:676-679`). */
 function signedNumericKind(tpe: SType): NumericKind {
-  switch (tpe.tag) {
-    case 'SByte': return 'Byte'
-    case 'SShort': return 'Short'
-    case 'SInt': return 'Int'
-    case 'SLong': return 'Long'
-    case 'SBigInt': return 'BigInt'
-    default:
-      throw new Error(`evalArithOp: unexpected pre-v3 upcast target ${tpe.tag}`)
-  }
+  const kind = staticSignedNumericKind(tpe)
+  if (kind !== null) return kind
+  throw new Error(`evalArithOp: unexpected pre-v3 upcast target ${tpe.tag}`)
 }
 
 /** Fallback pre-v3 `applyUpcast` plan (`SigmaBuilder.scala:674-683`) for unrecorded API-built nodes. */

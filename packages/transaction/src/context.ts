@@ -7,22 +7,6 @@ import type { ErgoBoxCandidate } from './types';
 export const JIT_COST_PER_BLOCK_COST = 10;
 
 /**
- * Project a confirmed header to the fields of the script's pre-header
- * (ergo 6.0.8 ErgoStateContext.scala:89-90 and PreHeader.scala:38-46).
- */
-export function preHeaderFromHeader(h: Header): PreHeader {
-  return {
-    version: h.version,
-    parentId: h.parentId,
-    timestamp: BigInt(h.timestamp),
-    nBits: h.nBits,
-    height: h.height,
-    minerPk: h.autolykosSolution.minerPk,
-    votes: h.votes,
-  };
-}
-
-/**
  * Promote an output candidate to a full `ErgoBox` by assigning the
  * transaction reference (`txId` + `index`). Used to build `ctx.outputs`
  * for per-input context construction.

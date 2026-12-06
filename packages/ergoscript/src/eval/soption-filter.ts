@@ -13,10 +13,8 @@ import type { SValue } from '../mir/types'
 import { EvalError } from './eval-context'
 import type { EvalContext } from './eval-context'
 import type { Env } from './env'
-import { evalExpr } from './eval'
 import { extractFuncValue } from './_coll-helpers'
-import { assertArgTypeResolved } from './_lambda'
-import { assertCheckedNode, assertCheckedValue } from './_check-type'
+import { invokeUnaryClosure } from './_lambda'
 
 export function evalSOptionFilter(
   obj: SValue,
@@ -51,13 +49,7 @@ export function evalSOptionFilter(
     return { kind: 'Option', elem: obj.elem, value: null }
   }
 
-  const argId = closure.argIds[0]!
-  assertArgTypeResolved(closure.argTpes[0]!)
-  assertCheckedValue(closure.argTpes[0]!, obj.value, ctx.treeVersion ?? 0)
-  ctx.addCost(5)
-  const bodyEnv = closure.capturedEnv.extend(argId, obj.value)
-  const pred = evalExpr(closure.body, bodyEnv, ctx)
-  assertCheckedNode(closure.body, pred, ctx)
+  const pred = invokeUnaryClosure(closure, obj.value, ctx)
   if (pred.kind !== 'Boolean') {
     throw new EvalError(
       `SOption.filter: predicate must return Boolean; got '${pred.kind}'`,

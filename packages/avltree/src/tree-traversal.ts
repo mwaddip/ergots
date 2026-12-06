@@ -2,8 +2,6 @@ import type { LeafNode } from './node.js'
 import type { AvlVerifyFailReason } from './errors.js'
 import { type KeyMatchesResult } from './avl-tree-ops.js'
 import { compareBytes } from './compare-bytes.js'
-// Re-export so existing consumers don't break
-export type { KeyMatchesResult }
 
 /**
  * Mutable verifier traversal state. Mirrors the directions/replay indices

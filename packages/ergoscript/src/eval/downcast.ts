@@ -52,14 +52,7 @@
  * fires for hand-built MIR nodes (covered by the inline test in
  * `test/eval/downcast.test.ts`).
  *
- * `sTypeToNumericKind` helper: kept local to this arm per the PLAN's
- * YAGNI guidance (Task 5 step 6 — "promote to `_numeric.ts` only when a
- * third user appears"). Upcast (Task 4) is the first user; this is the
- * second. Per the design spec Decision Log #4-5 the bar for promotion to
- * `_numeric.ts` is "shared by top-level arms" — but the explicit Task 5
- * guidance is to wait for a third user, so the helper duplicates here
- * identically. Promotion happens at that point if a third user
- * materializes.
+ * `sTypeToNumericKind` delegates to `staticSignedNumericKind` in `bin-op/_numeric.ts`.
  */
 
 import type { SType, SValue, Downcast } from '../mir/types'
@@ -72,6 +65,7 @@ import {
   bigIntToValue,
   checkRange,
   isNumeric,
+  staticSignedNumericKind,
   valueToBigInt,
   type NumericKind,
 } from './bin-op/_numeric'
@@ -82,25 +76,12 @@ const DOWNCAST_COST_BIGINT_TARGET = 30
 const DOWNCAST_COST_OTHER_TARGET = 10
 
 function sTypeToNumericKind(t: SType): NumericKind {
-  // Duplicate of upcast.ts's helper per PLAN Task 5 step 6 (YAGNI:
-  // promote to `_numeric.ts` only when a third user appears).
-  switch (t.tag) {
-    case 'SByte':
-      return 'Byte'
-    case 'SShort':
-      return 'Short'
-    case 'SInt':
-      return 'Int'
-    case 'SLong':
-      return 'Long'
-    case 'SBigInt':
-      return 'BigInt'
-    default:
-      throw new EvalError(
-        `Downcast: target type ${t.tag} is not numeric`,
-        'bin-op-not-numeric'
-      )
-  }
+  const kind = staticSignedNumericKind(t)
+  if (kind !== null) return kind
+  throw new EvalError(
+    `Downcast: target type ${t.tag} is not numeric`,
+    'bin-op-not-numeric'
+  )
 }
 
 export function evalDowncast(e: Downcast, env: Env, ctx: EvalContext): SValue {

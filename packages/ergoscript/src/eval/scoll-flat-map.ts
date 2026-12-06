@@ -19,10 +19,8 @@ import type { MethodCall, SType, SValue } from '../mir/types'
 import { EvalError } from './eval-context'
 import type { EvalContext } from './eval-context'
 import type { Env } from './env'
-import { evalExpr } from './eval'
 import { extractCollItems, extractFuncValue } from './_coll-helpers'
-import { assertArgTypeResolved } from './_lambda'
-import { assertCheckedNode, assertCheckedValue } from './_check-type'
+import { invokeUnaryClosure } from './_lambda'
 import { exprTpe } from '../mir/expr-tpe'
 import { isOwnSAny } from '../mir/jvm-types'
 import { specializeMethodRange } from '../mir/method-signatures'
@@ -156,27 +154,9 @@ export function evalSCollFlatMap(
   //    for an SColl declared range checks `x.isInstanceOf[Coll[_]]`
   //    (`core/shared/src/main/scala/sigma/ast/values.scala:1080`,
   //    `core/shared/src/main/scala/sigma/ast/SType.scala:187-213`).
-  const argId = closure.argIds[0]!
   const parts: CollValue[] = []
   for (const item of inputColl.items) {
-    // Reject applying a lambda whose arg type is an unresolved type var (the JVM's
-    // "Unknown type T" throw at stypeToRType, Evaluation.scala:54-55). Per-element,
-    // so an empty input never binds and never throws.
-    assertArgTypeResolved(closure.argTpes[0]!)
-    // FuncValue.eval (values.scala:1074): Value.checkType reads the arg's declared type and the
-    // value's class against the item, before the AddToEnvironmentDesc 5 is charged and before
-    // the body is evaluated. Per-element ⇒ an empty input never checks. See eval/_check-type.ts.
-    assertCheckedValue(closure.argTpes[0]!, item, ctx.treeVersion ?? 0)
-    // Per-element lambda-arg binding cost: 5 (ADD_TO_ENV_COST). JVM applies the
-    // FuncValue once per element, each application charging AddToEnvironmentDesc
-    // = 5 to bind the arg before the body eval (`values.scala:1047`). Binding
-    // inline here without it under-charged 5/element vs JVM.
-    ctx.addCost(5)
-    const bodyEnv = closure.capturedEnv.extend(argId, item)
-    const itemRes = evalExpr(closure.body, bodyEnv, ctx)
-    // Lambda body (values.scala:1080): Value.checkType reads the body's declared type and the
-    // value's class after each application. See eval/_check-type.ts.
-    assertCheckedNode(closure.body, itemRes, ctx)
+    const itemRes = invokeUnaryClosure(closure, item, ctx)
     if (itemRes.kind !== 'Coll') {
       throw new EvalError(
         `SColl.flatMap: lambda body returned non-Coll; got '${itemRes.kind}'`,

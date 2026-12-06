@@ -43,6 +43,7 @@ import {
 } from '../wire/serialize-svalue'
 import { isZeroWidth, parseSValue } from '../wire/parse-svalue'
 import { reencodeTreeBytes } from '../wire/box-tree'
+import { utf8Encode } from '../wire/_utf8'
 import { parseSTypeWithFirstByte } from '../wire/parse-stype'
 import { ByteReader } from '@ergots/scorex'
 import type { Header } from '@ergots/scorex'
@@ -238,7 +239,7 @@ export function serializeCost(t: SType, v: SValue, ctx: EvalContext): void {
 
     case 'SString': {
       const sv = v as Extract<SValue, { kind: 'String' }>
-      const utf8Len = new TextEncoder().encode(sv.value).length
+      const utf8Len = utf8Encode(sv.value).length
       // putUInt(utf8Len) = 0 (no-DataInfo overload); putBytes(utf8Len) = 3 + utf8Len
       ctx.addCost(3 + utf8Len)
       return
@@ -416,7 +417,7 @@ function putTypeCost(t: SType): number {
 
     case 'STypeVar': {
       // put(code)=1 + putUByte(len)=1 (TypeSerializer.scala:125; F2 #5) + putBytes(name)=3+n.
-      const n = new TextEncoder().encode(t.name).length
+      const n = utf8Encode(t.name).length
       return PUT_BYTE + PUT_BYTE + (3 + n)
     }
 
@@ -432,7 +433,7 @@ function putTypeCost(t: SType): number {
       c += putTypeCost(t.result)
       c += PUT_BYTE // putUByte(tpeParams.len)
       for (const tp of t.tpeParams) {
-        const n = new TextEncoder().encode(tp.name).length
+        const n = utf8Encode(tp.name).length
         c += PUT_BYTE + PUT_BYTE + (3 + n) // code + putUByte(len) + putBytes(name)
       }
       return c

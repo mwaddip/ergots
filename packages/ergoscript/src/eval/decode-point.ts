@@ -44,7 +44,7 @@ import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { evalExpr } from './eval'
 import { collByteToUint8Array } from './_byte-coll'
-import { decodePoint } from '../crypto/secp256k1'
+import { decodePoint, encodePoint } from '../crypto/secp256k1'
 
 export function evalDecodePoint(
   e: DecodePoint,
@@ -63,10 +63,5 @@ export function evalDecodePoint(
       'decode-point-invalid',
     )
   }
-  // Re-encode to canonical 33-byte SEC1. Identity → 33 zero bytes; non-identity
-  // → 0x02/0x03 + 32-byte x-coordinate. The is0() guard is required because
-  // @noble/curves@2.2.0 throws on `Point.ZERO.toBytes()` (matches the
-  // established `encodePoint` precedent at crypto/secp256k1.ts:85-92).
-  const valueBytes = point.is0() ? new Uint8Array(33) : point.toBytes(true)
-  return { kind: 'GroupElement', value: valueBytes }
+  return { kind: 'GroupElement', value: encodePoint(point) }
 }
