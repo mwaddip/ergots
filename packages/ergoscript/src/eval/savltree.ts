@@ -561,11 +561,11 @@ function expectOneArg(handlerName: string, args: SValue[]): void {
 
 /**
  * Outer-kind check for a collection argument, before the first cost charge.
- * A non-Coll argument gives `'method-not-implemented'` as the adapter's
- * extractors do on the same shape; the JVM's `Coll[_]` parameter type is
- * erased at the call and the array-cast runs inside an `addSeqCost`
- * envelope, so this check models the JVM's pre-dispatch type coercion and
- * fires before the arm's first charge.
+ * A non-Coll argument gives `'method-not-implemented'` (as `extractByteArrayList`
+ * and `extractEntries` do, while `extractBytes` raises `'method-call-type-mismatch'`);
+ * the JVM's `Coll[_]` parameter type is erased at the call and the array-cast runs
+ * inside an `addSeqCost` envelope, so this check models the JVM's pre-dispatch type
+ * coercion and fires before the arm's first charge.
  *
  * Returns the narrowed Coll-kind value so a subsequent `.items.length`
  * read for the cost charge type-checks.
@@ -931,7 +931,7 @@ export function evalSAvlTreeUpdateOperations(
   if (args[0]!.kind !== 'Byte') {
     throw new EvalError(
       `SAvlTree.updateOperations expects Byte arg; got '${args[0]!.kind}'`,
-      'method-not-implemented'
+      'method-call-type-mismatch'
     )
   }
   const newFlags = args[0]!.value & 0x07

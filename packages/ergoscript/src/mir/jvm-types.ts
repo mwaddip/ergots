@@ -18,6 +18,22 @@ export function isOwnSAny(t: SType): boolean {
   return t.tag === 'SAny' && t !== SANY_JVM && t !== NOTYPE_JVM
 }
 
+/** `true` when `t` contains ergots' own unresolved `SAny` stand-in at any depth (not JVM `SAny` or `NoType`). */
+export function hasOwnSAny(t: SType): boolean {
+  if (isOwnSAny(t)) return true
+  switch (t.tag) {
+    case 'SColl':
+    case 'SOption':
+      return hasOwnSAny(t.elem)
+    case 'STuple':
+      return t.items.some(hasOwnSAny)
+    case 'SFunc':
+      return t.args.some(hasOwnSAny) || hasOwnSAny(t.result)
+    default:
+      return false
+  }
+}
+
 /**
  * The JVM's `SNumericType` order, `numericTypeIndex` (core/.../sigma/ast/SType.scala:412-556):
  * Byte 0, Short 1, Int 2, Long 3, BigInt 4, UnsignedBigInt 5.

@@ -135,7 +135,7 @@ describe('registered method handler defensive throws', () => {
     expect(err.message).toContain('Context')
   })
 
-  it("SColl.indexOf throws 'method-not-implemented' when obj is not Coll", () => {
+  it("SColl.indexOf throws 'method-call-type-mismatch' when obj is not Coll", () => {
     // typeId=12, methodId=26 is the SColl.indexOf handler.
     // Passing a Long Const produces { kind: 'Long' } from evalExpr, which is
     // not 'Coll' — triggers the first defensive shape-guard throw.
@@ -153,11 +153,11 @@ describe('registered method handler defensive throws', () => {
     const ctx = makeContext({})
     const err = captureEvalError(() => evalMethodCall(e, Env.empty(), ctx))
     expect(err).toBeInstanceOf(EvalError)
-    expect(err.code).toBe('method-not-implemented')
+    expect(err.code).toBe('method-call-type-mismatch')
     expect(err.message).toContain('Coll')
   })
 
-  it("SColl.indexOf throws 'method-not-implemented' when args.length !== 2", () => {
+  it("SColl.indexOf throws 'method-call-type-mismatch' when args.length !== 2", () => {
     // Only 1 arg supplied — the handler checks args.length after extracting the Coll.
     const e: MethodCall = {
       tag: 'MethodCall',
@@ -177,10 +177,10 @@ describe('registered method handler defensive throws', () => {
     const ctx = makeContext({})
     const err = captureEvalError(() => evalMethodCall(e, Env.empty(), ctx))
     expect(err).toBeInstanceOf(EvalError)
-    expect(err.code).toBe('method-not-implemented')
+    expect(err.code).toBe('method-call-type-mismatch')
   })
 
-  it("SColl.indexOf throws 'method-not-implemented' when fromArg is not Int", () => {
+  it("SColl.indexOf throws 'method-call-type-mismatch' when fromArg is not Int", () => {
     // args[1] is Long, not Int — the handler checks fromArg.kind after extracting both args.
     const e: MethodCall = {
       tag: 'MethodCall',
@@ -201,7 +201,7 @@ describe('registered method handler defensive throws', () => {
     const ctx = makeContext({})
     const err = captureEvalError(() => evalMethodCall(e, Env.empty(), ctx))
     expect(err).toBeInstanceOf(EvalError)
-    expect(err.code).toBe('method-not-implemented')
+    expect(err.code).toBe('method-call-type-mismatch')
   })
 })
 

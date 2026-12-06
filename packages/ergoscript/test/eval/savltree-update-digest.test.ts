@@ -160,10 +160,10 @@ describe('SAvlTree.updateDigest — edge cases', () => {
     expect(ctx.jitCost).toBe(54)
   })
 
-  it("throws 'method-not-implemented' when arg is not a Coll (extractBytes defensive)", () => {
+  it("throws 'method-call-type-mismatch' when arg is not a Coll (extractBytes defensive)", () => {
     // args[0] is a Long Const — evalExpr yields { kind: 'Long' }, which fails
-    // extractBytes's `v.kind !== 'Coll'` check (_avltree-adapter.ts:166-172)
-    // → 'method-not-implemented'.
+    // extractBytes's `v.kind !== 'Coll'` check (_avltree-adapter.ts)
+    // → 'method-call-type-mismatch'.
     const e: MethodCall = {
       tag: 'MethodCall',
       typeId: 100,
@@ -181,9 +181,9 @@ describe('SAvlTree.updateDigest — edge cases', () => {
     const ctx = makeContext({})
     const err = captureEvalError(() => evalMethodCall(e, Env.empty(), ctx))
     expect(err).toBeInstanceOf(EvalError)
-    expect(err.code).toBe('method-not-implemented')
+    expect(err.code).toBe('method-call-type-mismatch')
     expect(err.message).toContain("Coll[Byte]")
-    // 4 + 5 + 5 + 40 = 54 (Pattern A; extractBytes throw runs after addCost(40)).
+    // 5 (obj Const) + 4 (call overhead) + 5 (arg Const) + 40 (updateDigest) = 54.
     expect(ctx.jitCost).toBe(54)
   })
 

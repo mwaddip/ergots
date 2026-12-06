@@ -106,10 +106,10 @@ describe('SAvlTree.updateOperations — edge cases', () => {
     expect(ctx.jitCost).toBe(59)
   })
 
-  it("throws 'method-not-implemented' when arg is not Byte", () => {
+  it("throws 'method-call-type-mismatch' when arg is not Byte", () => {
     // args[0] is a Long Const — evalExpr yields { kind: 'Long' }, which fails
-    // the args[0]!.kind !== 'Byte' check (savltree.ts:596-601) →
-    // 'method-not-implemented'.
+    // the args[0]!.kind !== 'Byte' check (savltree.ts) →
+    // 'method-call-type-mismatch'.
     const e: MethodCall = {
       tag: 'MethodCall',
       typeId: 100,
@@ -127,9 +127,9 @@ describe('SAvlTree.updateOperations — edge cases', () => {
     const ctx = makeContext({})
     const err = captureEvalError(() => evalMethodCall(e, Env.empty(), ctx))
     expect(err).toBeInstanceOf(EvalError)
-    expect(err.code).toBe('method-not-implemented')
+    expect(err.code).toBe('method-call-type-mismatch')
     expect(err.message).toContain('Byte')
-    // 4 + 5 + 5 + 45 = 59 (Pattern A; shape check runs after addCost(45)).
+    // 5 (obj Const) + 4 (call overhead) + 5 (arg Const) + 45 (updateOperations) = 59.
     expect(ctx.jitCost).toBe(59)
   })
 

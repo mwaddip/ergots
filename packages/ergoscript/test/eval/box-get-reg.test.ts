@@ -132,15 +132,18 @@ describe('SBox.getReg (99:19) handler — v6 P7a', () => {
 })
 
 describe('MethodCall(99, 7) — getRegV5 eval parity (spec §2 pin 1)', () => {
-  it('eval-throws method-not-implemented at treeVersion 0 (JVM: reflection throw, all versions)', () => {
+  it('eval-throws unsupported-eval-node after charging 50 at treeVersion 0 (JVM: reflection throw, all versions)', () => {
     const ctx = makeContext({ treeVersion: 0 })
     expect(() => evalMethodCall(getRegExpr(makeBox(), 0, SLONG, 7), Env.empty(), ctx))
-      .toThrowError(expect.objectContaining({ code: 'method-not-implemented' }))
+      .toThrowError(expect.objectContaining({ code: 'unsupported-eval-node' }))
+    // 5 (box const) + 4 (call) + 5 (int arg) + 50 (ExtractRegisterAs FixedCost) = 64.
+    expect(ctx.jitCost).toBe(64)
   })
 
-  it('eval-throws method-not-implemented at treeVersion 3 too', () => {
+  it('eval-throws unsupported-eval-node after charging 50 at treeVersion 3 too', () => {
     const ctx = makeContext({ treeVersion: 3 })
     expect(() => evalMethodCall(getRegExpr(makeBox(), 0, SLONG, 7), Env.empty(), ctx))
-      .toThrowError(expect.objectContaining({ code: 'method-not-implemented' }))
+      .toThrowError(expect.objectContaining({ code: 'unsupported-eval-node' }))
+    expect(ctx.jitCost).toBe(64)
   })
 })

@@ -76,10 +76,10 @@ describe('SColl.get (12:33)', () => {
   it('empty coll → None', () => {
     expect(evalMethodCall(call(longColl(), 33, [intC(0)]), Env.empty(), v3())).toEqual(noneOpt(SLONG))
   })
-  it('rejects non-Int index with method-not-implemented', () => {
+  it('rejects non-Int index with method-call-type-mismatch', () => {
     let threw: EvalError | undefined
     try { evalMethodCall(call(longColl(1, 2), 33, [constExpr(longColl(0), { tag: 'SColl', elem: SLONG })]), Env.empty(), v3()) } catch (e) { threw = e as EvalError }
-    expect(threw?.code).toBe('method-not-implemented')
+    expect(threw?.code).toBe('method-call-type-mismatch')
   })
   it('static return type resolves to Option[receiver-elem] (P0 generic)', () => {
     const sig = methodSignature(12, 33)!

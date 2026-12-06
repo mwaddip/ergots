@@ -25,13 +25,14 @@
  *      modification.
  *
  * An outer kind check (the value is not a `Coll`) throws
- * `'method-not-implemented'`; an array of another class (the JVM's
- * `toArray` cast on the key, value, proof or digest) routes through
- * `castArray` and surfaces as `'coll-class-cast'`; an entries item that
- * is no pair takes the JVM's failed `Tuple2` pattern-match cast as
- * `'coll-class-cast'`. Wire-format invariants make the shape checks
- * unreachable for parser-produced trees; the guards exist for
- * hand-crafted MIR / `ConstantPlaceholder` injection.
+ * `'method-call-type-mismatch'` in `extractBytes` and
+ * `'method-not-implemented'` in `extractByteArrayList` / `extractEntries`;
+ * an array of another class (the JVM's `toArray` cast on the key, value,
+ * proof or digest) routes through `castArray` and surfaces as
+ * `'coll-class-cast'`; an entries item that is no pair takes the JVM's
+ * failed `Tuple2` pattern-match cast as `'coll-class-cast'`. Wire-format
+ * invariants make the shape checks unreachable for parser-produced trees;
+ * the guards exist for hand-crafted MIR / `ConstantPlaceholder` injection.
  *
  * Convention: leading-underscore filename follows existing project pattern
  * (`_byte-coll.ts`, `_box-synthesis.ts`, `_coll-helpers.ts`, `_numeric.ts`).
@@ -208,19 +209,18 @@ export function buildRemoveOps(keys: Uint8Array[]): Operation[] {
  * (`wire/parse-svalue.ts:96-97`); we recover the u8 wire byte via
  * `value & 0xff`.
  *
- * Used by every Tier-2 handler that takes a key, value, proof, or digest
- * argument. A non-`Coll` input is a type error (`'method-not-implemented'`
- * for parser-produced trees, defensive against `ConstantPlaceholder`
- * injection). A `Coll` whose array is of another class — `Object[]` from a
- * tuple's `Coll[Any]`, for one — routes through the module's `castArray`
- * (`coll/ops.ts`) to `'coll-class-cast'`, the JVM's `ClassCastException` on
- * the array cast.
+ * Used by Tier-2 handlers for top-level digest/proof arguments (`100:15` etc.)
+ * and nested key/value items (`100:11–14`, `100:16`). A non-`Coll` input raises
+ * `'method-call-type-mismatch'`. A `Coll` whose array is of another class —
+ * `Object[]` from a tuple's `Coll[Any]`, for one — routes through the module's
+ * `castArray` (`coll/ops.ts`) to `'coll-class-cast'`, the JVM's
+ * `ClassCastException` on the array cast.
  */
 export function extractBytes(v: SValue): Uint8Array {
   if (v.kind !== 'Coll') {
     throw new EvalError(
       `expected Coll[Byte] SValue, got '${v.kind}'`,
-      'method-not-implemented'
+      'method-call-type-mismatch'
     )
   }
   const items = castArray(v, 'byte', 'AvlTree byte argument')
