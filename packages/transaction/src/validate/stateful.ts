@@ -5,7 +5,7 @@ import { TxValidationError } from '../errors';
 import { MAX_BOX_SIZE, MAX_SCRIPT_SIZE, INTERPRETER_INIT_COST, resolveParameters } from '../params';
 import { hex, bytesEqual, I64_MAX } from './_bytes';
 import { transactionId, signingMessage } from '../wire/signing-message';
-import { buildHeadersArray, promoteCandidate, buildInputContext, JIT_COST_PER_BLOCK_COST } from '../context';
+import { promoteCandidate, buildInputContext, JIT_COST_PER_BLOCK_COST } from '../context';
 import { storageRentVerdict, rentOutputIndicesDistinct, STORAGE_CONTRACT_COST } from './storage-rent';
 import { serializeBox } from './_box';
 
@@ -173,11 +173,8 @@ function computeInitCost(tx: ErgoLikeTransaction, deps: StatefulDeps, params: Ch
 }
 
 /**
- * Full stateful validation: structural/accounting checks, then the per-input
- * verify loop (parse tree → build context → reduce → verifySignature) with
- * the real `validate()` cost model. Lift of the mainnet-proven harness
- * `validate-tx.ts:658-911` (oracle machinery removed) + sigma-rust
- * `TransactionContext::validate` (tx_context.rs:148-268).
+ * Check transaction structure and account for each input's verification cost
+ * (ergo 6.0.8 ErgoTransaction.scala:115-158,360-458).
  *
  * Returns the transaction's block cost, as the JVM's `ErgoTransaction.validateStateful`
  * does: the init cost plus every input's cost.
@@ -212,8 +209,7 @@ export function validateStateful(tx: ErgoLikeTransaction, deps: StatefulDeps): n
   };
   checkStructural(tx, deps, params);
 
-  const headers = buildHeadersArray(deps.stateContext.headers);
-  const preHeader = deps.stateContext.preHeader;
+  const { headers, genesisStateDigest, preHeader } = deps.stateContext;
   const maxBlockCost = params.maxBlockCost;   // block-cost budget (JVM ErgoLikeContext costLimit / 10)
   const txId = transactionId(tx);
   const msg = signingMessage(tx);
@@ -273,7 +269,8 @@ export function validateStateful(tx: ErgoLikeTransaction, deps: StatefulDeps): n
     // EvalError 'cost-limit-exceeded' (unwrapped), matching validate()'s mid-tx limit firing.
     const ctx = buildInputContext({
       height: preHeader.height, selfBox, inputs: deps.inputBoxes, outputs, dataInputs: deps.dataInputBoxes,
-      preHeader, headers, extension, jitCostLimit: (maxBlockCost - runningBlock) * JIT_COST_PER_BLOCK_COST, treeVersion,
+      preHeader, headers, genesisStateDigest, extension,
+      jitCostLimit: (maxBlockCost - runningBlock) * JIT_COST_PER_BLOCK_COST, treeVersion,
       constants: isUnparsedTree(tree) ? [] : tree.constants,
       inputExtensions,
       activatedScriptVersion,

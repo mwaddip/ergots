@@ -739,6 +739,9 @@ export function runWireVector(doc: WireVector): Record<string, WireResult> {
 // getVarFromInput / inputExtensions substrate intact). The runner claims cost (runner.json), so an
 // accept carries that block cost: runner-contract-transaction.md §1-§5.
 
+// The JVM blesser's chain-testnet.conf supplies the digest for an empty header window.
+const TX_GENESIS_STATE_DIGEST_HEX = 'cb63aa99a3060f341781d8662b58bf18b9ad258db4fe88d09f8f71cb668cad4502'
+
 interface TxEntry {
   name: string
   tx_bytes_hex: string
@@ -798,6 +801,7 @@ function runTxEntry(e: TxEntry): TxResult {
       dataInputBoxes: e.data_input_boxes_hex.map(box),
       stateContext: {
         headers: e.headers_hex.map((h) => parseHeader(new ByteReader(hexToBytes(h)))),
+        genesisStateDigest: hexToBytes(TX_GENESIS_STATE_DIGEST_HEX),
         preHeader: toPreHeader(e.preHeader),
         // `validateStateful` reads the voted block version from `parameters.blockVersion` as its
         // signed byte; when SANTA's entry has none, SANTA's engine falls back to the pre-header's,

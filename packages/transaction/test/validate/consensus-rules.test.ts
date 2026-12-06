@@ -65,6 +65,7 @@ function mkDeps(
     dataInputBoxes,
     stateContext: {
       headers: [],
+      genesisStateDigest: new Uint8Array(33),
       preHeader: { height, version } as any,
       parameters: { blockVersion: version },
     },

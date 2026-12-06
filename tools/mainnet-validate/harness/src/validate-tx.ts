@@ -32,31 +32,12 @@
  * `location.{txIndex, inputIndex, spentBoxId, ergoTreeHex}` so the T11 walk
  * loop can write a usable error-report sidecar.
  *
- * # CRITICAL: `ctx.headers` padding convention for blocks at H < 10
+ * # Script headers
  *
- * Sigma-rust's `Context.headers` is a fixed-size `[Header; 10]` array
- * (`ergotree-ir/src/chain/context.rs:40`). Real-node block validation
- * (ergo-node-rust `validation/src/tx_validation.rs:35-46`) builds this
- * array by:
- *
- *   1. Taking up to 10 "preceding headers" (the 10 most-recent headers
- *      BEFORE the current block, newest-first).
- *   2. If fewer than 10 are available, padding by REPEATING THE OLDEST
- *      header (`headers.last().unwrap().clone()`) until length == 10.
- *
- * Critically, the JVM/Rust convention does NOT pad with zero-filled
- * headers or with synthesized genesis-replicas — the pad value is the
- * actual oldest available preceding header (a real, fully-formed Header
- * with valid PoW etc.). This matters: ergoscript can call
- * `CONTEXT.headers(i).checkPow()` and a fake zero-padded Header would
- * make that throw mid-eval where Rust would not.
- *
- * Also from the Rust reference: when there are ZERO preceding headers
- * (only possible at height == 1 since genesis sits at height 0), Rust
- * SKIPS transaction validation entirely (`tx_validation.rs:104-108`
- * returns Ok(()) with a warning). We mirror that — heights with no
- * preceding header pass through without per-tx evaluation. Resumes from
- * height >= 2 always have at least one preceding header (the parent).
+ * The evaluator sees the available preceding headers, newest first, up
+ * to nine (ergo 6.0.8 ErgoStateContext.scala:89-93,252). The WASM cost
+ * oracle prepares its ten-header input in wasm-oracle.ts. The cost
+ * comparison starts when the walk has a parent header.
  *
  * # `preHeader` derivation
  *
@@ -72,9 +53,7 @@
  *
  * `WalkerState.rollingHeaders` (from T8) is most-recent-first and
  * already INCLUDES the just-validated current block's header at index
- * 0. So `preceding_headers = rollingHeaders.slice(1)` — drop the current
- * block, keep up to 9 truly-preceding ones, then pad with the oldest
- * available to reach length 10.
+ * 0. The script window is `rollingHeaders.slice(1, 10)`.
  *
  * # ContextExtension parsing
  *
@@ -271,37 +250,6 @@ export function preHeaderFromHeader(h: Header): PreHeader {
         minerPk: h.autolykosSolution.minerPk,
         votes: h.votes,
     };
-}
-
-/**
- * Build the 10-element `headers` array for `EvalContext.headers`,
- * matching sigma-rust's `[Header; 10]` shape via the
- * ergo-node-rust `build_headers_array` algorithm
- * (`validation/src/tx_validation.rs:35-46`):
- *
- *   1. Take up to 10 preceding headers (newest-first input).
- *   2. Pad with `headers.last()` (the oldest available) until length 10.
- *
- * Returns `null` when `preceding` is empty — this signals "skip per-tx
- * validation" (matching Rust's `preceding_headers.is_empty()` early
- * return at `tx_validation.rs:104-108`). The caller decides what to do
- * with the null (we skip evaluation since we cannot build a
- * sigma-rust-equivalent context).
- *
- * Preconditions: `preceding` is in newest-first order (matches our
- * `WalkerState.rollingHeaders` invariant).
- */
-function buildHeadersArray(preceding: readonly Header[]): Header[] | null {
-    if (preceding.length === 0) {
-        return null;
-    }
-    // Take up to 10 newest-first. If exactly 10 we're done; otherwise pad.
-    const headers: Header[] = preceding.slice(0, 10);
-    const pad = headers[headers.length - 1]!; // oldest available (non-null since length >= 1)
-    while (headers.length < 10) {
-        headers.push(pad);
-    }
-    return headers;
 }
 
 /**
@@ -603,17 +551,10 @@ export function validateTx(
         );
     }
 
-    // Step 1 — build the 10-deep headers array from PRECEDING headers
-    // (drop index 0 which is the just-validated current block). If no
-    // preceding headers (height == 1 only), match sigma-rust by SKIPPING
-    // per-tx evaluation entirely — Rust returns Ok(()) with a warning at
-    // `tx_validation.rs:104-108`. Real harness runs from heights >= 2
-    // will always have at least one preceding header.
-    const preceding = walkerState.rollingHeaders.slice(1);
-    const headers = buildHeadersArray(preceding);
-    if (headers === null) {
-        // Height 1 (or resume-without-history) — no preceding header,
-        // sigma-rust skips. Mirror that.
+    // Drop the current header (ergo 6.0.8 ErgoStateContext.scala:92-93,252).
+    const headers = walkerState.rollingHeaders.slice(1, 10);
+    const parent = headers[0];
+    if (parent === undefined) {
         return 0;
     }
 
@@ -736,15 +677,9 @@ export function validateTx(
             dataInputs: dataInputBoxes,
             preHeader,
             headers,
-            // F5 batch 2 (2026-06-08): SContext.lastBlockUtxoRootHash (101:9) is
-            // now an INDEPENDENT context field (JVM ErgoLikeContext.lastBlockUtxoRoot)
-            // rather than headers-derived. The walker preserves the exact AvlTreeData
-            // the old handler synthesized from headers[0].stateRoot (byte-identical:
-            // digest, treeFlags 0b111, keyLength 32, valueLengthOpt null), so this is
-            // behavior-preserving. `headers` is guaranteed non-empty here
-            // (buildHeadersArray returns 10 or null; null returned early above).
+            // ErgoStateContext.scala:97-101 and ErgoInterpreter.scala:103-106.
             lastBlockUtxoRootHash: {
-                digest: headers[0]!.stateRoot,
+                digest: parent.stateRoot,
                 treeFlags: 0b00000111,
                 keyLength: 32,
                 valueLengthOpt: null,

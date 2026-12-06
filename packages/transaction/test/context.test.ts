@@ -2,8 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { buildInputContext } from '../src/context';
 import type { ContextExtension, ErgoBox, Header, PreHeader } from '../src/types';
 
-// Minimal synthetic args — buildInputContext only reads headers[0].stateRoot
-// (for lastBlockUtxoRootHash) and otherwise threads fields into makeContext.
+// The header supplies the previous state digest for this context.
 // The box carries a tree a JVM box could hold: `00 08 d3`, sigmaProp(true).
 const selfBox = {
   value: 1000n,
@@ -40,6 +39,7 @@ describe('buildInputContext — inputExtensions threading (v6 getVarFromInput)',
       dataInputs: [],
       preHeader,
       headers: [header],
+      genesisStateDigest: new Uint8Array(33),
       extension: { values: new Map() },
       jitCostLimit: 1_000_000,
       treeVersion: 3,

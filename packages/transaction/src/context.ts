@@ -7,29 +7,8 @@ import type { ErgoBoxCandidate } from './types';
 export const JIT_COST_PER_BLOCK_COST = 10;
 
 /**
- * Lift of validate-tx.ts:301-312. `preceding` is newest-first; pads to 10
- * with the oldest available header.
- *
- * Throws on empty (the library requires >=1 header; the harness returned null
- * to signal "skip" — callers in this library throw instead).
- */
-export function buildHeadersArray(preceding: readonly Header[]): Header[] {
-  if (preceding.length === 0) {
-    throw new Error('buildHeadersArray: at least one preceding header required');
-  }
-  const headers: Header[] = preceding.slice(0, 10);
-  const pad = headers[headers.length - 1]!;
-  while (headers.length < 10) headers.push(pad);
-  return headers;
-}
-
-/**
- * Lift of validate-tx.ts:271-281. Derives a `PreHeader` from a confirmed
- * `Header`. The validation path uses a caller-supplied preHeader; this
- * utility is provided for callers that only have a `Header` available.
- *
- * Note: `Header.timestamp` is already `bigint` in the TS type; `BigInt()`
- * is an identity kept for clarity at the type boundary.
+ * Project a confirmed header to the fields of the script's pre-header
+ * (ergo 6.0.8 ErgoStateContext.scala:89-90 and PreHeader.scala:38-46).
  */
 export function preHeaderFromHeader(h: Header): PreHeader {
   return {
@@ -64,11 +43,10 @@ export function promoteCandidate(c: ErgoBoxCandidate, txId: Uint8Array, index: n
 }
 
 /**
- * Build the per-input `EvalContext`. Mirrors validate-tx.ts:754-779.
- *
- * `lastBlockUtxoRootHash` is synthesised from `headers[0].stateRoot`
- * with the canonical flags used by the mainnet harness:
- * `{ treeFlags: 0b00000111, keyLength: 32, valueLengthOpt: null }`.
+ * Build the per-input context with the supplied script headers
+ * (ergo 6.0.8 ErgoContext.scala:17-19, sigma-state 6.0.7 ErgoLikeContext.scala:169-171).
+ * The previous state digest comes from the newest header or from genesis
+ * (ErgoStateContext.scala:97-101, ErgoInterpreter.scala:103-106).
  */
 export function buildInputContext(args: {
   height: number;
@@ -78,6 +56,7 @@ export function buildInputContext(args: {
   dataInputs: ErgoBox[];
   preHeader: PreHeader;
   headers: Header[];
+  genesisStateDigest: Uint8Array;
   extension: ContextExtension;
   jitCostLimit: number;
   treeVersion: number;
@@ -100,7 +79,7 @@ export function buildInputContext(args: {
     preHeader: args.preHeader,
     headers: args.headers,
     lastBlockUtxoRootHash: {
-      digest: args.headers[0]!.stateRoot,
+      digest: args.headers[0]?.stateRoot ?? args.genesisStateDigest,
       treeFlags: 0b00000111,
       keyLength: 32,
       valueLengthOpt: null,

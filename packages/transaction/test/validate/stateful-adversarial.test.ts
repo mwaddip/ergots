@@ -7,9 +7,7 @@
  *       creation-height-negative, box-size-exceeded, script-size-exceeded,
  *       invalid-minted-token, and proof-flip → verify failure.
  *
- * Note: synthetic cases call checkStructural directly (same as Task 6) because
- * validateStateful requires real headers (buildHeadersArray throws on empty []),
- * and these tests reject at the structural stage before eval is reached.
+ * The synthetic cases call checkStructural to isolate the structural verdict.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -103,6 +101,7 @@ function deps(
   dataInputBoxes: never[];
   stateContext: {
     headers: never[];
+    genesisStateDigest: Uint8Array;
     preHeader: { height: number; version: number };
     parameters: typeof DEFAULT_PARAMETERS & { blockVersion: number };
   };
@@ -112,6 +111,7 @@ function deps(
     dataInputBoxes: [],
     stateContext: {
       headers: [],
+      genesisStateDigest: new Uint8Array(33),
       preHeader: { height, version },
       parameters: { ...DEFAULT_PARAMETERS, blockVersion: version },
     },
@@ -164,10 +164,7 @@ describe('validateStateful — adversarial mutations on real fixtures', () => {
 // ---------------------------------------------------------------------------
 // Part 2 — synthetic rejection cases NOT covered by Task 6
 //
-// These tests call checkStructural directly (same as Task 6) because:
-//   - validateStateful calls buildHeadersArray which throws on empty headers[].
-//   - All these cases reject before eval is ever reached (structural gate).
-//   - checkStructural is the exported function that enforces these rules.
+// These tests call checkStructural to isolate each structural rule.
 // ---------------------------------------------------------------------------
 
 describe('checkStructural — synthetic rejection cases (rules not in Task 6)', () => {

@@ -18,3 +18,8 @@ export function hexToBytes(h: string): Uint8Array {
 export function bytesToHex(b: Uint8Array): string {
   return Array.from(b).map((x) => x.toString(16).padStart(2, '0')).join('');
 }
+
+// ergo 6.0.8 testnet.conf:82 and SANTA's chain-testnet.conf:216.
+export const TESTNET_GENESIS_STATE_DIGEST = hexToBytes(
+  'cb63aa99a3060f341781d8662b58bf18b9ad258db4fe88d09f8f71cb668cad4502',
+);

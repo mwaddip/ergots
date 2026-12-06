@@ -14,6 +14,7 @@ import { parseTransaction, blockVersionContext } from '../../src/index.ts';
 import { validateStateful } from '../../src/validate/stateful';
 import { TxValidationError } from '../../src/errors';
 import type { ChainParameters } from '../../src/types.ts';
+import { TESTNET_GENESIS_STATE_DIGEST } from '../_helpers';
 
 const hexToBytes = (h: string): Uint8Array => {
   const a = new Uint8Array(h.length / 2);
@@ -60,7 +61,8 @@ function depsFor(e: Entry) {
     nBits: ph.nBits, height: ph.height, minerPk: hexToBytes(ph.minerPk), votes: hexToBytes(ph.votes),
   };
   const parameters: ChainParameters = { ...e.parameters, blockVersion };
-  return { tx, deps: { inputBoxes, dataInputBoxes, stateContext: { headers, preHeader, parameters } } };
+  const stateContext = { headers, genesisStateDigest: TESTNET_GENESIS_STATE_DIGEST, preHeader, parameters };
+  return { tx, deps: { inputBoxes, dataInputBoxes, stateContext } };
 }
 
 describe('SANTA cost-limit-boundary (jvm-blessed) — sigma-verification cost', () => {

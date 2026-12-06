@@ -41,8 +41,9 @@ export interface ChainParameters {  // CONFIRMED — parameters.rs:157-168
   blockVersion: number;
 }
 export interface StateContext {
-  headers: Header[];          // newest-first, length >= 1; lib takes up to 10 + pads to 10
-  preHeader: PreHeader;       // the block being built (REQUIRED)
+  headers: Header[];          // script-visible preceding headers, 0 to 9, newest-first
+  genesisStateDigest: Uint8Array; // previous state digest when headers is empty
+  preHeader: PreHeader;       // the block being validated or predicted
   /** The voted block version is required; every other parameter is optional. */
   parameters: Partial<ChainParameters> & { blockVersion: number };
 }
