@@ -23,6 +23,12 @@ const LAUNCH_BLOCK_VERSION: Record<'mainnet' | 'testnet', number> = {
   testnet: 4,
 };
 
+/** Pre-genesis state digests from ergo 6.0.8 mainnet.conf:33 and testnet.conf:82. */
+const GENESIS_STATE_DIGEST_HEX = {
+  mainnet: 'a5df145d41ab15a01e0cd3ffbab046f0d029e5412293072ad0f5827428589b9302',
+  testnet: 'cb63aa99a3060f341781d8662b58bf18b9ad258db4fe88d09f8f71cb668cad4502',
+};
+
 /** A box from the UTXO set: read at tree version 1 with nothing set on the
  *  reader, as the JVM reads a UTXO box outside any version context
  *  (ergo `UtxoStateReader.scala:122-130`). The box's tree carries its own
@@ -53,15 +59,10 @@ const hex = (b: Uint8Array) => { let s = ''; for (const x of b) s += x.toString(
 /**
  * Build StatefulDeps for the tx in block H.
  *
- * rollingHeaders[0] = H (just validated by validateHeader);
- * slice(1) = the up-to-9 preceding (H-1..H-9). The library accepts any
- * length >= 1 and pads to 10 internally — we hand it the raw preceding slice.
- *
- * mirrors validate-tx's context construction field-for-field:
- *   - preHeader from rollingHeaders[0] (current block header)
- *   - headers = rollingHeaders.slice(1) (preceding)
- *   - parameters.maxBlockCost is the remaining block budget (ergo v6.0.8,
- *     ErgoTransaction.scala:135, 394-398).
+ * Index zero supplies the pre-header. The next nine entries supply
+ * `CONTEXT.headers` (ergo 6.0.8 ErgoStateContext.scala:89-93,252).
+ * `parameters.maxBlockCost` is the remaining block budget
+ * (ErgoTransaction.scala:135,394-398).
  */
 export function buildStatefulDeps(
   tx: TxBundle, block: BlockBundle, state: WalkerState, remainingCost: number,
@@ -69,7 +70,7 @@ export function buildStatefulDeps(
   const inputBoxes = tx.inputs.map((i) => parseBox(i.spentBoxBytes));
   const dataInputBoxes = tx.dataInputBoxes.map((b) => parseBox(b));
   const currentHeader = state.rollingHeaders[0]!;
-  const preceding = state.rollingHeaders.slice(1);
+  const preceding = state.rollingHeaders.slice(1, 10);
   const params = block.parameters;
   // The voted block version drives the activated script version and the
   // height rules in `validateStateful`. The bundle's `parameters.blockVersion`
@@ -85,6 +86,7 @@ export function buildStatefulDeps(
     dataInputBoxes,
     stateContext: {
       headers: preceding,
+      genesisStateDigest: new Uint8Array(Buffer.from(GENESIS_STATE_DIGEST_HEX[state.network], 'hex')),
       preHeader: preHeaderFrom(currentHeader),
       parameters: { maxBlockCost: remainingCost, blockVersion },
     },
@@ -103,7 +105,7 @@ export function buildStatefulDeps(
 export function validateTxLib(
   tx: TxBundle, block: BlockBundle, state: WalkerState, txIndex: number, remainingCost: number,
 ): number {
-  // Height 1 (no preceding header) — skip, mirroring validate-tx + sigma-rust.
+  // The mainnet walk begins transaction checks once it has a parent header.
   if (state.rollingHeaders.length <= 1) return 0;
 
   if (tx.txBytes === undefined) {

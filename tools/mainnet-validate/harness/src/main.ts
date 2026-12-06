@@ -185,12 +185,9 @@ export interface RebuildResult {
     /**
      * Newest-first bytes of the same up-to-10 preceding headers stored in
      * `state.rollingHeaders`. Used to seed the WASM oracle's
-     * `rollingHeaderBytes` so its `ctx.headers` matches what our evaluator
-     * sees via `walkerState.rollingHeaders`. Without this seeding (and
-     * starting `rollingHeaderBytes = []`), the oracle's `compute_tx_oracle_costs`
-     * pads with the current block header × 10, producing divergent
-     * `Context.headers` and silent cost-drift on any script that reads
-     * `CONTEXT.headers(i)` for `i >= 1`. Found at h=680,341 iter-12.
+     * `rollingHeaderBytes` on resume. The first nine available entries
+     * match the evaluator's script window. The adapter fills its
+     * ten-header input independently.
      */
     initialRollingHeaderBytes: Uint8Array[];
 }
@@ -586,15 +583,9 @@ export async function main(argv: readonly string[]): Promise<number> {
             await rebuildWalkerState(node, startHeight, args.network);
 
         // Rolling-headers BYTES window for the WASM oracle. Seeded from
-        // `initialRollingHeaderBytes` (the bytes of the same headers stored
-        // in `walkerState.rollingHeaders`) so the oracle's `ctx.headers`
-        // matches our evaluator's view. Pre-iter-12 this was initialized
-        // empty; the oracle padded with the current block header × 10,
-        // producing divergent `Context.headers` and a silent cost-drift
-        // on any script reading `CONTEXT.headers(i)` for `i >= 1`. Bytes
-        // (not JSON) because `BlockHeader::from_json` cannot parse
-        // Autolykos v2+ headers (null `powSolutions.d`/`w`); the binary
-        // path via `sigma_parse_bytes` handles every chain version.
+        // `initialRollingHeaderBytes` so the oracle starts with the
+        // available preceding headers. The adapter parses the canonical
+        // bytes via `sigma_parse_bytes` for every chain version.
         let rollingHeaderBytes: Uint8Array[] = initialRollingHeaderBytes.slice();
 
         const censusNote = census !== undefined

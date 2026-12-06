@@ -2,7 +2,7 @@
  * Stateful transaction fixture generator for @ergots/transaction.
  *
  * Connects to the testnet ergo-node-rust at :9053 and the indexer at :9054,
- * captures (tx + spent input boxes + data-input boxes + 10 preceding headers +
+ * captures (tx + spent input boxes + data-input boxes + up to nine preceding headers +
  * preHeader + parameters) and writes each as a self-contained JSON to
  * packages/transaction/test/fixtures/stateful/<txid>.json.
  *
@@ -310,9 +310,8 @@ async function generate(): Promise<void> {
             continue;
         }
 
-        // Fetch 10 preceding header bytes (oldest-first heights, then reverse to newest-first)
-        // Preceding = headers BEFORE the current block (heights H-10..H-1 inclusive, newest first)
-        const firstPrec = Math.max(2, spec.height - 10);
+        // The script window starts at the parent and reaches up to nine blocks back.
+        const firstPrec = Math.max(1, spec.height - 9);
         const lastPrec = spec.height - 1;
         const ascendingHeadersHex: string[] = [];
         let headerFailed = false;
@@ -334,12 +333,6 @@ async function generate(): Promise<void> {
         if (headerFailed) {
             failed++;
             continue;
-        }
-        // Pad to exactly 10 by repeating the oldest (mirrors Rust tx_validation.rs padding)
-        while (ascendingHeadersHex.length < 10) {
-            const oldest = ascendingHeadersHex[0];
-            if (oldest === undefined) throw new Error('no preceding headers at all');
-            ascendingHeadersHex.unshift(oldest);
         }
         // Reverse to newest-first
         const headersHex = ascendingHeadersHex.slice().reverse();

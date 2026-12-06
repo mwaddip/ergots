@@ -2,7 +2,7 @@
  * Loader for stateful transaction fixtures.
  *
  * Each fixture under test/fixtures/stateful/<txid>.json contains a
- * self-contained (tx + spent input boxes + data-input boxes + 10 preceding
+ * self-contained (tx + spent input boxes + data-input boxes + preceding
  * headers + preHeader + parameters) tuple captured from testnet via the
  * gen-stateful-fixtures.ts generator.
  *
@@ -11,7 +11,7 @@
  *   loadStatefulFixture(name)    — load raw JSON (hexes as strings)
  *   loadStatefulFixtureAsDeps()  — parse everything into ergots types:
  *       tx: ErgoLikeTransaction (via parseTransaction)
- *       deps: { inputBoxes, dataInputBoxes, stateContext: { headers, preHeader, parameters } }
+ *       deps: { inputBoxes, dataInputBoxes, stateContext }
  *   hexToBytes()                 — shared hex→Uint8Array helper
  *
  * The `_load.ts` name signals a test-only helper; it is never imported by src/.
@@ -30,6 +30,7 @@ import type { ErgoBox, PreHeader } from '@ergots/ergoscript';
 import { parseTransaction, blockVersionContext } from '../../src/index.ts';
 import type { ErgoLikeTransaction } from '../../src/index.ts';
 import type { ChainParameters } from '../../src/types.ts';
+import { TESTNET_GENESIS_STATE_DIGEST } from '../_helpers';
 
 // ---------------------------------------------------------------------------
 // paths
@@ -107,6 +108,7 @@ export interface StatefulFixtureDeps {
     dataInputBoxes: ErgoBox[];
     stateContext: {
         headers: Header[];
+        genesisStateDigest: Uint8Array;
         preHeader: PreHeader;
         parameters: ChainParameters;
     };
@@ -140,8 +142,8 @@ export function loadStatefulFixtureAsDeps(
         parseBoxBytes(hexToBytes(h)),
     );
 
-    // headers — scorex parseHeader, newest-first (same order as stored)
-    const headers: Header[] = j.headersHex.map((h) =>
+    // The script receives up to nine of the stored preceding headers.
+    const headers: Header[] = j.headersHex.slice(0, 9).map((h) =>
         parseHeader(new ByteReader(hexToBytes(h))),
     );
 
@@ -167,7 +169,7 @@ export function loadStatefulFixtureAsDeps(
         deps: {
             inputBoxes,
             dataInputBoxes,
-            stateContext: { headers, preHeader, parameters },
+            stateContext: { headers, genesisStateDigest: TESTNET_GENESIS_STATE_DIGEST, preHeader, parameters },
         },
     };
 }

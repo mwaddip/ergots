@@ -14,7 +14,7 @@ import type { ErgoBox } from '@ergots/ergoscript';
 
 import { parseTransaction, blockVersionContext } from '../../src/index.ts';
 import type { ChainParameters, ErgoLikeTransaction, StatefulDeps } from '../../src/index.ts';
-import { hexToBytes } from '../_helpers';
+import { hexToBytes, TESTNET_GENESIS_STATE_DIGEST } from '../_helpers';
 
 export interface SantaTxEntry {
   name: string;
@@ -66,6 +66,7 @@ export function santaTxInputs(
       dataInputBoxes: e.data_input_boxes_hex.map(parseBox),
       stateContext: {
         headers: e.headers_hex.map((h) => parseHeader(new ByteReader(hexToBytes(h)))),
+        genesisStateDigest: TESTNET_GENESIS_STATE_DIGEST,
         preHeader: {
           version: ph.version, parentId: hexToBytes(ph.parentId), timestamp: BigInt(ph.timestamp),
           nBits: ph.nBits, height: ph.height, minerPk: hexToBytes(ph.minerPk), votes: hexToBytes(ph.votes),

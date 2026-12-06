@@ -11,12 +11,8 @@
  *   3. Context extension at the node's version: under a v0 spent tree,
  *      an extension Box whose R4 is an empty `Coll[Int => Int]` is read
  *      at 3, type and data, and accepted, as the ergo node does.
- *   4. H<10 padding: BlockBundle for height 5 with only 4 preceding
- *      headers → harness pads the headers array to 10 entries (oldest
- *      replication) without throwing. We verify by spying on a fake
- *      header-equal mocha — but since the eval path for P2PK doesn't
- *      consume headers, we exercise the same code path and assert the
- *      no-throw outcome.
+ *   4. Script headers: the evaluator receives the available preceding
+ *      headers in newest-first order, up to nine.
  *   5. validateBlock orchestrator: wires header + output + per-tx
  *      passes; throws on first failure across all three; succeeds when
  *      all three pass.
@@ -44,7 +40,7 @@
  *   opcode) || 33B pk
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
     validateTx,
@@ -52,7 +48,7 @@ import {
     checkStorageRent,
 } from '../src/validate-tx.js';
 import type { ErgoBox, ContextExtension } from '@ergots/ergoscript';
-import { boxBytesOf, parseSValue, reencodeTreeBytes } from '@ergots/ergoscript';
+import { boxBytesOf, evaluateWith, parseSValue, reencodeTreeBytes } from '@ergots/ergoscript';
 import { ByteReader } from '@ergots/scorex';
 import {
     validateBlock,
@@ -67,6 +63,11 @@ import type {
     ContextExtensionEntry,
 } from '../src/bundle-types.js';
 import type { Header } from '@ergots/scorex';
+
+vi.mock('@ergots/ergoscript', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('@ergots/ergoscript')>();
+    return { ...actual, evaluateWith: vi.fn(actual.evaluateWith) };
+});
 
 // ─── Helpers ─────────────────────────────────────────────────────────────
 
@@ -264,7 +265,7 @@ describe('validateTx — happy P2PK', () => {
         const block = makeBundle(tx);
 
         // Need at least 1 preceding header (height 100 with 1 preceding
-        // mirrors the H>=2 path; padding still kicks in to 10).
+        // mirrors the header window at height 2).
         const state = makeState([fakeHeader(100), fakeHeader(99)]);
 
         expect(() => validateTx(tx, block, state, 0)).not.toThrow();
@@ -388,8 +389,8 @@ describe("validateTx — a context extension at the node's version, 3", () => {
     });
 });
 
-describe('validateTx — H<10 padding', () => {
-    it('does not throw when fewer than 10 preceding headers are available', () => {
+describe('validateTx script headers', () => {
+    it('evaluates with the four preceding headers at height 5', () => {
         const ergoTree = p2pkErgoTreeBytes(PK_BYTES);
         const sbox = sboxBytes(ergoTree);
         const tx = makeTx([
@@ -397,10 +398,6 @@ describe('validateTx — H<10 padding', () => {
         ]);
         const block = makeBundle(tx, 5);
 
-        // Height 5 with only 4 preceding headers (indices 1..4 of
-        // rollingHeaders); index 0 is the current block. After
-        // dropping current we have 4 → must pad with oldest 6 more
-        // times to reach the [Header; 10] shape sigma-rust expects.
         const rolling = [
             fakeHeader(5),
             fakeHeader(4),
@@ -410,10 +407,13 @@ describe('validateTx — H<10 padding', () => {
         ];
         const state = makeState(rolling);
 
-        expect(() => validateTx(tx, block, state, 0)).not.toThrow();
+        validateTx(tx, block, state, 0);
+
+        const ctx = vi.mocked(evaluateWith).mock.lastCall?.[1];
+        expect(ctx?.headers?.map((header) => header.height)).toEqual([4, 3, 2, 1]);
     });
 
-    it('works at the H>=11 boundary where headers are fully populated without padding', () => {
+    it('evaluates with the newest nine preceding headers', () => {
         const ergoTree = p2pkErgoTreeBytes(PK_BYTES);
         const sbox = sboxBytes(ergoTree);
         const tx = makeTx([
@@ -421,15 +421,16 @@ describe('validateTx — H<10 padding', () => {
         ]);
         const block = makeBundle(tx, 11);
 
-        // 11 rolling headers (current + 10 preceding) — slice(1) takes
-        // 10, no padding needed.
         const rolling: Header[] = [];
         for (let h = 11; h >= 1; h--) {
             rolling.push(fakeHeader(h));
         }
         const state = makeState(rolling);
 
-        expect(() => validateTx(tx, block, state, 0)).not.toThrow();
+        validateTx(tx, block, state, 0);
+
+        const ctx = vi.mocked(evaluateWith).mock.lastCall?.[1];
+        expect(ctx?.headers?.map((header) => header.height)).toEqual([10, 9, 8, 7, 6, 5, 4, 3, 2]);
     });
 });
 

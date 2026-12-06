@@ -68,7 +68,7 @@ import {
 | `TxValidationErrorCode` | type | 22-variant union (see Error handling section) |
 | `TxValidationLocation` | type | `{ inputIndex?, outputIndex?, boxId?, cause? }` |
 | `StatefulDeps` | interface | Input boxes + data-input boxes + state context |
-| `StateContext` | interface | Headers (newest-first, ≥1) + preHeader + required `parameters` (whose `blockVersion` is required; every other `ChainParameters` field stays optional) |
+| `StateContext` | interface | Script-visible headers, genesis state digest, pre-header, and chain parameters with required `blockVersion` |
 | `ChainParameters` | interface | The voted `blockVersion` and the cost/size constants (the latter default in `DEFAULT_PARAMETERS`) |
 | `DEFAULT_PARAMETERS` | const | `Omit<ChainParameters, 'blockVersion'>` — the seven economic defaults; a caller always names `blockVersion` |
 | `ErgoLikeTransaction` | interface | Root transaction type |
@@ -264,7 +264,8 @@ interface StatefulDeps {
   stateContext: StateContext;
 }
 interface StateContext {
-  headers: Header[];           // newest-first; at least 1; library pads to 10
+  headers: Header[];           // 0 to 9 preceding headers, newest-first
+  genesisStateDigest: Uint8Array; // chain's 33-byte state digest before the first block
   preHeader: PreHeader;        // the block being built
   parameters: Partial<ChainParameters> & { blockVersion: number };  // REQUIRED; blockVersion REQUIRED
 }
@@ -282,6 +283,8 @@ interface ChainParameters {   // sigma-rust parameters.rs:157-168, plus the vote
 const DEFAULT_PARAMETERS: Omit<ChainParameters, 'blockVersion'>;  // the seven economic defaults;
                                                                   // a caller always names blockVersion
 ```
+
+Supply the exact headers the script sees. For a confirmed block, drop the block's own header from the node's window of up to ten. For an upcoming block, take up to nine from the current tip. The library passes the sequence through to `CONTEXT.headers` and uses its first header's state root. An empty sequence is valid and uses `genesisStateDigest` as the previous state root (ergo 6.0.8 `ErgoStateContext.scala:89-101,138,165,252`).
 
 **Rule set (in order):**
 1. `stateContext.parameters.blockVersion`: read as the JVM's `Byte`, an integer wrapped as `.toByte` wraps it. A non-integer throws a `TypeError` before anything is validated. `activatedVersionOfBlock(blockVersion)` (from `@ergots/ergoscript`) is the activated script version for the spend check and each input's `activatedScriptVersion`, and the signed byte decides the height rules.
@@ -368,11 +371,14 @@ validateStateless(tx);   // throws TxValidationError on failure
 // 3. Build StatefulDeps — supply the UTXO set + chain context.
 const inputBoxes: ErgoBox[] = /* … fetch from node by tx.inputs[i].boxId … */;
 const dataInputBoxes: ErgoBox[] = /* … */;
-const headers: Header[] = /* … node /blocks/lastHeaders?count=10, newest-first … */;
+const window: Header[] = /* … block's own header and up to nine predecessors, newest-first … */;
+const headers = window.slice(1);
+const genesisStateDigest: Uint8Array = /* … chain's state digest before the first block … */;
 const preHeader: PreHeader = /* … from the block being validated … */;
 
 const stateContext: StateContext = {
   headers,
+  genesisStateDigest,
   preHeader,
   // blockVersion is required; the economic fields default from DEFAULT_PARAMETERS.
   parameters: { ...DEFAULT_PARAMETERS, blockVersion },

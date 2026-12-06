@@ -326,7 +326,8 @@ interface StatefulDeps {
   stateContext: StateContext;
 }
 interface StateContext {
-  headers: Header[];          // newest-first, length >= 1; library takes up to 10, pads to 10
+  headers: Header[];          // 0 to 9 preceding headers, newest-first
+  genesisStateDigest: Uint8Array; // chain's 33-byte state digest before the first block
   preHeader: PreHeader;       // the block being built (REQUIRED)
   parameters: Partial<ChainParameters> & { blockVersion: number };  // REQUIRED; blockVersion REQUIRED
 }
@@ -371,7 +372,11 @@ const DEFAULT_PARAMETERS: Omit<ChainParameters, 'blockVersion'>;  // the seven e
 
 ## `validateStateful(tx, deps)`
 
-**Precondition:** `tx` is an `ErgoLikeTransaction`. `deps.inputBoxes` is ordered to match `tx.inputs` (same length, same order). `deps.dataInputBoxes` is ordered to match `tx.dataInputs`. `deps.stateContext.headers` contains at least one `Header` (newest-first). `deps.stateContext.preHeader` is the block being validated against.
+**Precondition:** `tx` is an `ErgoLikeTransaction`. `deps.inputBoxes` is ordered to match `tx.inputs` (same length, same order). `deps.dataInputBoxes` is ordered to match `tx.dataInputs`. `deps.stateContext.preHeader` represents the block being validated or predicted.
+
+The caller supplies the exact newest-first sequence visible as `CONTEXT.headers`. For a confirmed block, the caller drops the block's own header from the node's window of up to ten. For an upcoming block, the caller supplies up to nine headers starting at the current tip. These are the JVM's two producers (ergo 6.0.8 `Constants.scala:40`, `ErgoStateContext.scala:89-93,125-145,152-172,252`). Both supply only the available headers, including an empty list for the first block (`ErgoStateContext.scala:378-380`, `ErgoHistoryUtils.scala:24-25,35`, `ErgoLikeContext.scala:85-89` at sigma-state 6.0.7).
+
+The evaluator receives the supplied sequence in order, as in JVM `ErgoContext.scala:17-19` and `ErgoLikeContext.scala:169-171`. It uses the newest header's state root for `CONTEXT.lastBlockUtxoRootHash` or the supplied `genesisStateDigest` when the sequence is empty (ergo 6.0.8 `ErgoStateContext.scala:97-101` and `ErgoInterpreter.scala:103-106`).
 
 **Postcondition (success):** Returns the transaction's block cost: the init cost plus every input's cost, the figure the JVM's `ErgoTransaction.validateStateful` returns for an `accumulatedCost` of 0 (ergo-core `modifiers/mempool/ErgoTransaction.scala:360-441`). The JVM starts each transaction of a block at the block's cost so far (`:391`) and gives every input what the block has left (`:133-136`). A caller that validates a block does the same by passing `maxBlockCost` less the block's cost so far as `parameters.maxBlockCost`, and adding the returned cost to the block's. The transaction passes the full structural + per-input validation.
 

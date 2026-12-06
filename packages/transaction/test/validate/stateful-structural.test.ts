@@ -22,7 +22,16 @@ const candidate = (value: bigint, creationHeight = 1, tokens: {id:Uint8Array;amo
   ({ value, ergoTreeBytes: TREE, creationHeight, tokens, registers: {} });
 const inputForBox = (b: any) => ({ boxId: computeBoxId(b), spendingProof: { proofBytes: new Uint8Array(), contextExtension: { values: new Map() } } });
 function deps(inputBoxes: any[], version = 2, height = 10) {
-  return { inputBoxes, dataInputBoxes: [], stateContext: { headers: [], preHeader: { height, version } as any, parameters: { blockVersion: version } } };
+  return {
+    inputBoxes,
+    dataInputBoxes: [],
+    stateContext: {
+      headers: [],
+      genesisStateDigest: new Uint8Array(33),
+      preHeader: { height, version } as any,
+      parameters: { blockVersion: version },
+    },
+  };
 }
 const params = (blockVersion = 2) => ({ ...DEFAULT_PARAMETERS, blockVersion });
 
