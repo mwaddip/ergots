@@ -1,21 +1,31 @@
 /**
- * SColl.flatMap (methods.scala:982-1010). Each invocation charges for binding
- * the lambda argument. The output-length charge follows collection construction
- * (CErgoTreeEvaluator.scala:399-420).
+ * SColl.flatMap method handler (`12:15`).
+ *
+ * JVM ref: `sigma/ast/methods.scala:982-1011` (`flatMapMethod` / `flatMap_eval`),
+ * `sigma/eval/CErgoTreeEvaluator.scala:399-420`.
+ *
+ * Cost: `ADD_TO_ENV_COST` (5) per lambda invocation inside the loop, then
+ * `addPerItemCost(60, 10, 8, outputLen)` after collection construction on the
+ * flattened output length.
+ *
+ * Lambda argument checking runs per element inside each lambda invocation via
+ * `assertCheckedValue(argTpe, item, treeVersion)` (`values.scala:1074`,
+ * `SType.scala:187-213`), skipping empty inputs. Output elem type comes from
+ * `exprTpe(closure.body, ctx.treeVersion ?? 0)`, refining from `itemRes.elem`
+ * on first iter when unresolved (`SAny`).
  */
 
-import type { MethodCall, SType, SValue } from '../mir/types'
+import type { SType, SValue } from '../mir/types'
 import { NOTYPE_JVM, SANY_JVM } from '../mir/types'
 import { EvalError } from './eval-context'
 import type { EvalContext } from './eval-context'
-import type { Env } from './env'
 import { evalExpr } from './eval'
 import { extractCollItems, extractFuncValue } from './_coll-helpers'
 import { assertArgTypeResolved } from './_lambda'
 import { assertCheckedNode, assertCheckedValue } from './_check-type'
 import { exprTpe } from '../mir/expr-tpe'
-import { sTypeEquals, hasSAny } from '../mir/stype-helpers'
-import { dataItemType, flatMapped, empty, type CollValue } from './_coll'
+import { hasSAny } from '../mir/stype-helpers'
+import { flatMapped, empty, type CollValue } from './_coll'
 
 // FlatMapMethod_CostKind (methods.scala:980).
 const FLATMAP_OUTER_BASE = 60
@@ -27,12 +37,9 @@ const FLATMAP_OUTER_CHUNK_SIZE = 8
  *
  * @throws EvalError `'coll-input-not-coll'` if obj does not evaluate to Coll.
  * @throws EvalError `'lambda-not-callable'` if the method or lambda arity is invalid.
- * @throws EvalError `'coll-elem-tpe-mismatch'` if mc.args[0] is FuncValue and
- *         its arg tpe differs from input.elem (skipped for non-FuncValue lambdas).
- * @throws EvalError `'checked-value-class'` if a concrete-typed body yields a mismatched runtime value;
- *         `'lambda-result-type-mismatch'` if `exprTpe(closure.body, ctx.treeVersion ?? 0)`
- *         is neither `SColl` nor `SAny`, or an own-`SAny` itemRes is not Coll, or sub-coll
- *         elem mismatch (when outElem is concrete post-refinement).
+ * @throws EvalError `'checked-value-class'` / `'unsupported-value-type'` on per-element argument or concrete body check failure.
+ * @throws EvalError `'lambda-result-type-mismatch'` if `exprTpe(closure.body, ctx.treeVersion ?? 0)`
+ *         is neither `SColl` nor `SAny`, or an own-`SAny` invocation returns a non-collection.
  * @throws EvalError `'coll-length-limit-exceeded'` if construction exceeds the limit.
  * @throws EvalError `'cost-limit-exceeded'` if the outer cost charge trips it.
  */
@@ -40,12 +47,6 @@ export function evalSCollFlatMap(
   obj: SValue,
   args: SValue[],
   ctx: EvalContext,
-  _explicitTypeArgs: Record<string, SType>,
-  mc: MethodCall,
-  // Retained for call-site signature symmetry with the dispatcher (extra.env);
-  // unused since v6 P6 made lambda bodies eval in the closure's CAPTURED env
-  // (lexical scoping) rather than this apply-site env.
-  _env: Env
 ): SValue {
   // 1. Receiver shape check (sigma-rust scoll.rs:109-117).
   const inputColl = extractCollItems(obj)
@@ -68,32 +69,7 @@ export function evalSCollFlatMap(
     )
   }
 
-  // 4. Elem-type check.
-  //    Static check via mc.args[0] when it's a FuncValue MIR node; skipped
-  //    for ValUse-source lambdas because the runtime Closure SValue does not
-  //    carry argTpes (mir/types.ts:149-156). Mirrors coll-map.ts.
-  //    The compare target is `dataItemType(argTpe)` — the item type the data
-  //    reader gives (`CoreDataSerializer.scala:176-182`), which is
-  //    `SColl(SAny)` for a tuple argument of another arity than two
-  //    (`:179-180`): a data `Coll[(A, B, C)]` has `elem: SColl(SAny)` and is
-  //    admitted here, with the per-application check refusing non-empty
-  //    inputs through the lambda's `assertCheckedValue`.
-  const lambdaExpr = mc.args[0]!
-  if (lambdaExpr.tag === 'FuncValue' && lambdaExpr.args.length > 0) {
-    const lambdaInputTpe = lambdaExpr.args[0]!.tpe
-    const dataExpected = dataItemType(lambdaInputTpe)
-    if (
-      !sTypeEquals(inputColl.elem, lambdaInputTpe)
-      && !sTypeEquals(inputColl.elem, dataExpected)
-    ) {
-      throw new EvalError(
-        `SColl.flatMap: input elem type ${JSON.stringify(inputColl.elem)} does not match lambda arg type ${JSON.stringify(lambdaInputTpe)} (data reader's item type ${JSON.stringify(dataExpected)})`,
-        'coll-elem-tpe-mismatch'
-      )
-    }
-  }
-
-  // 5. Determine initial output elem type. Three branches:
+  // 4. Determine initial output elem type. Three branches:
   //    - SColl body type → use bodyTpe.elem (concrete path; JVM
   //      `methods.scala:1005` reads `mc.tpe.asInstanceOf[SCollection[_]].elemType`)
   //    - SAny body type  → set outElem = SAny pre-loop; refine from the first part

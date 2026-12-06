@@ -46,7 +46,7 @@ describe('a Coll whose elem is a structural SAny (not SANY_JVM by identity)', ()
     }
   })
 
-  it("the HOF element check refuses with 'coll-elem-tpe-mismatch' (Filter arm)", () => {
+  it("the HOF per-element lambda check refuses non-pair STuple with 'unsupported-value-type' (Filter arm)", () => {
     const value = structuralSAnyColl([{ kind: 'Int', value: 1 }])
     const COLL_TRIPLE: SType = { tag: 'SColl', elem: TRIPLE_III }
     const input: Expr = { tag: 'Const', tpe: COLL_TRIPLE, value }
@@ -56,7 +56,7 @@ describe('a Coll whose elem is a structural SAny (not SANY_JVM by identity)', ()
     const ctx = makeContext({ treeVersion: 3 })
     const err = captureEvalError(() => evalExpr(expr, Env.empty(), ctx))
     expect(err).toBeInstanceOf(EvalError)
-    expect(err.code).toBe('coll-elem-tpe-mismatch')
+    expect(err.code).toBe('unsupported-value-type')
   })
 
   it("SelectField refuses on a kind:'Coll' of structural SAny ('select-field-input-not-tuple')", () => {

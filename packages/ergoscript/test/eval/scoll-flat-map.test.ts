@@ -18,7 +18,7 @@ import { evaluateWith } from '../../src/eval/evaluate'
 import { makeContext, EvalError } from '../../src/eval/eval-context'
 import { Env } from '../../src/eval/env'
 import { evalSCollFlatMap } from '../../src/eval/scoll-flat-map'
-import type { Closure, Expr, MethodCall, SType, SValue } from '../../src/mir/types'
+import type { Closure, Expr, SType, SValue } from '../../src/mir/types'
 import { hexToBytes, hydrateSValue, rehydrateEvalOpts, withoutClass } from '../_helpers'
 import {
   runMutationLoop,
@@ -95,34 +95,6 @@ describe('SColl.flatMap — fixture-driven (Layer C1)', () => {
 const SLONG: SType = { tag: 'SLong' }
 const SINT: SType = { tag: 'SInt' }
 const SCOLL_LONG: SType = { tag: 'SColl', elem: SLONG }
-const SCOLL_INT: SType = { tag: 'SColl', elem: SINT }
-
-function longConst(value: bigint): Expr {
-  return { tag: 'Const', tpe: SLONG, value: { kind: 'Long', value } }
-}
-
-function emptyCollLongConst(): Expr {
-  return { tag: 'Const', tpe: SCOLL_LONG, value: { kind: 'Coll', elem: SLONG, items: [] } }
-}
-
-function buildFuncValueExpr(argTpe: SType, body: Expr): Expr {
-  return {
-    tag: 'FuncValue',
-    args: [{ id: 1, tpe: argTpe }],
-    body,
-  }
-}
-
-function buildFlatMapExpr(input: Expr, lambda: Expr): MethodCall {
-  return {
-    tag: 'MethodCall',
-    obj: input,
-    typeId: 12,
-    methodId: 15,
-    args: [lambda],
-    explicitTypeArgs: {},
-  }
-}
 
 describe('SColl.flatMap — direct edge cases (R3 + reachability gaps)', () => {
   it('throws coll-input-not-coll when obj is not a Coll (no cost charged — guards before Pattern B)', () => {
@@ -135,8 +107,7 @@ describe('SColl.flatMap — direct edge cases (R3 + reachability gaps)', () => {
       capturedEnv: Env.empty(),
     }
     const lambda: SValue = { kind: 'Lambda', closure }
-    const mc = buildFlatMapExpr(longConst(0n), buildFuncValueExpr(SLONG, longConst(0n)))
-    expect(() => evalSCollFlatMap(obj, [lambda], ctx, {}, mc, Env.empty())).toThrow(EvalError)
+    expect(() => evalSCollFlatMap(obj, [lambda], ctx)).toThrow(EvalError)
     // Guards (extractCollItems) fire BEFORE the outer cost charge (Pattern B):
     // no cost should be accumulated.
     expect(ctx.jitCost).toBe(0)
@@ -145,8 +116,7 @@ describe('SColl.flatMap — direct edge cases (R3 + reachability gaps)', () => {
   it('throws lambda-not-callable when args.length !== 1 (no cost — Pattern B)', () => {
     const ctx = makeContext({})
     const obj: SValue = { kind: 'Coll', elem: SLONG, items: [] }
-    const mc = buildFlatMapExpr(emptyCollLongConst(), buildFuncValueExpr(SLONG, longConst(0n)))
-    expect(() => evalSCollFlatMap(obj, [], ctx, {}, mc, Env.empty())).toThrow(EvalError)
+    expect(() => evalSCollFlatMap(obj, [], ctx)).toThrow(EvalError)
     expect(ctx.jitCost).toBe(0)
   })
 
@@ -162,9 +132,8 @@ describe('SColl.flatMap — direct edge cases (R3 + reachability gaps)', () => {
       capturedEnv: Env.empty(),
     }
     const lambda: SValue = { kind: 'Lambda', closure }
-    const mc = buildFlatMapExpr(emptyCollLongConst(), buildFuncValueExpr(SLONG, longConst(0n)))
     try {
-      evalSCollFlatMap(obj, [lambda], ctx, {}, mc, Env.empty())
+      evalSCollFlatMap(obj, [lambda], ctx)
       throw new Error('expected throw')
     } catch (e) {
       expect(e).toBeInstanceOf(EvalError)
@@ -173,29 +142,37 @@ describe('SColl.flatMap — direct edge cases (R3 + reachability gaps)', () => {
     expect(ctx.jitCost).toBe(0)
   })
 
-  it('throws coll-elem-tpe-mismatch when lambda arg tpe differs from input.elem (no cost — Pattern B)', () => {
+  it('accepts an empty Coll when lambda arg tpe differs from input.elem (no application runs)', () => {
     const ctx = makeContext({})
-    const obj: SValue = { kind: 'Coll', elem: SINT, items: [] } // Coll[Int]
-    // FuncValue's MIR arg tpe is SLong but input.elem is SInt.
+    const obj: SValue = { kind: 'Coll', elem: SINT, items: [] }
     const closure: Closure = {
       argIds: [1],
-      argTpes: [SLONG], // FuncValue MIR arg tpe SLong (mismatching SInt input.elem)
+      argTpes: [SLONG],
       body: { tag: 'Const', tpe: SCOLL_LONG, value: { kind: 'Coll', elem: SLONG, items: [] } },
       capturedEnv: Env.empty(),
     }
     const lambda: SValue = { kind: 'Lambda', closure }
-    const mc = buildFlatMapExpr(
-      { tag: 'Const', tpe: SCOLL_INT, value: { kind: 'Coll', elem: SINT, items: [] } },
-      buildFuncValueExpr(SLONG, longConst(0n)), // arg tpe SLong, mismatching SInt input.elem
-    )
+    const out = evalSCollFlatMap(obj, [lambda], ctx)
+    expect(out).toMatchObject({ kind: 'Coll', elem: SLONG, items: [] })
+  })
+
+  it('throws checked-value-class on non-empty Coll when item class differs from lambda arg tpe', () => {
+    const ctx = makeContext({})
+    const obj: SValue = { kind: 'Coll', elem: SINT, items: [{ kind: 'Int', value: 1 }] }
+    const closure: Closure = {
+      argIds: [1],
+      argTpes: [SLONG],
+      body: { tag: 'Const', tpe: SCOLL_LONG, value: { kind: 'Coll', elem: SLONG, items: [] } },
+      capturedEnv: Env.empty(),
+    }
+    const lambda: SValue = { kind: 'Lambda', closure }
     try {
-      evalSCollFlatMap(obj, [lambda], ctx, {}, mc, Env.empty())
+      evalSCollFlatMap(obj, [lambda], ctx)
       throw new Error('expected throw')
     } catch (e) {
       expect(e).toBeInstanceOf(EvalError)
-      expect((e as EvalError).code).toBe('coll-elem-tpe-mismatch')
+      expect((e as EvalError).code).toBe('checked-value-class')
     }
-    expect(ctx.jitCost).toBe(0)
   })
 
   it('empty input + property-call body returns Coll[SInt] (indices static return type, JVM-aligned)', () => {
@@ -221,22 +198,7 @@ describe('SColl.flatMap — direct edge cases (R3 + reachability gaps)', () => {
       capturedEnv: Env.empty(),
     }
     const lambda: SValue = { kind: 'Lambda', closure }
-    const lambdaExpr: Expr = buildFuncValueExpr(SCOLL_LONG, {
-      tag: 'PropertyCall',
-      explicitTypeArgs: {},
-      obj: { tag: 'ValUse', valId: 1, tpe: SCOLL_LONG },
-      typeId: 12,
-      methodId: 14,
-    })
-    const mc = buildFlatMapExpr(
-      {
-        tag: 'Const',
-        tpe: { tag: 'SColl', elem: SCOLL_LONG },
-        value: { kind: 'Coll', elem: SCOLL_LONG, items: [] },
-      },
-      lambdaExpr,
-    )
-    const result = evalSCollFlatMap(obj, [lambda], ctx, {}, mc, Env.empty())
+    const result = evalSCollFlatMap(obj, [lambda], ctx)
     expect(result.kind).toBe('Coll')
     // JVM-aligned: elem is the body's static return elem (SInt), even on empty input.
     expect((result as SValue & { kind: 'Coll' }).elem).toEqual({ tag: 'SInt' })
@@ -252,7 +214,6 @@ describe('SColl.flatMap — direct edge cases (R3 + reachability gaps)', () => {
     // output elem is the body's static elem → Coll[SByte] empty. This is the
     // SANTA v5 `Coll()#0` vector's shape at the eval layer.
     const SGROUPELEMENT: SType = { tag: 'SGroupElement' }
-    const SCOLL_GE: SType = { tag: 'SColl', elem: SGROUPELEMENT }
     const ctx = makeContext({})
     const obj: SValue = { kind: 'Coll', elem: SGROUPELEMENT, items: [] }
     const body: Expr = {
@@ -264,12 +225,7 @@ describe('SColl.flatMap — direct edge cases (R3 + reachability gaps)', () => {
     }
     const closure: Closure = { argIds: [1], argTpes: [SGROUPELEMENT], body, capturedEnv: Env.empty() }
     const lambda: SValue = { kind: 'Lambda', closure }
-    const lambdaExpr: Expr = buildFuncValueExpr(SGROUPELEMENT, body)
-    const mc = buildFlatMapExpr(
-      { tag: 'Const', tpe: SCOLL_GE, value: { kind: 'Coll', elem: SGROUPELEMENT, items: [] } },
-      lambdaExpr,
-    )
-    const result = evalSCollFlatMap(obj, [lambda], ctx, {}, mc, Env.empty())
+    const result = evalSCollFlatMap(obj, [lambda], ctx)
     expect(result.kind).toBe('Coll')
     expect((result as SValue & { kind: 'Coll' }).elem).toEqual({ tag: 'SByte' })
     expect((result as SValue & { kind: 'Coll' }).items.length).toBe(0)
@@ -291,13 +247,8 @@ describe('SColl.flatMap — direct edge cases (R3 + reachability gaps)', () => {
     }
     const closure: Closure = { argIds: [1], argTpes: [SLONG], body: malformed_body, capturedEnv: Env.empty() }
     const lambda: SValue = { kind: 'Lambda', closure }
-    const lambdaExpr: Expr = buildFuncValueExpr(SLONG, malformed_body)
-    const mc = buildFlatMapExpr(
-      { tag: 'Const', tpe: SCOLL_LONG, value: { kind: 'Coll', elem: SLONG, items } },
-      lambdaExpr,
-    )
     try {
-      evalSCollFlatMap(obj, [lambda], ctx, {}, mc, Env.empty())
+      evalSCollFlatMap(obj, [lambda], ctx)
       throw new Error('expected throw')
     } catch (e) {
       expect(e).toBeInstanceOf(EvalError)

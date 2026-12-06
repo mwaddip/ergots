@@ -279,10 +279,9 @@ describe('only a statically Byte or Short index is widened', () => {
 // differ from the type: the JVM checks a Coll or a pair argument by its class only (SType.scala:198-201,
 // `isValueOfType`), so a Coll[Byte] enters a lambda declared over Coll[Int], and its c(0) is statically Int with a Byte
 // value. That Byte reaches `index.evalTo[Int]` (transformers.scala:258) and fails. The value-kind rule accepted it.
-// A scalar argument is checked exactly, by the lambda itself (values.scala:1074), so the JVM rejects a Byte passed to an
-// (x: Int) lambda before its body runs; ergots has no such check (residual 7), and rejects it at the index by its type.
-// Not pinned here, as they belong to residual 7 (the JVM's class-level checks at other nodes): an Int passed to an
-// (x: Byte) lambda, which the lambda's argument check rejects, and `Plus(c(0), 1)` over a Coll[Byte] bound to a Coll[Int].
+// A scalar argument is checked by the lambda itself (values.scala:1074, 'checked-value-class'), so a Byte passed to an
+// (x: Int) lambda rejects before its body runs; a Coll or pair argument passes that shallow check and is rejected at
+// the index by its static type.
 // The trees are the review's A, B and C cases and my X cases, each spent on the probe; the hex is the probe's input.
 
 const FALSE = bool(false)
@@ -310,7 +309,6 @@ describe('a statically Int index takes an Int value only', () => {
       scalarArg(T.Int, byte(1)),
       0x00,
       '00d193dad9010104b210020a0e720100010201040e',
-      'checked-value-class',
     ],
     [
       'a Short argument to (x: Int) => Coll(5, 7)(x)',
@@ -318,23 +316,6 @@ describe('a statically Int index takes an Int value only', () => {
       scalarArg(T.Int, short(1)),
       0x00,
       '00d193dad9010104b210020a0e720100010302040e',
-      'checked-value-class',
-    ],
-    [
-      'the element of a Coll[Byte] passed as a Coll[Int]',
-      'ClassCastException, Byte to Integer',
-      collArg(T.Int, collBytes([1])),
-      0x00,
-      '00d193dad9010110b210020a0eb2720104000000010e0101040e',
-      'coll-by-index-index-not-int',
-    ],
-    [
-      'the first item of a (Byte, Byte) passed as an (Int, Int)',
-      'ClassCastException, Byte to Integer',
-      pairArg(Tuple(byte(1), byte(1))),
-      0x00,
-      '00d193dad9010158b210020a0e8c7201010001860202010201040e',
-      'coll-by-index-index-not-int',
     ],
     [
       'a substituted default, (x: Int) => x applied to a Byte',
@@ -342,7 +323,6 @@ describe('a statically Int index takes an Int value only', () => {
       defaultIndex(Apply(lam(T.Int, ValUse(1, T.Int)), [byte(1)])),
       0x00,
       '00d193b210020a0ed5040401dad9010104720101020100040e',
-      'checked-value-class',
     ],
     [
       'a substituted default, the element of a Coll[Byte] passed as a Coll[Int]',
@@ -350,15 +330,6 @@ describe('a statically Int index takes an Int value only', () => {
       defaultIndex(Apply(lam(T.Coll(T.Int), ByIndex(ValUse(1, T.Coll(T.Int)), int(0))), [collBytes([1])])),
       0x00,
       '00d193b210020a0ed5040401dad9010110b27201040000010e010100040e',
-      'checked-value-class',
-    ],
-    [
-      'an If typed by its true branch, Int, that takes a Byte false branch',
-      'ClassCastException, Byte to Integer',
-      sp(EQ(ByIndex(collInt([5, 7]), If(FALSE, int(1), byte(1))), int(7))),
-      0x00,
-      '00d193b210020a0e9501000402020100040e',
-      'coll-by-index-index-not-int',
     ],
     [
       'a Byte argument to (x: Int) => Coll(5, 7)(x), at v3',
@@ -366,7 +337,33 @@ describe('a statically Int index takes an Int value only', () => {
       scalarArg(T.Int, byte(1)),
       0x0b,
       '0b14d193dad9010104b210020a0e720100010201040e',
-      'checked-value-class',
+    ],
+  ])('%s: rejects via checked-value-class (the probe: %s)', (_name, _jvm, tree, header, expected) => {
+    const bytes = probed(tree, header, expected)
+    expect(captureEvalError(() => run(bytes)).code).toBe('checked-value-class')
+  })
+
+  it.each([
+    [
+      'the element of a Coll[Byte] passed as a Coll[Int]',
+      'ClassCastException, Byte to Integer',
+      collArg(T.Int, collBytes([1])),
+      0x00,
+      '00d193dad9010110b210020a0eb2720104000000010e0101040e',
+    ],
+    [
+      'the first item of a (Byte, Byte) passed as an (Int, Int)',
+      'ClassCastException, Byte to Integer',
+      pairArg(Tuple(byte(1), byte(1))),
+      0x00,
+      '00d193dad9010158b210020a0e8c7201010001860202010201040e',
+    ],
+    [
+      'an If typed by its true branch, Int, that takes a Byte false branch',
+      'ClassCastException, Byte to Integer',
+      sp(EQ(ByIndex(collInt([5, 7]), If(FALSE, int(1), byte(1))), int(7))),
+      0x00,
+      '00d193b210020a0e9501000402020100040e',
     ],
     [
       'the element of a Coll[Byte] passed as a Coll[Int], at v3',
@@ -374,7 +371,6 @@ describe('a statically Int index takes an Int value only', () => {
       collArg(T.Int, collBytes([1])),
       0x0b,
       '0b19d193dad9010110b210020a0eb2720104000000010e0101040e',
-      'coll-by-index-index-not-int',
     ],
     [
       'an If typed by its true branch, Int, that takes a Byte false branch, at v3',
@@ -382,11 +378,10 @@ describe('a statically Int index takes an Int value only', () => {
       sp(EQ(ByIndex(collInt([5, 7]), If(FALSE, int(1), byte(1))), int(7))),
       0x0b,
       '0b11d193b210020a0e9501000402020100040e',
-      'coll-by-index-index-not-int',
     ],
-  ])('%s: rejects (the probe: %s)', (_name, _jvm, tree, header, expected, expectedCode) => {
+  ])('%s: rejects via coll-by-index-index-not-int (the probe: %s)', (_name, _jvm, tree, header, expected) => {
     const bytes = probed(tree, header, expected)
-    expect(captureEvalError(() => run(bytes)).code).toBe(expectedCode)
+    expect(captureEvalError(() => run(bytes)).code).toBe('coll-by-index-index-not-int')
   })
 
   it.each([

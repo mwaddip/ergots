@@ -39,7 +39,7 @@
 //!   3. coll_exists_no_match                  — [1,2,3].exists(x => x > 10) → Boolean(false) (3 visited)
 //!   4. coll_exists_empty                     — [].exists(_ => true)         → Boolean(false) (0 visited)
 //!   5. coll_exists_sg_n12                    — n=12, all false, proves outer chunking
-//!   6. coll_exists_elem_tpe_mismatch         — input SInt, declared elem SLong → 'coll-elem-tpe-mismatch'
+//!   6. coll_exists_elem_tpe_mismatch         — input SInt, declared elem SLong → 'checked-value-class'
 //!   7. coll_exists_lambda_not_callable       — condition is non-Lambda → 'lambda-not-callable'
 //!   8. coll_exists_lambda_result_int_for_boolean — concrete SBoolean body returns Int → 'checked-value-class'
 //!   9. coll_exists_not_coll                  — input is SInt → 'coll-input-not-coll'
@@ -213,7 +213,7 @@ pub fn generate() -> anyhow::Result<CollExistsFixtureFile> {
     }
 
     // ── 6. coll_exists_elem_tpe_mismatch ─────────────────────────────────────
-    // Coll[Int].exists but Exists's declared elem_tpe = SLong → 'coll-elem-tpe-mismatch'
+    // Coll[Int].exists with lambda arg SLong → 'checked-value-class' (per-element FuncValue check)
     //
     // Sigma-rust coll_exists.rs:46-52: `if coll.elem_tpe() != &*self.elem_tpe → EvalError`.
     // Exists::new derives elem_tpe from input SColl, so we must construct Exists directly.
@@ -249,7 +249,7 @@ pub fn generate() -> anyhow::Result<CollExistsFixtureFile> {
             opts_json: json!({}),
             expected_value_json: json!(null),
             expected_cost: 0,
-            expected_error_code: json!("coll-elem-tpe-mismatch"),
+            expected_error_code: json!("checked-value-class"),
         });
     }
 

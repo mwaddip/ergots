@@ -76,10 +76,9 @@ describe('Map arm — SAny output-elem derivation (iter-19)', () => {
     // The actual mainnet shape (h=972,235 tx 5 input 0): a Map over an EMPTY
     // collection whose runtime elem is SAny (because it was produced by an
     // earlier Map whose mapper result type was unresolved), against a mapper
-    // declaring a concrete `Coll[SByte]` arg. With no items, runtime-inference
-    // can't recover the type, so the input elem-type check must TOLERATE SAny
-    // (skip it) rather than reject — sigma-rust has a concrete empty coll here
-    // and its check passes. Pre-fix this threw 'coll-elem-tpe-mismatch'.
+    // declaring a concrete `Coll[SByte]` arg. Because Map performs per-element
+    // checks only when applying the lambda (`values.scala:1074`), an empty
+    // input succeeds and derives its output element type from the mapper range.
     const mapExpr: MapExpr = {
       tag: 'Map',
       input: {

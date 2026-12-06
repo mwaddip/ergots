@@ -40,7 +40,7 @@
 //!   3. coll_forall_some_fail                 — [1,2,3].forall(x => x > 0) → Boolean(true)   (all visited)
 //!   4. coll_forall_empty                     — [].forall(_ => false)        → Boolean(true) (NOTE: opposite of Exists's false)
 //!   5. coll_forall_sg_n12                    — n=12, all true, proves outer chunking
-//!   6. coll_forall_elem_tpe_mismatch         — input SInt, declared elem SLong → 'coll-elem-tpe-mismatch'
+//!   6. coll_forall_elem_tpe_mismatch         — input SInt, declared elem SLong → 'checked-value-class'
 //!   7. coll_forall_lambda_not_callable       — condition is non-Lambda → 'lambda-not-callable'
 //!   8. coll_forall_lambda_result_int_for_boolean — concrete SBoolean body returns Int → 'checked-value-class'
 //!   9. coll_forall_not_coll                  — input is SInt → 'coll-input-not-coll'
@@ -216,7 +216,7 @@ pub fn generate() -> anyhow::Result<CollForAllFixtureFile> {
     }
 
     // ── 6. coll_forall_elem_tpe_mismatch ─────────────────────────────────────
-    // Coll[Int].forall but ForAll's declared elem_tpe = SLong → 'coll-elem-tpe-mismatch'
+    // Coll[Int].forall with lambda arg SLong → 'checked-value-class' (per-element FuncValue check)
     //
     // Sigma-rust coll_forall.rs:46-52: `if coll.elem_tpe() != &*self.elem_tpe → EvalError`.
     // ForAll::new derives elem_tpe from input SColl, so we must construct ForAll directly.
@@ -252,7 +252,7 @@ pub fn generate() -> anyhow::Result<CollForAllFixtureFile> {
             opts_json: json!({}),
             expected_value_json: json!(null),
             expected_cost: 0,
-            expected_error_code: json!("coll-elem-tpe-mismatch"),
+            expected_error_code: json!("checked-value-class"),
         });
     }
 

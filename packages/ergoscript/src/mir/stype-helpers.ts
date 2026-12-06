@@ -192,33 +192,3 @@ export function hasTypeVar(t: SType): boolean {
       return false
   }
 }
-
-export function sTypeEqualsModuloSAny(a: SType, b: SType): boolean {
-  // Wildcard: SAny (unresolved placeholder) matches anything, at any depth.
-  if (a.tag === 'SAny' || b.tag === 'SAny') return true
-  if (a.tag !== b.tag) return false
-  switch (a.tag) {
-    case 'SColl':
-      return sTypeEqualsModuloSAny(a.elem, (b as { tag: 'SColl'; elem: SType }).elem)
-    case 'SOption':
-      return sTypeEqualsModuloSAny(a.elem, (b as { tag: 'SOption'; elem: SType }).elem)
-    case 'STuple': {
-      const bi = (b as { tag: 'STuple'; items: SType[] }).items
-      if (a.items.length !== bi.length) return false
-      return a.items.every((item, i) => sTypeEqualsModuloSAny(item, bi[i]!))
-    }
-    case 'SFunc': {
-      const bf = b as { tag: 'SFunc'; args: SType[]; result: SType; tpeParams: STypeVar[] }
-      if (a.args.length !== bf.args.length) return false
-      if (!a.args.every((arg, i) => sTypeEqualsModuloSAny(arg, bf.args[i]!))) return false
-      if (!sTypeEqualsModuloSAny(a.result, bf.result)) return false
-      if (a.tpeParams.length !== bf.tpeParams.length) return false
-      return a.tpeParams.every((tp, i) => tp.name === bf.tpeParams[i]!.name)
-    }
-    case 'STypeVar':
-      return a.name === (b as { tag: 'STypeVar'; name: string }).name
-    // Primitives — tags already match (and neither is SAny, handled above).
-    default:
-      return true
-  }
-}

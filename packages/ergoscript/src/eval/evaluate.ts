@@ -9,13 +9,19 @@
  *
  * `reduceWith(tree, ctx)` is the reduction a spend is charged for, the JVM's
  * `Interpreter.fullReduction`: for a tree with a Deserialize node it makes the
- * interpreter's charges, and evaluates the substituted body as it is.
+ * interpreter's charges, runs `toValidScriptTypeJITC` (wrapping a Boolean root in
+ * `BoolToSigmaProp` and rejecting any non-Boolean/non-SigmaProp concrete root with
+ * `'deserialize-tpe-mismatch'`), evaluates the body, and requires a `SigmaProp` result.
  */
 
-import type { ErgoTree, ParsedErgoTree, Expr, SValue } from '../mir/types'
+import type { ErgoTree, ParsedErgoTree, Expr, SType, SValue } from '../mir/types'
 import { isUnparsedTree } from '../mir/types'
+import { isOwnSAny } from '../mir/jvm-types'
+import { exprTpe } from '../mir/expr-tpe'
+import { ExprTpeError } from '../mir/expr-tpe-error'
 import { treeByteLength } from '../wire/ergo-tree'
 import { activatedScriptVersion, knownActivatedVersion } from './_activated-version'
+import { recordPreSubstTypes, rootStaticType } from './_root-tpe'
 import { Env } from './env'
 import { evalExpr } from './eval'
 import { makeContext, EvalError } from './eval-context'
@@ -125,8 +131,14 @@ export function evaluateWith(tree: ErgoTree, ctx: EvalContext): SValue {
  *  - the tree's bytes: 20 JitCost for each, checked against the limit at every activation and added from
  *    activated version 3 (`chargeTreeBytes`);
  *  - each decode that completes: the same for each byte of the decoded array (`substituteDeserialize`);
- * and it evaluates the substituted body as it is, so a body that is a SigmaProp constant costs a constant's 5.
- * `ctx.preHeader` gives the activated version, and is required for such a tree.
+ * then runs `toValidScriptTypeJITC` (resolving the substituted root's JVM static type via
+ * `rootStaticType`, wrapping an `SBoolean` root in `BoolToSigmaProp` at +15, passing `SSigmaProp`,
+ * rejecting other concrete root types before evaluation with `'deserialize-tpe-mismatch'`, and
+ * refusing to wrap a root whose pre-substitution `exprTpe` was ergots' own `SAny` solely because
+ * an uncatalogued method returned a non-`SSigmaProp` type that rule 1001 would reject at parse),
+ * evaluates the resulting body (so a SigmaProp constant costs a constant's 5), and requires a
+ * `SigmaProp` result.
+ * `ctx.preHeader` or `ctx.activatedScriptVersion` gives the activated version and is required for such a tree.
  */
 export function reduceWith(tree: ErgoTree, ctx: EvalContext): SValue {
   rejectIfUnparsed(tree)
@@ -252,13 +264,90 @@ function dispatchTreeBody(tree: ParsedErgoTree, ctx: EvalContext, mode: Dispatch
       : tree.body
     if (mode === 'reduce') {
       // reductionWithDeserialize (Interpreter.scala:240-268): the tree charge, the substitution with its decode
-      // charges, then reduceToCryptoJITC evaluates the substituted proposition whatever it is (:171-186).
+      // charges, toValidScriptTypeJITC (:155, :598-602), then reduceToCryptoJITC evaluates the proposition (:171-186).
       chargeTreeBytes(tree, ctx)
+      recordPreSubstTypes(constSubstituted, ctx.treeVersion)
+      const beforeOwnSAny = isRootOwnSAny(constSubstituted, ctx.treeVersion)
+      const beforeOwnSAnyResolved = beforeOwnSAny
+        ? safeRootStaticType(constSubstituted, ctx.treeVersion)
+        : null
       const substituted = substituteDeserialize(constSubstituted, tree, ctx, true)
-      return evalExpr(substituted, Env.empty(), ctx)
+      const prop = toValidScriptType(substituted, ctx.treeVersion, beforeOwnSAnyResolved)
+      const result = evalExpr(prop, Env.empty(), ctx)
+      if (result.kind !== 'SigmaProp') {
+        // Throws EvalError('deserialize-tpe-mismatch') inside @ergots/ergoscript (matching the
+        // pre-evaluation root-type check below and substitution conformance tests); non-deserialize
+        // roots are checked by @ergots/transaction's validateStateful as TxValidationError('non-sigmaprop-result').
+        throw new EvalError(
+          `Invalid result type of ${result.kind}: expected SigmaProp when evaluating substituted proposition`,
+          'deserialize-tpe-mismatch',
+        )
+      }
+      return result
     }
     const rewrittenBody = substituteDeserialize(constSubstituted, tree, ctx, false)
     return tryTrivialReduceExpr(rewrittenBody, ctx) ?? evalExpr(rewrittenBody, Env.empty(), ctx)
   }
   return tryTrivialReduce(tree, ctx) ?? evalExpr(tree.body, Env.empty(), ctx)
+}
+
+/** Detect whether rule 1001 (`ErgoTreeSerializer.scala:173-175`) saw ergots' own `SAny` on the root. */
+function isRootOwnSAny(exp: Expr, treeVersion: number): boolean {
+  try {
+    return isOwnSAny(exprTpe(exp, treeVersion))
+  } catch (err) {
+    // Pre-substitution check only detects rule-1001 own-SAny leaks; any ExprTpeError
+    // after substitution still propagates from toValidScriptType's rootStaticType call.
+    if (err instanceof ExprTpeError) return false
+    throw err
+  }
+}
+
+/** Resolve the pre-substitution root's JVM type for the rule-1001 guard (`ErgoTreeSerializer.scala:173-175`). */
+function safeRootStaticType(exp: Expr, treeVersion: number): SType | null {
+  try {
+    return rootStaticType(exp, treeVersion)
+  } catch (err) {
+    // Pre-substitution helper only; post-substitution rootStaticType propagates ExprTpeError.
+    if (err instanceof ExprTpeError) return null
+    throw err
+  }
+}
+
+/**
+ * Mirrors `Interpreter.toValidScriptTypeJITC` (Interpreter.scala:155, 598-602) and
+ * `Value.toSigmaProp` (values.scala:61-65): resolves the substituted root's JVM static type
+ * via `rootStaticType` (recovering `methods.scala` return types for methods absent from
+ * `METHOD_SIGNATURES`), wraps an `SBoolean` root in `BoolToSigmaProp`, passes `SSigmaProp`
+ * unchanged, and rejects any other concrete root type before evaluation.
+ *
+ * When parse-time rule 1001 saw ergots' own `SAny` only because an uncatalogued method returned
+ * a concrete non-`SSigmaProp` type (e.g. `SOption.isDefined` 36:2 -> `SBoolean`), refuses to
+ * wrap so spend reduction does not turn a rule-1001 parse rejection (`ErgoTreeSerializer.scala:173-175`)
+ * into an accepted proposition.
+ */
+function toValidScriptType(
+  exp: Expr,
+  treeVersion: number,
+  beforeOwnSAnyResolved: SType | null,
+): Expr {
+  if (
+    beforeOwnSAnyResolved !== null &&
+    beforeOwnSAnyResolved.tag !== 'SSigmaProp' &&
+    !isOwnSAny(beforeOwnSAnyResolved)
+  ) {
+    throw new EvalError(
+      `Pre-substitution root has JVM static type ${beforeOwnSAnyResolved.tag}, not SigmaProp (rule 1001)`,
+      'deserialize-tpe-mismatch',
+    )
+  }
+  const t = rootStaticType(exp, treeVersion)
+  if (t.tag === 'SBoolean') {
+    return { tag: 'BoolToSigmaProp', input: exp }
+  }
+  if (t.tag === 'SSigmaProp' || isOwnSAny(t)) return exp
+  throw new EvalError(
+    `Context-dependent pre-processing should produce tree of type Boolean or SigmaProp, got ${t.tag}`,
+    'deserialize-tpe-mismatch',
+  )
 }

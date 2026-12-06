@@ -132,7 +132,7 @@
       "expected_error_code": "deserialize-not-substituted"
     },
     {
-      "name": "dr_throw_default_wrong_type",
+      "name": "dr_default_untyped_bool_for_int",
       "tree_bytes_hex": "00d50504010101",
       "opts_json": {
         "selfBox": {
@@ -145,10 +145,13 @@
           "value_nanoerg": "10800"
         }
       },
-      "expected_value_json": null,
-      "expected_cost": 0,
-      "expected_error": "tpe mismatch",
-      "expected_error_code": "deserialize-tpe-mismatch"
+      "expected_value_json": {
+        "kind": "Boolean",
+        "value": true
+      },
+      "expected_cost": 5,
+      "expected_error": null,
+      "expected_error_code": null
     },
     {
       "name": "dr_throw_inner_wrong_type",

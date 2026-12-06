@@ -9,7 +9,7 @@
  *     `code: string` for ergonomic construction in each arm without needing to
  *     import this type).
  *
- * The union below holds 93 codes, grouped by area and documented one by one;
+ * The union below holds 91 codes, grouped by area and documented one by one;
  * `facts/ergoscript-eval.md` carries the same taxonomy as a contract.
  *
  * `'tree-version-above-activated'` is raised by `dispatchTreeBody` (the entry
@@ -57,12 +57,10 @@ export type EvalErrorCode =
   | 'block-item-not-val-def'
 
   // -------------------------------------------------------------------------
-  // Phase 2b — If / Collection (2 codes)
+  // Phase 2b — If / Collection (1 code)
   // -------------------------------------------------------------------------
   /** If.condition evaluated to non-Boolean SValue. */
   | 'if-condition-not-boolean'
-  /** Collection literal: runtime element kind mismatches declared element SType. */
-  | 'collection-elem-kind-mismatch'
 
   // -------------------------------------------------------------------------
   // Phase 2c — BinOp family (5 codes)
@@ -169,14 +167,6 @@ export type EvalErrorCode =
   // -------------------------------------------------------------------------
   /** All 9 Coll HOF arms: input evaluated to a non-Coll SValue. */
   | 'coll-input-not-coll'
-  /**
-   * Append, MapColl, Filter, Exists, ForAll: declared or expected element type
-   * doesn't match the runtime element type of the Coll input.
-   *   - Append: input.elem vs col_2.elem mismatch.
-   *   - MapColl: input.elem vs mapper_sfunc.t_dom[0] mismatch.
-   *   - Filter/Exists/ForAll: input.elem vs declared elem_tpe mismatch.
-   */
-  | 'coll-elem-tpe-mismatch'
   /** ByIndex: index is OOB and no `default` branch was provided. */
   | 'coll-by-index-out-of-range'
   /**
@@ -616,13 +606,21 @@ export type EvalErrorCode =
    */
   | 'deserialize-parse-failed'
   /**
-   * `DeserializeContext` / `DeserializeRegister` substitute pass: the parsed
-   * inner Expr's `exprTpe(inner, treeVersion)` doesn't match the arm's declared `e.tpe`. The
-   * check runs on BOTH the register-decoded inner Expr AND the `default`
-   * fallback Expr (per sigma-rust `expr.rs:486-491`). Mirrors
-   * `SubstDeserializeError::ExprTpeError { expected, actual }` at line 727.
+   * Raised by the Deserialize substitution and `reduceWith` root validation:
+   *   1. `DeserializeContext` / `DeserializeRegister` substitute pass: a decoded
+   *      script's `exprTpe(inner, treeVersion)` disagrees with the arm's declared
+   *      `e.tpe` (`scriptTypeEquals`, JVM rule 1000 `CheckDeserializedScriptType`,
+   *      `ValidationRules.scala:24-37`, `ErgoLikeInterpreter.scala:25-28`).
+   *      Absent-register defaults are substituted untyped (`.orElse(d.default)`).
+   *   2. `reduceWith` `toValidScriptTypeJITC` (`Interpreter.scala:155, 598-602`):
+   *      the substituted root's JVM static type (`rootStaticType`) is neither
+   *      `SBoolean` nor `SSigmaProp` (nor ergots' own unresolved `SAny`), or a
+   *      pre-substitution own-`SAny` root resolved to a non-`SSigmaProp` JVM
+   *      type that rule 1001 rejects at parse (`ErgoTreeSerializer.scala:173-175`).
+   *   3. `reduceWith` post-evaluation root check (`Interpreter.scala:176-180`):
+   *      evaluating the substituted proposition produced a non-`SigmaProp` value.
    *
-   * Source: ergotree-ir/src/mir/expr.rs:486-491
+   * Source: JVM `ErgoLikeInterpreter.scala:17-37`, `Interpreter.scala:148-180, 598-602`.
    */
   | 'deserialize-tpe-mismatch'
   /**
@@ -1026,8 +1024,10 @@ export type EvalErrorCode =
    * value of such a declared type is unrepresentable and the tree rejects
    * without looking at the value.
    *
-   * Emitted by `assertCheckedType(tpe)` in `eval/_check-type.ts` (called via
-   * `assertCheckedValue(tpe, value)` where a value is at hand), at every
+   * Emitted by `assertCheckedType(tpe, treeVersion)` in `eval/_check-type.ts`
+   * (called via `assertCheckedValue(tpe, value, treeVersion)` where a value is
+   * at hand, also rejecting `SUnsignedBigInt` below tree version 3 per
+   * `SType.scala:194, :212`), at every
    * `checkType` site (`facts/ergoscript-eval.md`, "Tuples and non-pair tuple
    * values"): `EQ`'s and `NEQ`'s operands (`trees.scala:1206-1230`); each
    * `Tuple` item and each `ConcreteCollection` item (`values.scala:830, 833,
@@ -1191,15 +1191,13 @@ export type EvalErrorCode =
    */
   | 'coll-array-store'
   /**
-   * The value's class is not the node's declared static type's at a JVM
-   * `checkType` site (`values.scala:251-255`). The only class check this code
-   * raises is the pair-type one (`SType.scala:200-201`,
-   * `x.isInstanceOf[Tuple2[_,_]]`): a value of kind other than `Tuple` of two
-   * items under a declared `STuple` of two items. Emitted by
-   * `assertCheckedValue(tpe, value)` in `eval/_check-type.ts`, which every
-   * `checkType` site calls after it evaluates its operand. The JVM's class
-   * checks on the other `isValueOfType` arms are residual 7 of
-   * "The Deserialize substitution" in `facts/ergoscript-eval.md`.
+   * The value's runtime class disagrees with the node's declared concrete static
+   * type at a JVM `checkType` site (`values.scala:251-255`), covering every
+   * concrete arm of `SType.isValueOfType` (`SType.scala:187-213`: primitives,
+   * object types, shallow `SColl` / `SOption`, pair `STuple`, unary `SFunc`).
+   * Emitted by `assertCheckedValue(tpe, value, treeVersion)` in
+   * `eval/_check-type.ts`, which every `checkType` site calls after evaluating
+   * its operand.
    */
   | 'checked-value-class'
 

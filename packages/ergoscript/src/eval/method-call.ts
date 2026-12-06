@@ -1011,26 +1011,12 @@ function registerHandlers(): void {
     return collZip(obj, arg)
   } })
 
-  // SColl.flatMap (MethodCall, typeId=12, methodId=15) — phase 2h-f
-  // Source: ergotree-interpreter/src/eval/scoll.rs:52-136 — flatmap_eval
-  // Pattern B addPerItemCost(60, 10, 8, n). Lambda HOF with body-restriction
-  // quirk + SAny-tolerant outElem (R3 divergences from sigma-rust). Handler
-  // body lives in ./scoll-flat-map.ts; this wrapper extracts mc + env from
-  // `extra` and forwards. V0+.
+  // SColl.flatMap (MethodCall, typeId=12, methodId=15). V0+.
+  // JVM: data/shared/src/main/scala/sigma/ast/methods.scala:982-1011 (`flatMap_eval`).
+  // Charges `PerItemCost(60, 10, 8)` on output length after building the flattened
+  // result; per-element argument checking runs inside the closure (`values.scala:1074`).
   HANDLERS.set(handlerKey(12, 15), {
-    handler: (obj, args, ctx, explicitTypeArgs, extra) => {
-      if (extra === undefined) {
-        // Defensive — should never happen for MethodCall dispatch (only
-        // PropertyCall passes extra=undefined, and SColl.flatMap is not a
-        // PropertyCall). Surface as a programming-error throw rather than a
-        // silent miscompute.
-        throw new EvalError(
-          `SColl.flatMap requires extra={mc, env}; got undefined (programming error)`,
-          'method-not-implemented'
-        )
-      }
-      return evalSCollFlatMap(obj, args, ctx, explicitTypeArgs, extra.mc, extra.env)
-    },
+    handler: (obj, args, ctx) => evalSCollFlatMap(obj, args, ctx),
   })
 
   // SColl.patch (MethodCall, typeId=12, methodId=19). V0+.

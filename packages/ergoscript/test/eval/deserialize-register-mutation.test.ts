@@ -29,7 +29,7 @@
  *
  *      Note: when the default Expr is embedded inline in the tree bytes
  *      (e.g. `dr_r5_default_int`, `dr_default_used_when_register_absent`,
- *      `dr_throw_default_wrong_type`), its bytes live in region 1, not
+ *      `dr_default_untyped_bool_for_int`), its bytes live in region 1, not
  *      region 2. The register-side inner Expr only exists for entries
  *      where `selfBox.registers["4"]` carries a Coll[Byte] value.
  *
@@ -118,7 +118,7 @@
  *   remaining mutations stay within `'deserialize-parse-failed'` under
  *   isKillStrict's same-code rule. Exempted from per-entry threshold.
  *
- * **`dr_throw_default_wrong_type`** — default Expr `01 01` inline at tree
+ * **`dr_default_untyped_bool_for_int`** — default Expr `01 01` inline at tree
  *   offsets 5..6. Default-tag 0x01 + byte 6 is the boolean VALUE byte of
  *   `Const(SBoolean, true)` (byte 5 = SBoolean TYPE code 0x01). The
  *   wrong-type assertion is SBoolean ≠ SInt
@@ -227,7 +227,7 @@ const TREE_EXCLUDED_OFFSETS: ReadonlySet<number> = new Set<number>([0])
  *   [0] header  [1] 0xd5  [2] reg  [3] SType  [4] tag  [5..] inline Expr
  *
  * For the three Some-defaulted fixtures (dr_r5_default_int,
- * dr_default_used_when_register_absent, dr_throw_default_wrong_type) this
+ * dr_default_used_when_register_absent, dr_default_untyped_bool_for_int) this
  * byte holds 0x01. Under JVM getOption semantics ANY nonzero tag = Some, so
  * XOR 0xff (0x01→0xfe) and XOR 0x80 (0x01→0x81) produce nonzero→nonzero
  * flips: the parser reads the same inline Expr → same MIR → same canonical
@@ -244,7 +244,7 @@ const SOME_DEFAULT_TAG_OFFSET = 4
 const SOME_DEFAULT_FIXTURES: ReadonlySet<string> = new Set<string>([
   'dr_r5_default_int',
   'dr_default_used_when_register_absent',
-  'dr_throw_default_wrong_type',
+  'dr_default_untyped_bool_for_int',
 ])
 const TREE_EXCLUDED_OFFSETS_WITH_TAG: ReadonlySet<number> = new Set<number>([
   0,
@@ -261,7 +261,7 @@ const NO_REGISTER_INNER_BYTES: ReadonlySet<string> = new Set<string>([
   'dr_r5_default_int', // default inline in tree; registers={}
   'dr_default_used_when_register_absent', // default inline in tree; registers={}
   'dr_throw_register_wrong_type', // register holds Const(SInt,1) — no items array
-  'dr_throw_default_wrong_type', // default inline in tree; registers={}
+  'dr_default_untyped_bool_for_int', // default inline in tree; registers={}
   'dr_throw_no_register_no_default', // registers={}, default=None
 ])
 
@@ -356,8 +356,9 @@ describe('DeserializeRegister mutation testing (Layer C3.a)', () => {
   // top-of-file note. The aggregate kill rate is the load-bearing safety
   // net (asserted separately below at a documented lower threshold).
   const PER_ENTRY_EXEMPT = new Set<string>([
+    'dr_r5_default_int', // offset 3 declared SType is unused when R5 is absent (default substituted untyped)
     'dr_default_used_when_register_absent', // Height-NEq + reg-absent equivalence
-    'dr_throw_default_wrong_type', // same-code tpe-mismatch variants
+    'dr_default_untyped_bool_for_int', // offset 3 declared SType unused when R5 absent (default substituted untyped)
     'dr_throw_inner_wrong_type', // same-code tpe-mismatch variants
     'dr_throw_parse_failed', // same-code parse-failed variants on 0xff bytes
   ])

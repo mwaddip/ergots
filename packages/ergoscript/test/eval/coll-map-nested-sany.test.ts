@@ -11,31 +11,20 @@
  * `lambda-result-type-mismatch`. sigma-rust tracks concrete types and doesn't
  * do this per-item check at all, so it accepted.
  *
- * Fix: compare with `sTypeEqualsModuloSAny` — SAny is a wildcard at ANY depth.
+ * `hasSAny` detects an unresolved `SAny` at any depth so `Map` skips array-class
+ * enforcement when a nested component is ergots' own unresolved `SAny`.
  */
 
 import { describe, it, expect } from 'vitest'
 import { evalExpr } from '../../src/eval/eval'
 import { Env } from '../../src/eval/env'
 import { makeContext } from '../../src/eval/eval-context'
-import { sTypeEqualsModuloSAny, hasSAny } from '../../src/mir/stype-helpers'
+import { hasSAny } from '../../src/mir/stype-helpers'
 import type { Map as MapExpr, SType, SValue } from '../../src/mir/types'
 
-describe('sTypeEqualsModuloSAny / hasSAny (iter-22 helpers)', () => {
+describe('hasSAny (iter-22 helper)', () => {
   const tup = (a: SType, b: SType): SType => ({ tag: 'STuple', items: [a, b] })
   const coll = (e: SType): SType => ({ tag: 'SColl', elem: e })
-
-  it('SAny is a wildcard at top level and nested', () => {
-    expect(sTypeEqualsModuloSAny({ tag: 'SAny' }, { tag: 'SLong' })).toBe(true)
-    expect(
-      sTypeEqualsModuloSAny(tup(coll({ tag: 'SByte' }), { tag: 'SLong' }), tup(coll({ tag: 'SByte' }), { tag: 'SAny' }))
-    ).toBe(true)
-  })
-
-  it('still rejects concrete-vs-concrete mismatches (no SAny)', () => {
-    expect(sTypeEqualsModuloSAny(tup(coll({ tag: 'SByte' }), { tag: 'SLong' }), tup(coll({ tag: 'SByte' }), { tag: 'SInt' }))).toBe(false)
-    expect(sTypeEqualsModuloSAny({ tag: 'SLong' }, { tag: 'SInt' })).toBe(false)
-  })
 
   it('hasSAny detects SAny at any depth', () => {
     expect(hasSAny({ tag: 'SLong' })).toBe(false)

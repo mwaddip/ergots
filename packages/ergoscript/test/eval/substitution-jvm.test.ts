@@ -5,8 +5,7 @@
 //   catches (core/.../sigma/kiama/rewriting/Rewriter.scala:236-320, 446-471, 805-842);
 // - substDeserialize runs inside the strategy's catch of ClassCastException (Rewriter.scala:180-191), so a class cast
 //   while a script is decoded or typed, or while a register that is not a Coll[Byte] is read, leaves the node;
-// - an absent register's default replaces the node. ergots keeps master's type check of the default (residual 7),
-//   except where reading the default's type is a class cast: that default is substituted untyped, as in the JVM.
+// - an absent register's default replaces the node untyped, as in the JVM (ErgoLikeInterpreter.scala:37).
 // Then the JVM reads node types at its eval-time checkType sites (values.scala:251-254), and a read that throws rejects.
 //
 // Each case spends a parsed tree as the local sigma-state 6.0.6 probe's spend mode does: SELF holds the tree, with R4
@@ -16,7 +15,7 @@
 // the probe's, named in its test. Each tree is checked against the bytes the probe or SANTA was given.
 import { describe, it, expect } from 'vitest'
 import { ByteReader } from '@ergots/scorex'
-import { evaluateWith } from '../../src/eval/evaluate'
+import { evaluateWith, reduceWith } from '../../src/eval/evaluate'
 import { EvalError, makeContext } from '../../src/eval/eval-context'
 import type { EvalContext } from '../../src/eval/eval-context'
 import { substituteConstants, substituteDeserialize } from '../../src/eval/_substitute-deserialize'
@@ -116,13 +115,14 @@ function spend(bytes: Uint8Array, opts: { r4?: Entry; var1?: Entry; self?: M.Erg
   const tree = parseParsedTree(bytes)
   const selfBox = opts.self ?? { ...synthesizeStubBox(), ergoTreeBytes: bytes, registers: opts.r4 ? { 4: opts.r4 } : {} }
   const ctx = makeContext({
+    activatedScriptVersion: 3,
     treeVersion: tree.header.version,
     constants: tree.constants,
     selfBox,
     extension: { values: new Map(opts.var1 ? [[1, opts.var1]] : []) },
   })
   try {
-    return { ctx, result: evaluateWith(tree, ctx) }
+    return { ctx, result: reduceWith(tree, ctx) }
   } catch (error) {
     return { ctx, error }
   }
@@ -385,11 +385,12 @@ describe('the re-review table: rejected', () => {
     rebuildFailed(spend(G8), 'filter-input-class-cast'))
   it('S9: the Plus rebuilt over a class-cast default reads its type (the JVM: InvocationTargetException <- ClassCastException)', () =>
     rebuildFailed(spend(S9), 'filter-input-class-cast'))
-  it("S5: a Coll[Int] default for a declared Int; the JVM's rebuilt Negation rejects it, ergots' default check first", () =>
-    rejected(spend(S5), 'deserialize-tpe-mismatch'))
-  it("S6: a Coll[Boolean] default for a declared Option[Boolean]; the JVM's rebuilt OptionGet rejects it (SANTA #10's dead form)", () =>
-    rejected(spend(S6), 'deserialize-tpe-mismatch'))
-  it('S6, live (the JVM: InvocationTargetException <- ClassCastException)', () => rejected(spend(S6_LIVE), 'deserialize-tpe-mismatch'))
+  it("S5: a Coll[Int] default for a declared Int; the rebuilt Negation rejects it", () =>
+    rebuildFailed(spend(S5), 'negation-input-not-numeric'))
+  it("S6: a Coll[Boolean] default for a declared Option[Boolean]; the rebuilt OptionGet rejects it (SANTA #10's dead form)", () =>
+    rebuildFailed(spend(S6), 'option-get-input-not-soption'))
+  it('S6, live (the JVM: InvocationTargetException <- ClassCastException)', () =>
+    rebuildFailed(spend(S6_LIVE), 'option-get-input-not-soption'))
   it('S3h: R4 holds Negation(BI): the decode fails the require, not a class cast (the JVM: IllegalArgumentException)', () => {
     const err = rejected(spend(S3E, { r4: script(Negation(BI)) }), 'deserialize-parse-failed')
     expect(err.cause).toMatchObject({ code: 'negation-input-not-numeric' })
@@ -416,22 +417,20 @@ describe("SELF's mandatory registers are always present (ErgoBox.get: R0-R2 from
   it('the control, an absent R5: its default is taken (probe: TrueProp)', () => accepted(spend(liveWithDefault(5))))
 })
 
-describe('the re-review table: residual 7, still rejected (a wrong-typed default no rebuilt ancestor rejects)', () => {
-  // The JVM substitutes these defaults untyped and accepts (probe: TrueProp for each). ergots keeps master's type check
-  // of a default whose type it can read (spec Decision 8). A change that flips one of these must be the next spec's.
+describe('untyped default accepted when no rebuilt ancestor rejects', () => {
   it('S6b: a Coll[Boolean] default under SizeOf for a declared Coll[Int] (probe: TrueProp)', () =>
-    rejected(spend(S6B), 'deserialize-tpe-mismatch'))
-  it('S7: a Boolean default under EQ for a declared Int (probe: TrueProp)', () => rejected(spend(S7), 'deserialize-tpe-mismatch'))
-  it('S7b: a Long default under EQ for a declared Int (probe: TrueProp)', () => rejected(spend(S7B), 'deserialize-tpe-mismatch'))
+    accepted(spend(S6B)))
+  it('S7: a Boolean default under EQ for a declared Int (probe: TrueProp)', () => accepted(spend(S7)))
+  it('S7b: a Long default under EQ for a declared Int (probe: TrueProp)', () => accepted(spend(S7B)))
   it('S9b: a Long default under a rebuilt Plus, which reads it without a check (probe: TrueProp)', () =>
-    rejected(spend(S9B), 'deserialize-tpe-mismatch'))
+    accepted(spend(S9B)))
 })
 
 describe('the review witnesses', () => {
   it("B1a: a Coll[Boolean] default for a declared Coll[SigmaProp] at the root (probe: RuntimeException, 'Invalid result type')", () =>
     rejected(spend(B1A), 'deserialize-tpe-mismatch'))
-  it('B1b: a Coll[Boolean] default under get, OptionGet and Negation (probe: TrueProp; residual 7, still rejected)', () =>
-    rejected(spend(B1B), 'deserialize-tpe-mismatch'))
+  it('B1b: a Coll[Boolean] default under get, OptionGet and Negation (probe: TrueProp)', () =>
+    accepted(spend(B1B)))
   it("B1c: a class-cast default under get: the rebuilt call keeps its recorded Option[Int], so OptionGet and Negation build (probe: TrueProp)", () =>
     accepted(spend(B1C)))
   it('B1c with the index a segregated constant: the placeholder rewrite keeps the call type too (review R2-B1; probe: TrueProp)', () =>
@@ -447,7 +446,7 @@ describe('the review witnesses', () => {
     expect(err.cause).toMatchObject({ code: 'type-prefix-invalid' })
   })
   it('R4-B1: a CONTEXT.dataInputs (Coll[Box]) default for a declared SigmaProp in a Coll[SigmaProp] (probe: ArrayStoreException)', () =>
-    rejected(spend(R4B1), 'deserialize-tpe-mismatch'))
+    rejected(spend(R4B1), 'coll-array-store'))
   it("R4-B2: a class-cast lambda default under NEQ: NEQ's type read of its operand rejects (probe: ClassCastException)", () =>
     typeReadAtEval(spend(R4B2)))
 })
@@ -698,10 +697,13 @@ describe('SANTA 7e2f5f4: the same cases at the transaction level', () => {
     rejected(spendSelf(R1[18]), 'deserialize-tpe-mismatch'))
 
   // #20-#23: the root DeserializeRegister(R4, SigmaProp, d), R4 absent.
-  it('#20: the default true, which the JVM substitutes untyped and wraps in sigmaProp (valid; residual 7, still rejected)', () =>
-    rejected(spend(treeBytes(DR(4, T.SigmaProp, bool(true)), 0x00)), 'deserialize-tpe-mismatch'))
-  it('#21: the default false (invalid: the JVM reduces to sigmaProp(false))', () =>
-    rejected(spend(treeBytes(DR(4, T.SigmaProp, bool(false)), 0x00)), 'deserialize-tpe-mismatch'))
+  it('#20: the default true, substituted untyped and wrapped in BoolToSigmaProp (valid)', () =>
+    accepted(spend(treeBytes(DR(4, T.SigmaProp, bool(true)), 0x00))))
+  it('#21: the default false, substituted untyped and wrapped in BoolToSigmaProp (reduces to false)', () => {
+    const s = spend(treeBytes(DR(4, T.SigmaProp, bool(false)), 0x00))
+    expect(s.error).toBeUndefined()
+    expect(s.result).toEqual(FALSE_PROP)
+  })
   it('#22: the default Int 1 (invalid: the root is neither Boolean nor SigmaProp)', () =>
     rejected(spend(treeBytes(DR(4, T.SigmaProp, int(1)), 0x00)), 'deserialize-tpe-mismatch'))
   it('#23: no default: the node stays and is evaluated (invalid)', () =>
