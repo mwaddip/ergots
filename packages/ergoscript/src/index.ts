@@ -35,6 +35,7 @@ export type {
   ErgoBox,
   PreHeader,
   ContextExtension,
+  EvaluatedValueEntry,
 } from './mir/types'
 export { isUnparsedTree } from './mir/types'
 // A collection value carries the JVM's facts of its `Coll[A]` object beyond
@@ -60,6 +61,8 @@ export { tupleColl } from './coll/build'
 // behind a `/wire` subpath export (see facts/ergoscript-wire.md note).
 export { parseSValue, SValueParseError } from './wire/parse-svalue'
 export { serializeSValue, SValueSerializeError } from './wire/serialize-svalue'
+export { parseEvaluatedValue } from './wire/evaluated-value'
+export { serializeEvaluatedValue } from './wire/serialize-svalue'
 // Reader-based ErgoBox sub-structure readers, factored out of the SBox data
 // parser and consumed by `@ergots/transaction`'s ErgoBoxCandidate codec so the
 // box-body grammar (ergoTree span + additional-registers section, incl. the
@@ -84,7 +87,7 @@ export { ExprTpeError } from './mir/expr-tpe-error'
 //     leg above and the transaction's context-extension leg.
 //   - sValueStructuralEq(a, b): the JVM's uncosted data equality (Box by its
 //     retained-bytes id), used for storage-rent register equality.
-export { violatesCheckV6Type } from './wire/parse-svalue'
+export { violatesCheckV6Type, violatesEvaluatedValueCheckV6Type } from './wire/parse-svalue'
 export { sValueStructuralEq } from './eval/bin-op/relation'
 // SType wire codec — exposed for the harness's `ContextExtension`
 // Constant decoding (each blob is `SType || SValue` per sigma-rust

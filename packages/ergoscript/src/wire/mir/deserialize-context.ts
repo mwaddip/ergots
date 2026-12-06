@@ -29,6 +29,7 @@ import type { DeserializeContext } from '../../mir/types'
 import { ByteReader, ByteWriter } from '@ergots/scorex'
 import { ExprSerializeError } from '../errors'
 import { parseSType } from '../parse-stype'
+import { readerHasDeserialize } from '../_deserialize-flags'
 import { serializeSType } from '../serialize-stype'
 
 /**
@@ -42,6 +43,7 @@ import { serializeSType } from '../serialize-stype'
 export function parseDeserializeContext(r: ByteReader, treeVersion: number): DeserializeContext {
   const tpe = parseSType(r, treeVersion)
   const id = r.readU8()
+  readerHasDeserialize.set(r, true)
   return { tag: 'DeserializeContext', tpe, id }
 }
 

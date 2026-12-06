@@ -17,7 +17,8 @@
  * untrusted-data handling.
  */
 
-import type { ErgoBox, SType, SValue } from '../mir/types'
+import type { ErgoBox, EvaluatedValueEntry, SType, SValue } from '../mir/types'
+import { serializeExpr } from './serialize'
 import { SANY_JVM } from '../mir/types'
 import { ByteWriter, serializeHeader } from '@ergots/scorex'
 import { castArray, CollClassCast, type CollValue } from '../coll'
@@ -147,20 +148,18 @@ export function writeBoxBodyWithoutRef(box: ErgoBox, w: ByteWriter, treeVersion:
     }
   }
   w.writeU8(regKeys.length) // raw u8, NOT VLQ
-  for (const k of regKeys) {
-    const entry = box.registers[k]!
-    if (entry.opaqueBytes !== undefined) {
-      // Register was parsed as a Tuple Expr (or other non-Const Expr) on
-      // the wire — emit the captured bytes verbatim. Serializing via
-      // serializeSType + serializeSValue would produce the STuple/Tup
-      // Constant form, which has a different wire encoding (different
-      // SType tag byte + no item-level SType bytes) and would break
-      // byte-roundtrip parity with sigma-rust.
-      w.writeBytes(entry.opaqueBytes)
-    } else {
-      serializeSType(entry.tpe, w)
-      serializeSValue(entry.tpe, entry.value, treeVersion, w)
-    }
+  for (const k of regKeys) serializeEvaluatedValue(box.registers[k]!, w, treeVersion)
+}
+
+/** Write the node held by a register or extension (ErgoBoxCandidate.scala:175). */
+export function serializeEvaluatedValue(entry: EvaluatedValueEntry, w: ByteWriter, treeVersion: number): void {
+  if (entry.expr !== undefined) {
+    serializeExpr(entry.expr, w, treeVersion)
+  } else if (entry.opaqueBytes !== undefined) {
+    w.writeBytes(entry.opaqueBytes)
+  } else {
+    serializeSType(entry.tpe, w)
+    serializeSValue(entry.tpe, entry.value, treeVersion, w)
   }
 }
 

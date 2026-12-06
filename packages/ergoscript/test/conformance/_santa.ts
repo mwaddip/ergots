@@ -27,7 +27,7 @@
  * When the runner migrates to ergots, `hydrateSValue` + `sTypeOfSValue` are the
  * core of the published canonical-JSON codec; until then they stay test-only.
  */
-import type { ContextExtension, ErgoBox, SType, SValue } from '../../src/mir/types'
+import type { ContextExtension, ErgoBox, EvaluatedValueEntry, SType, SValue } from '../../src/mir/types'
 import { isUnparsedTree } from '../../src/mir/types'
 import { parseTree, ErgoTreeParseError } from '../../src/wire/ergo-tree'
 import { seedBoxTree } from '../../src/wire/box-tree'
@@ -40,8 +40,9 @@ import { serializeSigmaBoolean } from '../../src/wire/sigma-boolean'
 import { serializeSValue } from '../../src/wire/serialize-svalue'
 import { ByteReader, ByteWriter, ReaderError } from '@ergots/scorex'
 import { ExprParseError } from '../../src/wire/errors'
-import { parseSTypeWithFirstByte, STypeParseError } from '../../src/wire/parse-stype'
-import { parseAdditionalRegisters, parseSValue, SValueParseError, violatesCheckV6Type } from '../../src/wire/parse-svalue'
+import { STypeParseError } from '../../src/wire/parse-stype'
+import { parseEvaluatedValue } from '../../src/wire/evaluated-value'
+import { parseAdditionalRegisters, SValueParseError, violatesEvaluatedValueCheckV6Type } from '../../src/wire/parse-svalue'
 import { SigmaBooleanParseError } from '../../src/wire/sigma-boolean'
 
 export interface SantaEntry {
@@ -182,11 +183,9 @@ class BindingRefused extends Error {
  * The `Value` binding at a register position (`selfRegisters` key 4..9):
  * the bytes a node reads for a register value, framed as the
  * additional-registers section `01 <bytes>` (one register), consumed whole
- * by `parseAdditionalRegisters`. The register reader (`parseRegisterExpr`,
- * at `wire/parse-svalue.ts`) accepts a Constant or a Tuple expression, and
- * `parseAdditionalRegisters` runs rule-1019 CheckV6Type over the value.
- * A Tuple-expression register stores its wire bytes in `opaqueBytes`, as
- * `parseAdditionalRegisters` does on a real box.
+ * by `parseAdditionalRegisters`. `parseAdditionalRegisters` accepts any
+ * EvaluatedValue (Constant, GroupGenerator, Tuple, ConcreteCollection) and
+ * runs rule-1019 CheckV6Type over the value.
  *
  * A typed wire refusal or bytes left after the register is a reader refusal;
  * the caller maps it to `errored`.
@@ -194,7 +193,7 @@ class BindingRefused extends Error {
 function bindRegisterValue(
   bytes: Uint8Array,
   treeVersion: number,
-): { tpe: SType; value: SValue; opaqueBytes?: Uint8Array } {
+): EvaluatedValueEntry {
   const framed = new Uint8Array(bytes.length + 1)
   framed[0] = 1
   framed.set(bytes, 1)
@@ -221,42 +220,37 @@ function bindRegisterValue(
 /**
  * The `Value` binding at an extension position (an `input` at ctx var 1 or
  * an `inputs[].extension` entry): the bytes a node reads for an extension
- * value, in the shape the JVM's `ContextExtension.serializer.parse` reads
- * (sigma-state 6.0.7, `ContextExtension.scala:52-66`). That reader is a
- * Constant: a type byte, then its value, both at version 3; rule-1019
- * CheckV6Type runs on the declared type before the value is read. A
- * Tuple-expression lead (0x86) is no valid type byte, so the extension
- * reader refuses it.
+ * value, matching `ContextExtension.serializer.parse` (sigma-state 6.0.7,
+ * `ContextExtension.scala:52-66`). Each entry is read as an expression at
+ * version 3, cast to EvaluatedValue, and checked by rule-1019 CheckV6Type.
  *
- * The same thread of reads that `parseContextExtension` runs per variable
- * (`packages/transaction/src/wire/input.ts`): one reader level around the
- * Constant, so a deeply nested data value counts the same levels as it
- * does on a real node; a typed wire refusal or bytes left over is a
- * reader refusal, mapped by the caller to `errored`.
+ * A typed wire refusal or bytes left over is a reader refusal, mapped by the
+ * caller to `errored`.
  */
 function bindExtensionValue(
   bytes: Uint8Array,
   treeVersion: number,
-): { tpe: SType; value: SValue } {
+): EvaluatedValueEntry {
   void treeVersion // an extension value's reads are pinned to version 3 (ContextExtension.scala:61)
   const r = new ByteReader(bytes)
   try {
-    r.enterDepth()
-    r.peekU8()
-    const firstByte = r.readU8()
-    const tpe = parseSTypeWithFirstByte(firstByte, r, 3)
-    if (violatesCheckV6Type(tpe)) {
+    const entry = parseEvaluatedValue(r, 3, new Map())
+    if (entry === undefined) {
       throw new SValueParseError(
-        `extension value type contains an Option, Header or UnsignedBigInt (rule-1019 CheckV6Type)`,
+        'extension value expression is not an EvaluatedValue (ContextExtension.scala:61)',
+        'sbox-register-unsupported-expr',
+      )
+    }
+    if (violatesEvaluatedValueCheckV6Type(entry, 3)) {
+      throw new SValueParseError(
+        'extension value type contains an Option, Header or UnsignedBigInt (rule-1019 CheckV6Type)',
         'extension-v6-type',
       )
     }
-    const value = parseSValue(tpe, 3, r, new Map())
-    r.exitDepth()
     if (!r.isExhausted) {
       throw new BindingRefused(`${bytes.length - r.position} byte(s) left after the extension value`)
     }
-    return { tpe, value }
+    return entry
   } catch (err) {
     if (err instanceof BindingRefused) throw err
     if (isWireParseError(err)) {
@@ -275,7 +269,7 @@ function bindExtensionValue(
 function hydrateExtensionBinding(
   json: unknown,
   treeVersion: number,
-): { tpe: SType; value: SValue } {
+): EvaluatedValueEntry {
   const j = json as { [k: string]: unknown }
   if (j['kind'] === 'Value') {
     return bindExtensionValue(hexToBytes(j['bytes_hex'] as string), treeVersion)
@@ -284,7 +278,7 @@ function hydrateExtensionBinding(
   // A Tuple JSON input's declared type is the `STuple` of its items' JSON
   // types (`CoreDataSerializer.scala:139-144`): the data reader hands a
   // tuple of another arity than two back as a `Coll[Any]`, so the hydrated
-  // value's own `kind: 'Coll'` reads as `Coll[Any]` — the declared tuple
+  // value's own `kind: 'Coll'` reads as `Coll[Any]`; the declared tuple
   // type lives only in the JSON structure.
   return { tpe: sTypeFromJson(j), value }
 }
@@ -298,7 +292,7 @@ function hydrateExtensionBinding(
 function hydrateRegisterBinding(
   json: unknown,
   treeVersion: number,
-): { tpe: SType; value: SValue; opaqueBytes?: Uint8Array } {
+): EvaluatedValueEntry {
   const j = json as { [k: string]: unknown }
   if (j['kind'] === 'Value') {
     return bindRegisterValue(hexToBytes(j['bytes_hex'] as string), treeVersion)
@@ -409,7 +403,7 @@ export function evalSantaEntry(e: SantaEntry): SantaActual {
     if (e.inputs !== undefined) {
       // santa-eval/v3: multi-input context — populate inputExtensions.
       const inputExtensions: ContextExtension[] = e.inputs.map(inp => {
-        const values = new Map<number, { tpe: SType; value: SValue }>()
+        const values = new Map<number, EvaluatedValueEntry>()
         for (const [k, raw] of Object.entries(inp.extension)) {
           const varId = Number(k)
           values.set(varId, hydrateExtensionBinding(raw, treeVersion))

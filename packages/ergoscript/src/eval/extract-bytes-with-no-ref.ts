@@ -35,7 +35,7 @@ import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { evalExpr } from './eval'
 import { byteColl } from './_coll'
-import { serializeBoxBytesWithoutRef } from '../wire/ergo-box-bytes'
+import { boxBytesWithoutRefOf } from '../wire/ergo-box-bytes'
 import { STypeSerializeError } from '../wire/serialize-stype'
 
 // Cost source: sigma-rust eval/extract_bytes_with_no_ref.rs:15 — ctx.add_jit_cost(12)?
@@ -61,7 +61,7 @@ export function evalExtractBytesWithNoRef(
   // on an `Array[Byte]` — the specialised `fromArray` branch in
   // `core/shared/src/main/scala/sigma/data/CollsOverArrays.scala:226-233`.
   try {
-    return byteColl(serializeBoxBytesWithoutRef(input.value), true)
+    return byteColl(boxBytesWithoutRefOf(input.value, ctx.treeVersion ?? 0), true)
   } catch (e) {
     if (e instanceof STypeSerializeError) {
       throw new EvalError(`ExtractBytesWithNoRef serialization failed: ${e.message}`, 'serialize-failed', { cause: e })

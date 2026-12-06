@@ -213,7 +213,11 @@ export function validateStateful(tx: ErgoLikeTransaction, deps: StatefulDeps): n
   const maxBlockCost = params.maxBlockCost;   // block-cost budget (JVM ErgoLikeContext costLimit / 10)
   const txId = transactionId(tx);
   const msg = signingMessage(tx);
-  const outputs = tx.outputCandidates.map((c, i) => promoteCandidate(c, txId, i));
+  const outputs = tx.outputCandidates.map((c, i) => {
+    const box = promoteCandidate(c, txId, i);
+    box.retainedBytes = serializeBox(box);
+    return box;
+  });
   // Per-input context extensions (indexed by input position) for the v6
   // getVarFromInput method (SContext 101:12) — each input's spending-proof
   // extension. Without this the evaluator's ctx.inputExtensions is undefined and

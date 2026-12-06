@@ -1,6 +1,6 @@
 import { ByteReader, ByteWriter } from '@ergots/scorex'
 import {
-  parseAdditionalRegisters, parseSType, parseSValue, serializeSType, serializeSValue, type SType, type SValue,
+  parseAdditionalRegisters, parseSType, parseSValue, serializeSType, serializeSValue, type EvaluatedValueEntry,
 } from '@ergots/ergoscript'
 import { isWireCodecError } from './codec-errors'
 import { decodeSValue } from './decode'
@@ -10,15 +10,14 @@ import type { Json } from './json'
 /** A SANTA binding node: an SValue, or `{kind:"Value", bytes_hex}` (runner contract §4). */
 type JsonObj = { [k: string]: Json }
 
-/** A context binding as ergots holds it. For a register read off the wire this is the reader's own
- *  entry, which keeps a Tuple-expression register's bytes in `opaqueBytes`. */
-export interface Binding { tpe: SType; value: SValue; opaqueBytes?: Uint8Array }
+/** A context binding keeps the reader's entry, including its lazy value. */
+export type Binding = EvaluatedValueEntry
 
 /** ergots' context-extension reader (`parseContextExtension` in `@ergots/transaction`), when the pinned
  *  impl exports it from the package root; null when it does not. The second argument is the tree version
  *  in force outside any tree, the second half of the JVM's `VersionContext`: each value's declared type
  *  and data are read at it, as a node reads them at the entry's activated version (`EvalCore.scala:618-623`). */
-export type ExtensionReader = ((r: ByteReader, treeVersion: number) => { values: Map<number, { tpe: SType; value: SValue }> }) | null
+export type ExtensionReader = ((r: ByteReader, treeVersion: number) => { values: Map<number, Binding> }) | null
 
 /** ergots' own reader refused a `Value` binding's bytes: the entry is `errored`, because a node would
  *  reject the transaction (runner contract §4). */

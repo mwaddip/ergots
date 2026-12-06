@@ -16,10 +16,10 @@ describe('ErgoBoxCandidate codec', () => {
       registers: {},
     };
     const w = new ByteWriter();
-    serializeBoxCandidate(candidate, idToIndex, w);
+    serializeBoxCandidate(candidate, idToIndex, w, 3);
     const parsed = parseBoxCandidate(new ByteReader(w.toBytes()), table, 3, new Map());
     const w2 = new ByteWriter();
-    serializeBoxCandidate(parsed, idToIndex, w2);
+    serializeBoxCandidate(parsed, idToIndex, w2, 3);
     expect(bytesToHex(w2.toBytes())).toBe(bytesToHex(w.toBytes()));
     expect(parsed.value).toBe(1000000n);
     expect(parsed.tokens.length).toBe(1);

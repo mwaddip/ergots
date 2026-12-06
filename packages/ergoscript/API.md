@@ -176,14 +176,17 @@ The JVM's version-aware write of a type and of a full box inside a version conte
 
 ```ts
 function parseErgoTreeBytes(r: ByteReader, valDefTypes?: Map<number, SType>): Uint8Array;
-function parseAdditionalRegisters(r: ByteReader, treeVersion: number): AdditionalRegisters;
-type AdditionalRegisters = Record<number, { tpe: SType; value: SValue; opaqueBytes?: Uint8Array } | undefined>;
+function parseAdditionalRegisters(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): AdditionalRegisters;
+type EvaluatedValueEntry = { tpe: SType; value: SValue; expr?: Expr; opaqueBytes?: Uint8Array };
+type AdditionalRegisters = Record<number, EvaluatedValueEntry | undefined>;
 ```
 
 Reader-based ErgoBox sub-structure readers, factored out of the `SBox` data parser and consumed by `@ergots/transaction`'s ErgoBoxCandidate codec so the box-body grammar lives in one place. Both advance the shared `ByteReader` in place.
 
 - **`parseErgoTreeBytes`** parses one ergoTree on the reader it arrives on, under the box rules: the parse of `parseTree(…, { checkType: true })`, as the JVM's box parser parses a box's tree, so rule 1001 applies here where the bare `parseTree` is lenient. It returns the tree's span as received, a detached copy, declared size included: a box's R1 and `propositionBytes`. It leaves the cursor where the JVM continues reading the box: the parse end for a tree that parses, whatever its declared size says, and the end of the declared span for a tree that degrades. It seeds the box-tree cache with the tree it parsed, so `boxTreeOf` and `reencodeTreeBytes` on the returned bytes reuse this parse. It throws what the tree parse throws, including `ExprTpeError`; an unsized tree whose root is not SigmaProp rejects with `ErgoTreeParseError('soft-fork-without-size-bit')`.
-- **`parseAdditionalRegisters`** reads the additional-registers section in the JVM's order: a raw `u8` count, then for each register R4.. its value read whole (a `Const` or `Tuple` Expr; the Tuple-Expr form keeps its bytes in `opaqueBytes`), then rule 1019 `CheckV6Type` on the complete value (`'register-v6-type'`). A seventh register rejects (`'sbox-registers-out-of-range'`) only when the loop reaches it, after R4–R9 were read, and a register Tuple's arity is read as a signed byte, so 128 or more rejects before any item (`'sbox-register-tuple-arity'`). `treeVersion` is the version the values are read at, types and data (see `parseSType`): the enclosing tree's for a Box constant's registers, 3 for a transaction's boxes.
+- **`parseAdditionalRegisters`** reads a raw `u8` count followed by evaluated values for R4 through R9. Constants carry their decoded data. Group generators, tuples and collections carry their expression in `expr` and compute `value` on first access. Rule 1019 checks each node after expression parsing finishes (`ErgoBoxCandidate.scala:226-234`).
+
+`parseEvaluatedValue(r, treeVersion, valDefTypes)` exposes the shared decoder used by registers and extensions. `serializeEvaluatedValue(entry, w, treeVersion)` writes the expression or constant. A caller-built entry can supply legacy `opaqueBytes`.
 
 Full shape and failure surface in `facts/ergoscript-wire.md` § "ErgoBox sub-structure readers".
 

@@ -383,10 +383,7 @@ describe('Global.serialize — complex types (v6 P5a Task 5)', () => {
     expect(bytes).toEqual(wireBytes({ tag: 'SBox' }, box))
   })
 
-  it('serialize[Box] Tuple-Expr register — mainnet capture path (parseSValue) costs identically', () => {
-    // Strongest cross-check: build the box the way mainnet does — serialize a box
-    // carrying the Tuple-Expr register, then parseSValue(SBox) it back so the parser
-    // CAPTURES opaqueBytes from the wire itself. The re-serialized cost must match.
+  it('serialize[Box] charges the same for the retained Tuple node and legacy bytes', () => {
     const seed: SValue = {
       kind: 'Box',
       value: makeBox({
@@ -400,8 +397,7 @@ describe('Global.serialize — complex types (v6 P5a Task 5)', () => {
     serializeSValue({ tag: 'SBox' }, seed, 3, w)
     const parsed = parseSValue({ tag: 'SBox' }, 3, new ByteReader(w.toBytes()), new Map())
     if (parsed.kind !== 'Box') throw new Error('expected Box')
-    // The parser must have captured the Tuple-Expr register as opaqueBytes.
-    expect(parsed.value.registers[4]?.opaqueBytes).toEqual(tupleRegOpaque)
+    expect(parsed.value.registers[4]?.expr?.tag).toBe('Tuple')
     const reparsedBox: SValue = { kind: 'Box', value: parsed.value }
     const { cost } = evalSer({ tag: 'SBox' }, reparsedBox)
     // The seed's own cost, and the 78 above plus one for the len-3 tree.

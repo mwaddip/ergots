@@ -64,15 +64,13 @@
  *     (SColl[SBoolean] bit packing)
  */
 
-import type { SType, SValue } from '../mir/types'
+import type { EvaluatedValueEntry, SType, SValue } from '../mir/types'
+import { exprTpe } from '../mir/expr-tpe'
 import { ByteReader, parseHeader, readVlqU32 } from '@ergots/scorex'
 import { parseSigmaBoolean } from './sigma-boolean'
-import { parseSTypeWithFirstByte } from './parse-stype'
 import { parseErgoTreeBytes } from './ergo-tree'
-import { exprParserFor } from './parse'
-// A value's first byte: at most LAST_CONSTANT_CODE (112) is a Constant's type code, above it an
-// opcode (ValueSerializer.scala:400-408).
-import { LAST_CONSTANT_CODE, OP_TUPLE } from '../mir/opcodes'
+import { parseEvaluatedValue } from './evaluated-value'
+import { ExprParseError } from './errors'
 import { canonicalGePayload } from './_ge-canonical'
 import { decodeUtf8Lossy } from './_utf8'
 // The wire layer imports `fromData` and `tupleColl` from `../coll/build`
@@ -93,159 +91,33 @@ import { arrayClassOf, CollTypeRefused } from '../coll/class'
 // `ReaderError('position-limit-exceeded')`.
 const ERGO_BOX_MAX_SIZE = 4096
 
-/**
- * Parse a register-level Expr, read as the JVM's `r.getValue()` reads a register
- * value (`ErgoBoxCandidate.scala:231`) and each Tuple item (`TupleSerializer.scala:33`);
- * sigma-rust calls `Expr::sigma_parse` here and then restricts the result to
- * `Const` or `Tuple` in `register.rs:140-162`.
- * Returns the equivalent Constant view (`tpe` + `value`) for runtime use, and
- * `tag`, the value's first byte (a Constant's type code, or `OP_TUPLE`);
- * the caller is responsible for capturing the original wire bytes via
- * `r.position` snapshots if byte-roundtrip is required.
- *
- * Mirrors sigma-rust's restriction: only `Expr::Const` and `Expr::Tuple` are
- * legal as register values. A `Tuple` whose items aren't all Const-or-Tuple
- * (per `tuple_to_constant`) is rejected. Everything else is rejected at the
- * tag-dispatch step.
- *
- * Recursive: nested Tuples are accepted (a register can be `((1,2),3)`).
- *
- * Rule 1019 is not checked here, nor on a Tuple's items: `parseAdditionalRegisters`
- * runs it once on the complete value, after this frame has returned
- * (`ErgoBoxCandidate.scala:231-232`).
- */
-function parseRegisterExpr(
-  r: ByteReader,
-  treeVersion: number,
-  valDefTypes: Map<number, SType>
-): { tpe: SType; value: SValue; tag: number } {
-  // A register value is an Expr read via the JVM's `r.getValue()`
-  // (`ValueSerializer.deserialize`, `SigmaByteReader.scala:46`), which bumps the
-  // shared reader level once per Expr node BEFORE the inner data parse/recursion.
-  // So a register Const costs THIS ValueSerializer level + the `parseSValue`
-  // (CoreDataSerializer) level, and a register Tuple costs this level + one per
-  // item — matching the JVM. Without this enterDepth, SBox register sub-values
-  // undercount depth by one level vs the JVM (a `deserializeTo[Box]` whose
-  // register is nested to `Coll^109` would be accepted here but rejected by the
-  // JVM at depth 111 — a consensus fork). The leaf `parseSValue` adds the data
-  // level; nested-Tuple recursion re-enters here, one level per item.
-  //
-  // The level is lowered only on a normal return, as the JVM's `r.level = r.level - 1` is (no
-  // finally, ValueSerializer.scala:396-412): a throw that a soft-fork degrade catches leaves this
-  // frame's level on the reader (facts/ergoscript-wire.md, "Reader depth after a degrade").
-  //
-  // r.getValue(): ValueSerializer.scala:396-411 — the depth check, then the first-byte peek with
-  // no window check (CoreByteReader.scala:41; at the end of the input a hard error), then the
-  // window-checked read.
-  r.enterDepth()
-  r.peekU8()
-  const tag = r.readU8()
-  let entry: { tpe: SType; value: SValue }
-  if (tag <= LAST_CONSTANT_CODE) {
-    // Constant Expr: tag is the SType lead byte. The type and the data are read under the version in
-    // force here: in a nested box, the ENCLOSING tree's, whose withVersions is still in force (the box's
-    // own tree scopes its version to its own parse, VersionContext.scala:99-100); 3 at the top level.
-    const tpe = parseSTypeWithFirstByte(tag, r, treeVersion)
-    entry = { tpe, value: parseSValue(tpe, treeVersion, r, valDefTypes) }
-  } else if (tag === OP_TUPLE) {
-    // Tuple Expr: a signed-byte items count, then N nested Exprs. The JVM reads
-    // the count with a signed `getByte` and runs `safeNewArray`
-    // (`data/shared/src/main/scala/sigma/serialization/TupleSerializer.scala:27-36`
-    // at 6.0.7): 0..127 parses, 128 and above are a NegativeArraySizeException
-    // before any item is read. There is no lower bound on the arm.
-    const itemsCount = r.readU8()
-    if (itemsCount > 127) {
-      throw new SValueParseError(`SBox register Tuple arity ${itemsCount} is negative as a signed byte`, 'sbox-register-tuple-arity')
-    }
-    const itemTpes: SType[] = []
-    const itemValues: SValue[] = []
-    for (let i = 0; i < itemsCount; i++) {
-      const item = parseRegisterExpr(r, treeVersion, valDefTypes)
-      itemTpes.push(item.tpe)
-      itemValues.push(item.value)
-    }
-    // `Tuple.value` (`data/shared/src/main/scala/sigma/ast/values.scala:807-828`
-    // at 6.0.7) is `Colls.fromArray(xs.toArray)` under `sigma.AnyType` at
-    // every arity, two included: a two-item `Tuple` expression is not a pair.
-    // The type is the tuple type of the items' types (`Tuple.tpe`, `:813`).
-    entry = {
-      tpe: { tag: 'STuple', items: itemTpes },
-      value: tupleColl(itemValues),
-    }
-  } else {
-    // Any other lead is an opcode. `r.getValue()` looks up its serializer and runs rule 1002
-    // `CheckValidOpCode` on it (ValueSerializer.scala:171-175, 404-408): an opcode with no
-    // serializer throws parseExpr's soft code, 'opcode-reserved' or 'unknown-opcode', which degrades
-    // an enclosing sized tree. For a known opcode the JVM parses the node, which the register then
-    // casts to an evaluated value (ErgoBoxCandidate.scala:231): a hard reject for a node like HEIGHT
-    // (a ClassCastException). ergots rejects it on the lead byte, without reading its payload, and
-    // accepts no evaluated value but a constant or a tuple (residual 4). An opcode `parseExpr`
-    // dispatches a reader for is treated as a known opcode here too.
-    exprParserFor(tag)
-    throw new SValueParseError(
-      `SBox register: unsupported Expr tag 0x${tag.toString(16).padStart(2, '0')} ` +
-        `(a register value is a Constant or a Tuple Expr here; residual 4)`,
-      'sbox-register-unsupported-expr'
-    )
-  }
-  r.exitDepth()
-  return { ...entry, tag }
-}
+/** Decoded box additional registers, keyed by register id (R4 through R9). */
+export type AdditionalRegisters = Record<number, EvaluatedValueEntry | undefined>
 
-/** Decoded box additional-registers map: R4.. keyed by register id (4..9). */
-export type AdditionalRegisters = Record<
-  number,
-  { tpe: SType; value: SValue; opaqueBytes?: Uint8Array } | undefined
->
-
-/**
- * Parse a box's additional-registers section from the reader's current
- * position, in the JVM candidate parser's order (ErgoBoxCandidate.scala:226-234):
- * a raw `u8` count (NOT VLQ; the JVM's `r.getUByte()`, :226), then, for each
- * register in turn, keyed R4.. (`4 + i`):
- *   1. its id is resolved (`nonMandatoryRegisters(iReg)`, :230), so a seventh
- *      register rejects with `'sbox-registers-out-of-range'` only when the loop
- *      reaches it, after R4–R9 have been read;
- *   2. its value is read whole (`r.getValue()`, :231), by `parseRegisterExpr`,
- *      which also keeps the per-Expr depth accounting;
- *   3. rule-1019 `CheckV6Type` runs on the complete value (:232;
- *      `'register-v6-type'`). So a hard error in the value's data comes first.
- *
- * Each register is a full Expr on the wire (sigma-rust `register.rs:140` calls
- * `Expr::sigma_parse(r)`) restricted to `Const` or `Tuple`. Most mainnet
- * registers are Constants (lead byte = SType byte ≤ 112). The rare Tuple-Expr
- * form (lead byte 0x86, ~one box at h=855,650 R8) is recognized + preserved
- * via `opaqueBytes` so the wire form round-trips byte-identically; its value
- * on access is the `Coll[Any]` of `Tuple.value` (`values.scala:807-828` at
- * 6.0.7, every arity) and its type is the `STuple` of the items' types.
- *
- * Shared by the SBox data parser (`case 'SBox'`) and `@ergots/transaction`'s
- * ErgoBoxCandidate codec — the register grammar lives in one place. The caller
- * owns any surrounding read-window (positionLimit) save/restore; this helper
- * only consumes the count + register bytes.
- */
+/** Read and validate register nodes in order (ErgoBoxCandidate.scala:226-234). */
 export function parseAdditionalRegisters(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): AdditionalRegisters {
-  const regCount = r.readU8() // getUByte (ErgoBoxCandidate.scala:226)
+  const regCount = r.readU8()
   const registers: AdditionalRegisters = {}
   for (let i = 0; i < regCount; i++) {
-    // nonMandatoryRegisters(iReg) (:230) resolves the id before the value is read:
-    // the 7th register is an index error only when the loop reaches it.
     if (i >= 6) {
       throw new SValueParseError(`register index ${i} is beyond R9 (R4..R9 only)`, 'sbox-registers-out-of-range')
     }
-    const startPos = r.position
-    const parsed = parseRegisterExpr(r, treeVersion, valDefTypes)   // r.getValue(): enterDepth → peekU8 → readU8 (ValueSerializer.scala:396-411)
-    // CheckV6Type(v) (:232) runs on the complete value, after its frame returned.
-    if (violatesCheckV6Type(parsed.tpe)) {
-      throw new SValueParseError(
-        'box register type contains a v6-only type (Option/Header/UnsignedBigInt) — rule-1019 CheckV6Type',
-        'register-v6-type')
+    let entry: EvaluatedValueEntry | undefined
+    try {
+      entry = parseEvaluatedValue(r, treeVersion, valDefTypes)
+    } catch (err) {
+      if (err instanceof ExprParseError && err.code === 'tuple-arity-out-of-range') {
+        throw new SValueParseError(err.message, 'sbox-register-tuple-arity')
+      }
+      throw err
     }
-    if (parsed.tag > LAST_CONSTANT_CODE) {
-      registers[4 + i] = { tpe: parsed.tpe, value: parsed.value, opaqueBytes: r.slice(startPos, r.position).slice() }
-    } else {
-      registers[4 + i] = { tpe: parsed.tpe, value: parsed.value }
+    if (entry === undefined) {
+      throw new SValueParseError('SBox register node must be an EvaluatedValue', 'sbox-register-unsupported-expr')
     }
+    if (violatesEvaluatedValueCheckV6Type(entry, treeVersion)) {
+      throw new SValueParseError('SBox register type fails rule 1019 CheckV6Type', 'register-v6-type')
+    }
+    registers[4 + i] = entry
   }
   return registers
 }
@@ -317,6 +189,15 @@ export function violatesCheckV6Type(tpe: SType): boolean {
     default:
       return false
   }
+}
+
+/** Rule 1019 reads a Tuple's item types in order (ValidationRules.scala:188-194). */
+export function violatesEvaluatedValueCheckV6Type(entry: EvaluatedValueEntry, treeVersion: number): boolean {
+  const expr = entry.expr
+  if (expr?.tag === 'Tuple') {
+    return expr.items.some(item => violatesCheckV6Type(exprTpe(item, treeVersion)))
+  }
+  return violatesCheckV6Type(entry.tpe)
 }
 
 /**

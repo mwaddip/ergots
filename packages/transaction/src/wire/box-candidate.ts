@@ -46,8 +46,7 @@
 
 import { ByteReader, ByteWriter } from '@ergots/scorex';
 import {
-  serializeSType,
-  serializeSValue,
+  serializeEvaluatedValue,
   parseErgoTreeBytes,
   parseAdditionalRegisters,
   reencodeTreeBytes,
@@ -165,6 +164,7 @@ export function serializeBoxCandidate(
   b: ErgoBoxCandidate,
   idToIndex: Map<string, number>,
   w: ByteWriter,
+  treeVersion: number,
 ): void {
   // value — VLQ u64, unsigned (NOT ZigZag).
   w.writeVlqBigInt(b.value);
@@ -221,18 +221,5 @@ export function serializeBoxCandidate(
     }
   }
   w.writeU8(regKeys.length);
-  for (const k of regKeys) {
-    const e = b.registers[k]!;
-    if (e.opaqueBytes !== undefined) {
-      // Tuple-Expr (or other non-Const Expr) register — emit captured bytes
-      // verbatim; serializing via serializeSType+serializeSValue would produce
-      // the STuple Constant form (different wire encoding) and break parity.
-      w.writeBytes(e.opaqueBytes);
-      continue;
-    }
-    // Standalone box body is a v0 wire form (v6-typed DATA never enters
-    // registers per CheckV6Type), so treeVersion 0 is passed.
-    serializeSType(e.tpe, w);
-    serializeSValue(e.tpe, e.value, 0, w);
-  }
+  for (const k of regKeys) serializeEvaluatedValue(b.registers[k]!, w, treeVersion);
 }

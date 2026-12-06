@@ -46,7 +46,7 @@ import type { SType } from '@ergots/ergoscript';
 import { parseInput } from './input';
 import { parseDataInput } from './data-input';
 import { parseBoxCandidate } from './box-candidate';
-import { writeEnvelope, TX_IO_MAX, MAX_DISTINCT_TOKENS } from './_envelope';
+import { writeEnvelope, parsedTxTreeVersion, TX_IO_MAX, MAX_DISTINCT_TOKENS } from './_envelope';
 import { TxParseError } from '../errors';
 import { assertVersionContext, type VersionContext } from './version-context';
 
@@ -197,7 +197,9 @@ export function parseTransactionFromReader(
   // a node takes a peer's transaction on its id, computed from the parsed
   // content (ErgoNodeViewSynchronizer.scala:830-832).
 
-  return { inputs, dataInputs, outputCandidates };
+  const tx = { inputs, dataInputs, outputCandidates };
+  parsedTxTreeVersion.set(tx, versions.ergoTree);
+  return tx;
 }
 
 /**

@@ -77,7 +77,7 @@ describe('serializeContextExtension — entry-count bound (ContextExtension.scal
     // :46-47 — `size > Byte.MaxValue` errors. Ids 0..127 are each valid; only the count is out of range.
     const values: ContextExtension['values'] = new Map();
     for (let id = 0; id < 128; id++) values.set(id, { tpe: { tag: 'SInt' }, value: { kind: 'Int', value: id } });
-    expectTxParseError(() => serializeContextExtension({ values }, new ByteWriter()), 'count-out-of-range');
+    expectTxParseError(() => serializeContextExtension({ values }, new ByteWriter(), 3), 'count-out-of-range');
   });
 });
 
@@ -155,7 +155,7 @@ describe('parseContextExtension — repeated ids collapse as the JVM toMap does 
     // count 2, then (5 → Int 3), then (7 → Int 2). Int data is ZigZag-VLQ: 1 → 02, 2 → 04, 3 → 06.
     const ext = parseContextExtension(new ByteReader(hexToBytes('03' + '050402' + '070404' + '050406')), 3, new Map());
     const w = new ByteWriter();
-    serializeContextExtension(ext, w);
+    serializeContextExtension(ext, w, 3);
     expect(bytesToHex(w.toBytes())).toBe('02' + '050406' + '070404');
   });
 });
