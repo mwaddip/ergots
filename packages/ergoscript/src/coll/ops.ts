@@ -1155,7 +1155,8 @@ function unzipForPatch(p: CollValue): { ls: CollValue; rs: CollValue } {
  * `remove`/`insertOrUpdate` key and proof arguments, `AvlTree.updateDigest`,
  * `AtLeast` (`trees.scala:314-320`), `Append` against a primitive-backed
  * operand (`CollsOverArrays.scala:48-57`), and `Global.powHit`'s byte
- * arguments; `docs/findings/eval-non-pair-tuple-values.md` in SANTA's
+ * arguments, and `Global.serialize`'s primitive collection writes
+ * (`CoreDataSerializer.scala:59-62`); `docs/findings/eval-non-pair-tuple-values.md` in SANTA's
  * repository).
  *
  * On a `'array'`-shape receiver the cast reads the array the

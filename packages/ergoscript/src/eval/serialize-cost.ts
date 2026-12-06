@@ -31,7 +31,14 @@
 import { EvalError } from './eval-context'
 import type { EvalContext } from './eval-context'
 import type { ErgoBox, SigmaBoolean, SType, SValue } from '../mir/types'
-import { encodeBigIntBE, encodeUnsignedBigIntBE, tupleItems } from '../wire/serialize-svalue'
+import {
+  castSerializedCollArray,
+  checkSerializedCollLength,
+  encodeBigIntBE,
+  encodeUnsignedBigIntBE,
+  SValueSerializeError,
+  tupleItems,
+} from '../wire/serialize-svalue'
 import { isZeroWidth, parseSValue } from '../wire/parse-svalue'
 import { reencodeTreeBytes } from '../wire/box-tree'
 import { parseSTypeWithFirstByte } from '../wire/parse-stype'
@@ -146,19 +153,21 @@ export function serializeCost(t: SType, v: SValue, ctx: EvalContext): void {
           'global-serialize-failed',
         )
       }
-      const coll = v as Extract<SValue, { kind: 'Coll' }>
-      const n = coll.items.length
-      // length field: putUShort = 3
-      ctx.addCost(PUT_NUM3)
-
-      if (t.elem.tag === 'SByte') {
-        // NativeColl: putBytes(n) = 3 + n
-        ctx.addCost(3 + n)
-        return
+      if (v.kind !== 'Coll') {
+        throw new SValueSerializeError(
+          `serialize: SColl expects kind 'Coll', got '${v.kind}'`,
+          'type-value-mismatch',
+        )
       }
+      const coll = v
+      const n = coll.items.length
+      // SigmaByteWriter.scala:83-86 charges putUShort before writing the count.
+      ctx.addCost(PUT_NUM3)
+      checkSerializedCollLength(n)
 
-      if (t.elem.tag === 'SBoolean') {
-        // Bit-packed: putBits(n) = 3 + n
+      if (t.elem.tag === 'SByte' || t.elem.tag === 'SBoolean') {
+        // CoreDataSerializer.scala:57-62 casts the array before putBytes or putBits.
+        castSerializedCollArray(coll, t.elem.tag === 'SByte' ? 'byte' : 'boolean')
         ctx.addCost(3 + n)
         return
       }
