@@ -16,8 +16,9 @@
  * when a soft-forkable failure degrades it to an `UnparsedErgoTree` (see `parseTreeFromReader`).
  * `serializeTree` writes the size of the constants and body it writes.
  *
- * `parseTree` rejects any byte after an unsized tree, and any beyond a size-flagged tree's
- * declared span (the ERG-02 requirement). Reserved/undispatched opcodes parse-reject via `'opcode-reserved'`
+ * With default `allowTrailingBytes: false`, `parseTree` rejects any byte after an unsized tree,
+ * and any beyond a size-flagged tree's declared span (ERG-02). With `allowTrailingBytes: true`,
+ * trailing bytes after the parsed tree are ignored, matching JVM reader deserialization. Reserved/undispatched opcodes parse-reject via `'opcode-reserved'`
  * (mirroring the JVM `CheckValidOpCode` path), and corpus trees round-trip end-to-end. The six
  * opcodes the JVM parses (TrueLeaf, FalseLeaf, TaggedVariable, ModQ, PlusModQ, MinusModQ) are
  * read here as the JVM reads them (facts/ergoscript-wire.md, "The six opcodes the JVM parses").
@@ -232,12 +233,14 @@ function checkRootIsSigmaProp(body: Expr, treeVersion: number): void {
 const parsedByteLengths = new WeakMap<ParsedErgoTree, number>()
 
 /**
- * The length of `tree`'s bytes: the JVM's `ErgoTree.bytes.length` (sigma/ast/ErgoTree.scala:123-131). For a tree a
- * parse returned it is the span that parse consumed, as received: a size or a constant written with an over-long
- * VLQ counts at its written length, and a segregated tree's constants are part of it. For a tree built any other
- * way it is the length of its serialization.
+ * The length of `tree`'s bytes: the JVM's `ErgoTree.bytes.length` (sigma/ast/ErgoTree.scala:123-131).
+ * For an `UnparsedErgoTree` it is `tree.unparsedBytes.length`. For a parsed tree returned by a parse
+ * it is the span that parse consumed, as received: a size or a constant written with an over-long
+ * VLQ counts at its written length, and a segregated tree's constants are part of it. For a parsed
+ * tree built any other way it is the length of its serialization.
  */
-export function treeByteLength(tree: ParsedErgoTree): number {
+export function treeByteLength(tree: ErgoTree): number {
+  if (isUnparsedTree(tree)) return tree.unparsedBytes.length
   return parsedByteLengths.get(tree) ?? serializeTree(tree).length
 }
 
@@ -252,6 +255,13 @@ export interface ParseTreeOptions {
    * option is optional. See "The tree-version check" in `facts/ergoscript-wire.md`.
    */
   activatedVersion?: number
+  /**
+   * Tolerate bytes after the parsed tree (matching JVM `ErgoTreeSerializer.deserializeErgoTree`
+   * on a reader, `ErgoTreeSerializer.scala:141-214`). Defaults to `false`, which rejects any byte
+   * after an unsized tree and any byte beyond a size-flagged tree's declared span with
+   * `ErgoTreeParseError('trailing-bytes')`.
+   */
+  allowTrailingBytes?: boolean
 }
 
 /**
@@ -400,9 +410,10 @@ export function parseErgoTreeBytes(
  * whatever {@link parseTreeFromReader} throws.
  *
  * Thin wrapper over {@link parseTreeFromReader}: this entry point adds the
- * empty/size-cap envelope check and rejects bytes left after the tree, except those that
- * lie within a size-flagged tree's declared span. Callers operating on a shared reader
- * (e.g. `parseSValue(SBox)`) use {@link parseErgoTreeBytes} instead.
+ * empty/size-cap envelope check and, unless `opts.allowTrailingBytes` is `true`,
+ * rejects bytes left after an unsized tree or beyond a size-flagged tree's declared
+ * span. Callers operating on a shared reader (e.g. `parseSValue(SBox)`) use
+ * {@link parseErgoTreeBytes} instead.
  */
 export function parseTree(bytes: Uint8Array, opts: ParseTreeOptions = {}): ErgoTree {
   if (bytes.length === 0) {
@@ -417,7 +428,11 @@ export function parseTree(bytes: Uint8Array, opts: ParseTreeOptions = {}): ErgoT
   const outer = new ByteReader(bytes)
   outer.activatedVersion = opts.activatedVersion
   const tree = parseTreeFromReader(outer, opts, new Map())
-  if (!outer.isExhausted && !(tree.header.hasSize && bytes.length <= declaredSpanEnd(bytes, opts.activatedVersion))) {
+  if (
+    !opts.allowTrailingBytes &&
+    !outer.isExhausted &&
+    !(tree.header.hasSize && bytes.length <= declaredSpanEnd(bytes, opts.activatedVersion))
+  ) {
     throw new ErgoTreeParseError(`${outer.remaining} trailing bytes after ErgoTree envelope`, 'trailing-bytes')
   }
   return tree

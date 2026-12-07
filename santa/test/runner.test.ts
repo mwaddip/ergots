@@ -297,4 +297,110 @@ describe('runVector — outcome taxonomy (runner-contract §3)', () => {
       error: null,
     })
   })
+
+  it('accepts trailing bytes after a sized tree and gives SELF its exact node-form span', () => {
+    // Self.node_form_tree_span trailing-05-propbytes-accept#7: u-tree (15 bytes) + trailing 05.
+    const propBytes = runEntry('santa-eval/v2', {
+      name: 'trailing-05-propbytes-accept#7',
+      tree_bytes_hex: '0b0d9593b1600104020402c2a7c2a705',
+      input: { kind: 'Int', value: 0 },
+      version: { activated: 3, ergoTree: 3 },
+    })
+    expect(propBytes.error).toBeNull()
+    expect(propBytes.cost).toBe(57)
+    expect((propBytes.value as { items: { value: number }[] }).items).toHaveLength(15)
+
+    // Self.node_form_tree_span trailing-w-propbytes-accept#8: writable w-tree (12 bytes) + trailing 05.
+    const wPropBytes = runEntry('santa-eval/v2', {
+      name: 'trailing-w-propbytes-accept#8',
+      tree_bytes_hex: '0b0a959304020402c2a7c2a705',
+      input: { kind: 'Int', value: 0 },
+      version: { activated: 3, ergoTree: 3 },
+    })
+    expect(wPropBytes.error).toBeNull()
+    expect(wPropBytes.cost).toBe(43)
+    expect((wPropBytes.value as { items: { value: number }[] }).items).toHaveLength(12)
+
+    // Self.node_form_tree_v4 trailing-05-r4def-accept#22: v4 selfRegisters preserved with trailing 05.
+    const r4Def = runEntry('santa-eval/v4', {
+      name: 'trailing-05-r4def-accept#22',
+      tree_bytes_hex: '0b139593b1600104020402e6c6a70404e6c6a7040405',
+      input: { kind: 'Int', value: 0 },
+      selfRegisters: { '4': { kind: 'Int', value: 1 } },
+      version: { activated: 3, ergoTree: 3 },
+    })
+    expect(r4Def).toEqual({ value: { kind: 'Boolean', value: true }, cost: 107, error: null })
+  })
+
+  it('keeps the declared degrade span on size-lies-short-bytes without panicking on unwritable 1-tuple', () => {
+    // Self.node_form_tree_span size-lies-short-bytes-accept#10: 15-byte u-tree with declared size 12 -> 14-byte span.
+    const shortSpan = runEntry('santa-eval/v2', {
+      name: 'size-lies-short-bytes-accept#10',
+      tree_bytes_hex: '0b0c9593b1600104020402c3a7c3a7',
+      input: { kind: 'Int', value: 0 },
+      version: { activated: 3, ergoTree: 3 },
+    })
+    expect(shortSpan.error).toBeNull()
+    expect(shortSpan.cost).toBe(59)
+    // Box bytes: value(3) + 14-byte tree span + creationHeight(1) + tokens(1) + regs(1) + txId(32) + index(1) = 53 bytes.
+    const items = (shortSpan.value as { items: { value: number }[] }).items
+    expect(items).toHaveLength(53)
+    expect(items.slice(3, 17).map((b) => b.value & 0xff)).toEqual([
+      0x0b, 0x0c, 0x95, 0x93, 0xb1, 0x60, 0x01, 0x04, 0x02, 0x04, 0x02, 0xc3, 0xa7, 0xc3,
+    ])
+  })
+
+  it('falls back to the consumed parsed span on unsized+trailing, SigmaProp+trailing, size-lies-long, and ExprTpeError roots', () => {
+    // Unsized non-SigmaProp (`SELF.propositionBytes`, 00 c2 a7) + trailing byte 05 -> SELF keeps 3-byte span.
+    const unsizedTrailing = runEntry('santa-eval/v2', {
+      name: 'unsized-trailing-propbytes',
+      tree_bytes_hex: '00c2a705',
+      input: { kind: 'Int', value: 0 },
+      version: { activated: 3, ergoTree: 0 },
+    })
+    expect(unsizedTrailing.error).toBeNull()
+    expect((unsizedTrailing.value as { items: { value: number }[] }).items.map((b) => b.value & 0xff))
+      .toEqual([0x00, 0xc2, 0xa7])
+
+    // SigmaProp root (`sigmaProp(SELF.propositionBytes.size == 9)`, 9 bytes) + trailing byte 05:
+    // parseErgoTreeBytes returns ParsedErgoTree (not degraded), so the fallback strips trailing 05
+    // and SELF.propositionBytes has length 9 (TrueProp 'd3', whereas 10 bytes would yield 'd2').
+    const sigmaTrailing = runEntry('santa-eval/v2', {
+      name: 'sigmaprop-trailing',
+      tree_bytes_hex: '0b07d193b1c2a7041205',
+      input: { kind: 'Int', value: 0 },
+      version: { activated: 3, ergoTree: 3 },
+    })
+    expect(sigmaTrailing.error).toBeNull()
+    expect(sigmaTrailing.value).toEqual({ kind: 'SigmaProp', raw_hex: 'd3' })
+
+    // size-lies-long-writable-accept#11 (0b 06 9a 04 02 04 02): body-size-overflow falls back cleanly to parsed tree.
+    const sizeLiesLong = runEntry('santa-eval/v2', {
+      name: 'size-lies-long-writable-accept#11',
+      tree_bytes_hex: '0b069a04020402',
+      input: { kind: 'Int', value: 0 },
+      version: { activated: 3, ergoTree: 3 },
+    })
+    expect(sizeLiesLong).toEqual({ value: { kind: 'Int', value: 2 }, cost: 25, error: null })
+
+    // size-lies-long + trailing byte (declared size 9 needs 11 bytes, only 8 present): body-size-overflow falls back to parsed span.
+    const sizeLongTrailing = runEntry('santa-eval/v2', {
+      name: 'size-lies-long-trailing',
+      tree_bytes_hex: '0b099a0402040205',
+      input: { kind: 'Int', value: 0 },
+      version: { activated: 3, ergoTree: 3 },
+    })
+    expect(sizeLongTrailing).toEqual({ value: { kind: 'Int', value: 2 }, cost: 25, error: null })
+
+    // Root whose exprTpe throws ExprTpeError under rule 1001 (Filter over Int, SelfTreeFormTest):
+    // selfTreeBytesFor catches ExprTpeError via isWireCodecError and falls back to the parsed span,
+    // so evaluation rejects cleanly as 'errored' instead of panicking during SELF construction.
+    const exprTpeRoot = runEntry('santa-eval/v2', {
+      name: 'expr-tpe-error-filter-root',
+      tree_bytes_hex: '0b08b5040ad90102047f',
+      input: { kind: 'Int', value: 0 },
+      version: { activated: 3, ergoTree: 3 },
+    })
+    expect(exprTpeRoot).toEqual({ value: null, cost: null, error: 'errored' })
+  })
 })
