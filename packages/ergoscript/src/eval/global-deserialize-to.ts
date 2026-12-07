@@ -29,13 +29,17 @@ import { knownActivatedVersion } from './_activated-version'
 import { collByteToUint8Array } from './_byte-coll'
 import { assertRuntimeType } from './_coll'
 import { EvalError, type EvalContext } from './eval-context'
-import type { SType, SValue } from '../mir/types'
+import type { Env } from './env'
+import { exprTpe } from '../mir/expr-tpe'
+import { ExprTpeError } from '../mir/expr-tpe-error'
+import type { MethodCall, SType, SValue } from '../mir/types'
 
 export function evalGlobalDeserializeTo(
   obj: SValue,
   args: SValue[],
   ctx: EvalContext,
   explicitTypeArgs: Record<string, SType>,
+  extra?: { mc: MethodCall; env: Env },
 ): SValue {
   // Defensive guards: check arity before attempting bytes extraction.
   if (obj.kind !== 'Global') {
@@ -56,9 +60,20 @@ export function evalGlobalDeserializeTo(
     throw new EvalError('Global.deserializeTo expects Coll[Byte]', 'predef-input-not-byte-array')
   }
 
-  const tpe = explicitTypeArgs['T']
-  if (!tpe) {
+  const explicitT = explicitTypeArgs['T']
+  if (!explicitT) {
     throw new EvalError('SGlobal.deserializeTo requires explicit type arg T', 'global-deserialize-failed')
+  }
+  // JVM deserializeTo_eval reads `mc.tpe` (post-second-substitution, methods.scala:1950-1951,
+  // values.scala:1355-1357): e.g. Global.deserializeTo[SFunc([Int], Int, [T])] strips T from
+  // root SFunc.tpeParams so stypeToRType passes and addPerItemCost runs before DataSerializer rejects.
+  let tpe: SType = explicitT
+  if (extra !== undefined) {
+    try {
+      tpe = exprTpe(extra.mc, ctx.treeVersion ?? 0)
+    } catch (err) {
+      if (!(err instanceof ExprTpeError)) throw err
+    }
   }
   assertRuntimeType(tpe)
   ctx.addPerItemCost(100, 32, 32, arg.items.length)

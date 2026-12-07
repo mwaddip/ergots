@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { parseNodeHeader } from '@ergots/nipopow'
+import { blake2b256, serializeHeader, serializeHeaderWithoutPow } from '@ergots/scorex'
+import { bytesToHex, hexToBytes } from '../src/hex'
 import { runNipopowEntry, runNipopowVector } from '../src/runner'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -66,5 +69,41 @@ describe('santa-nipopow/v1 adapter: outcome classification', () => {
 
   it('an unknown kind is `not-implemented`', () => {
     expect(runNipopowEntry({ name: 'v', kind: 'nipopow_verify' }, headers)).toStrictEqual({ error: 'not-implemented' })
+  })
+
+  it('normalizes zero-tag infinity padding in chain headers to the canonical node ID', () => {
+    // Take genesis header, set minerPk to canonical infinity (33 zero bytes) and also build a
+    // non-canonical zero-tag twin with 0xaa payload bytes after the leading 0x00 tag.
+    const base = parseNodeHeader(hexToBytes(headers[0].headerHex))
+    const canonicalInf = {
+      ...base,
+      autolykosSolution: { ...base.autolykosSolution, minerPk: new Uint8Array(33) },
+    }
+    const canonicalBytes = serializeHeader(canonicalInf, { format: 'node' })
+    const pkOffset = serializeHeaderWithoutPow(canonicalInf).length
+    expect(canonicalBytes[pkOffset]).toBe(0x00)
+    const paddedBytes = new Uint8Array(canonicalBytes)
+    paddedBytes.fill(0xaa, pkOffset + 1, pkOffset + 33)
+
+    const canonRes = runNipopowEntry({ name: 'i', kind: 'nipopow_interlinks' }, [{ headerHex: bytesToHex(canonicalBytes) }])
+    const paddedRes = runNipopowEntry({ name: 'i', kind: 'nipopow_interlinks' }, [{ headerHex: bytesToHex(paddedBytes) }])
+    const expectedId = bytesToHex(blake2b256(canonicalBytes))
+    expect(canonRes).toStrictEqual({ interlinks: [[expectedId]], error: null })
+    expect(paddedRes).toStrictEqual(canonRes)
+  })
+
+  it('rejects a malformed header curve point as `errored` (not `panicked`)', () => {
+    const base = parseNodeHeader(hexToBytes(headers[0].headerHex))
+    const raw = serializeHeader(base, { format: 'node' })
+    const pkOffset = serializeHeaderWithoutPow(base).length
+    raw[pkOffset] = 0x05 // invalid compressed point tag
+    expect(runNipopowEntry({ name: 'i', kind: 'nipopow_interlinks' }, [{ headerHex: bytesToHex(raw) }]))
+      .toStrictEqual({ interlinks: null, error: 'errored' })
+  })
+
+  it('ignores trailing bytes after a chain header (matching ErgoSerializer.parseBytes)', () => {
+    const withTrailing = [{ headerHex: headers[0].headerHex + '00' }]
+    expect(runNipopowEntry({ name: 'i', kind: 'nipopow_interlinks' }, withTrailing))
+      .toStrictEqual({ interlinks: [doc.chain[0].interlinks], error: null })
   })
 })

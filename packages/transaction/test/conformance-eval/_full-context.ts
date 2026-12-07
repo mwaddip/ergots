@@ -24,7 +24,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ByteReader, ByteWriter, parseHeader, ReaderError, type Header } from '@ergots/scorex'
+import { ByteReader, ByteWriter, headerBytesOf, parseHeader, ReaderError, type Header } from '@ergots/scorex'
+import { decodeNodeHeaderPoint } from '../validate/_santa-tx'
 import {
   parseTree,
   evaluateWith,
@@ -424,11 +425,11 @@ export function svalueToSantaJson(v: SValue): unknown {
       serializeSigmaBoolean(v.value, w)
       return { kind: 'SigmaProp', raw_hex: bytesToHex(w.toBytes()) }
     }
+    case 'Header':
+      return { kind: 'Header', bytes_hex: bytesToHex(headerBytesOf(v.value)) }
     case 'AvlTree':
-    case 'Box':
-    case 'Header': {
-      const tag: SType['tag'] =
-        v.kind === 'AvlTree' ? 'SAvlTree' : v.kind === 'Box' ? 'SBox' : 'SHeader'
+    case 'Box': {
+      const tag: SType['tag'] = v.kind === 'AvlTree' ? 'SAvlTree' : 'SBox'
       const w = new ByteWriter()
       serializeSValue({ tag } as SType, v, 3, w)
       return { kind: v.kind, bytes_hex: bytesToHex(w.toBytes()) }
@@ -524,9 +525,9 @@ function buildFullContextOpts(
       throw new Error(`context.headers[${i}] bad hex`)
     }
     try {
-      return parseHeader(new ByteReader(bytes))
+      return parseHeader(new ByteReader(bytes), { validatePoint: decodeNodeHeaderPoint })
     } catch (err) {
-      if (err instanceof ReaderError) {
+      if (err instanceof ReaderError || err instanceof Error) {
         throw new FullCtxRefused(`context.headers[${i}]: ${err.message}`, { cause: err })
       }
       throw err

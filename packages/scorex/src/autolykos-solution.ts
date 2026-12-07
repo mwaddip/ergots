@@ -34,11 +34,36 @@ const NONCE_LEN = 8;
  */
 export type ValidatePointFn = (bytes: Uint8Array, field: 'minerPk' | 'powOnetimePk') => Uint8Array;
 
+/**
+ * Wire encoding basis for v1 Autolykos `powDistance`:
+ *   - `'sigma'` (default): `sigma-state` `ErgoHeader.sigmaSerializer`
+ *     (`ErgoHeader.scala:67,77`, `sigma.crypto.BigIntegers.scala:110-118`) -
+ *     enforces signed-256 `d < 2^255` on parse and writes `d = 0n` as `d_len = 0` (`00`).
+ *   - `'node'`: `ergo-core` `AutolykosV1SolutionSerializer`
+ *     (`AutolykosSolution.scala:7,69,82-83`, `org.bouncycastle.util.BigIntegers`
+ *     from `bcprov-jdk15to18 1.85.1`) - accepts any unsigned `d` up to 255 bytes on
+ *     parse and writes `d = 0n` as `d_len = 1, [0x00]` (`01 00`).
+ */
+export type HeaderWireFormat = 'sigma' | 'node';
+
+export interface AutolykosSolutionParseOptions {
+  validatePoint?: ValidatePointFn;
+  format?: HeaderWireFormat;
+}
+
+export interface AutolykosSolutionSerializeOptions {
+  format?: HeaderWireFormat;
+}
+
 export function parseAutolykosSolution(
   reader: ByteReader,
   version: number,
-  validatePoint?: ValidatePointFn,
+  validatePointOrOpts?: ValidatePointFn | AutolykosSolutionParseOptions,
 ): AutolykosSolution {
+  const validatePoint =
+    typeof validatePointOrOpts === 'function' ? validatePointOrOpts : validatePointOrOpts?.validatePoint;
+  const format: HeaderWireFormat =
+    typeof validatePointOrOpts === 'function' ? 'sigma' : (validatePointOrOpts?.format ?? 'sigma');
   const minerPkBytes = readFixed(reader, EC_POINT_LEN, 'minerPk');
   const minerPk = validatePoint ? validatePoint(minerPkBytes, 'minerPk') : minerPkBytes;
   if (version === 1) {
@@ -56,10 +81,10 @@ export function parseAutolykosSolution(
     for (const b of dBytes) {
       powDistance = (powDistance << 8n) | BigInt(b);
     }
-    // JVM BigIntegers.fromUnsignedByteArray(d).toSignedBigIntValueExact
-    // (ErgoHeader.scala:77): fitsIn256Bits = bitLength <= 255, i.e. d < 2^255
-    // for a non-negative value (Extensions.scala:199-223).
-    if (powDistance >= (1n << 255n)) {
+    // sigma-state BigIntegers.fromUnsignedByteArray(d).toSignedBigIntValueExact
+    // (ErgoHeader.scala:77) requires bitLength <= 255 (d < 2^255); ergo-core's
+    // AutolykosV1SolutionSerializer (AutolykosSolution.scala:83) imposes no parse bound.
+    if (format === 'sigma' && powDistance >= (1n << 255n)) {
       throw new ReaderError(`powDistance exceeds 256-bit signed range (JVM fitsIn256Bits)`, 'value-out-of-range');
     }
     return { minerPk, powOnetimePk, nonce, powDistance };
@@ -70,7 +95,12 @@ export function parseAutolykosSolution(
   }
 }
 
-export function serializeAutolykosSolution(s: AutolykosSolution, version: number): Uint8Array {
+export function serializeAutolykosSolution(
+  s: AutolykosSolution,
+  version: number,
+  opts: AutolykosSolutionSerializeOptions = {},
+): Uint8Array {
+  const format: HeaderWireFormat = opts.format ?? 'sigma';
   const w = new ByteWriter();
   writeFixed(w, s.minerPk, EC_POINT_LEN, 'minerPk');
   if (version === 1) {
@@ -82,13 +112,19 @@ export function serializeAutolykosSolution(s: AutolykosSolution, version: number
     }
     writeFixed(w, s.powOnetimePk, EC_POINT_LEN, 'powOnetimePk');
     writeFixed(w, s.nonce, NONCE_LEN, 'nonce');
-    // Encode powDistance as big-endian bytes, minimal length.
-    // sigma-rust mirrors num-bigint's BigUint::to_bytes_be() which returns
-    // [0] for 0 (NOT empty). So d=0n must emit d_len=1, d_bytes=[0x00].
-    // Reference: ergo-chain-types/src/header.rs AutolykosSolution::serialize_bytes(v1)
+    // Encode powDistance as big-endian unsigned bytes, minimal length.
+    // sigma-state (ErgoHeader.scala:67 -> sigma.crypto.BigIntegers.scala:110-118)
+    // strips the sole 0x00 byte for ZERO and emits d_len = 0 (empty d_bytes).
+    // ergo-core (AutolykosSolution.scala:7,69 -> org.bouncycastle.util.BigIntegers
+    // in bcprov-jdk15to18 1.85.1) checks `bytes[0] == 0 && bytes.length != 1`,
+    // preserving [0x00] and emitting d_len = 1, [0x00].
     if (s.powDistance === 0n) {
-      w.writeU8(1);
-      w.writeU8(0);
+      if (format === 'node') {
+        w.writeU8(1);
+        w.writeU8(0);
+      } else {
+        w.writeU8(0);
+      }
     } else {
       // Encode BigInt as big-endian bytes, minimal length
       let d = s.powDistance;

@@ -1,4 +1,4 @@
-import { deriveHeaderId, parseHeader, type ByteReader, type Header } from '@ergots/scorex';
+import { ByteReader, deriveHeaderId, parseHeader, ReaderError, type Header } from '@ergots/scorex';
 import { ProofParseError } from './errors.ts';
 
 const FIELD_PRIME = (1n << 256n) - (1n << 32n) - 977n;
@@ -48,7 +48,42 @@ function decodePoint(bytes: Uint8Array, field: 'minerPk' | 'powOnetimePk'): Uint
  * BytesSerializable.scala:12).
  */
 export function parseProofHeader(reader: ByteReader): Header {
-  const header = parseHeader(reader, { validatePoint: decodePoint });
-  header.id = deriveHeaderId(header);
+  const header = parseHeader(reader, { validatePoint: decodePoint, format: 'node' });
+  header.id = deriveHeaderId(header, { format: 'node' });
+  return header;
+}
+
+/**
+ * Parse one Ergo node header from a `ByteReader` using `format: 'node'`,
+ * curve-point decoding/normalization (`decodePoint`), and canonical node ID
+ * derivation (`Header.scala:62`, `BytesSerializable.scala:12`). Leaves any
+ * trailing bytes unread in `reader` (matching `ErgoSerializer.parseBytes`,
+ * `ErgoSerializer.scala:27-30`) and wraps `ReaderError` as `ProofParseError`.
+ */
+export function parseNodeHeaderFromReader(reader: ByteReader): Header {
+  try {
+    return parseProofHeader(reader);
+  } catch (e) {
+    if (e instanceof ProofParseError) throw e;
+    if (e instanceof ReaderError) throw new ProofParseError(e.message, e.code);
+    throw e;
+  }
+}
+
+/**
+ * Parse a standalone Ergo node header from wire bytes using `format: 'node'`,
+ * curve-point decoding/normalization (`decodePoint`), and canonical node ID
+ * derivation (`Header.scala:62`, `BytesSerializable.scala:12`). Rejects
+ * undeclared trailing bytes and wraps `ReaderError` as `ProofParseError`.
+ */
+export function parseNodeHeader(bytes: Uint8Array): Header {
+  const reader = new ByteReader(bytes);
+  const header = parseNodeHeaderFromReader(reader);
+  if (!reader.isExhausted) {
+    throw new ProofParseError(
+      `header: ${reader.remaining} trailing bytes after end of header`,
+      'trailing-bytes',
+    );
+  }
   return header;
 }

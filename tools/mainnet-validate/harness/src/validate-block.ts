@@ -97,13 +97,48 @@ export interface WalkerState {
  */
 export const V2_ACTIVATION_HEIGHT_MAINNET = 417792;
 
+const SECP256K1_PRIME = (1n << 256n) - (1n << 32n) - 977n;
+const SECP256K1_SQRT_EXP = (SECP256K1_PRIME + 1n) / 4n;
+
+/**
+ * Decode and normalize a 33-byte secp256k1 header key (Ergo v6.0.8
+ * `AutolykosSolution.scala:78-84,102-105`; sigma-state v6.0.7
+ * `GroupElementSerializer.scala:20-41`): tag 0 normalizes to 33 zero bytes
+ * (canonical infinity); tags 2 and 3 must lie on `y^2 = x^3 + 7 (mod p)`.
+ */
+export function decodeNodeHeaderPoint(bytes: Uint8Array, field: 'minerPk' | 'powOnetimePk'): Uint8Array {
+    const tag = bytes[0];
+    if (tag === 0) return new Uint8Array(bytes.length);
+    if (tag !== 2 && tag !== 3) {
+        throw new Error(`${field}: invalid compressed point tag ${tag}`);
+    }
+    let x = 0n;
+    for (const byte of bytes.subarray(1)) {
+        x = (x << 8n) | BigInt(byte);
+    }
+    if (x >= SECP256K1_PRIME) {
+        throw new Error(`${field}: x coordinate is outside the secp256k1 field`);
+    }
+    const rhs = (x * x * x + 7n) % SECP256K1_PRIME;
+    let y = 1n;
+    let power = rhs;
+    for (let exp = SECP256K1_SQRT_EXP; exp > 0n; exp >>= 1n) {
+        if ((exp & 1n) === 1n) y = (y * power) % SECP256K1_PRIME;
+        power = (power * power) % SECP256K1_PRIME;
+    }
+    if ((y * y) % SECP256K1_PRIME !== rhs) {
+        throw new Error(`${field}: compressed point is outside the secp256k1 curve`);
+    }
+    return bytes;
+}
+
 /**
  * Header validation pass. Implements PLAN.md T8 in seven steps:
  *
  *   1. Parse the wire bytes into a `Header`.
- *   2. Assert `serializeHeader(parsed)` is byte-identical to the input
- *      bytes — protects against silent parse-then-mutate bugs that would
- *      otherwise pass step 4 (PoW verifies on `parsed`, not on the wire).
+ *   2. Assert `serializeHeader(parsed, { format: 'node' })` is byte-identical to
+ *      the input bytes - protects against silent parse-then-mutate bugs that
+ *      would otherwise pass step 4 (PoW verifies on `parsed`, not on the wire).
  *   3-4. PoW verification with V1-below-activation skip semantics:
  *        - V1 header at height < activation → catch `AutolykosV1NotSupportedError`,
  *          accept structurally (no PoW verify). Mirrors sigma-rust + the
@@ -128,10 +163,13 @@ export const V2_ACTIVATION_HEIGHT_MAINNET = 417792;
  * at the last-successful block.
  */
 export function validateHeader(bundle: BlockBundle, state: WalkerState): void {
-    // Step 1: parse the wire bytes
+    // Step 1: parse the wire bytes under the Ergo node HeaderSerializer format
     let header: Header;
     try {
-        header = parseHeader(new ByteReader(bundle.headerBytes));
+        header = parseHeader(new ByteReader(bundle.headerBytes), {
+            format: 'node',
+            validatePoint: decodeNodeHeaderPoint,
+        });
     } catch (err) {
         // parseHeader throws ReaderError on malformed input; surface as a
         // header-phase harness error so the operator sees the structural
@@ -144,13 +182,13 @@ export function validateHeader(bundle: BlockBundle, state: WalkerState): void {
         );
     }
 
-    // Step 2: byte-equal round-trip
-    const reSerialized = serializeHeader(header);
+    // Step 2: byte-equal round-trip under the Ergo node HeaderSerializer format
+    const reSerialized = serializeHeader(header, { format: 'node' });
     if (!bytesEqual(reSerialized, bundle.headerBytes)) {
         throw new HarnessError(
             'header',
             'byte-roundtrip-mismatch',
-            `serializeHeader(parseHeader(bytes)) !== bytes at height ${bundle.height}`,
+            `serializeHeader(parseHeader(bytes, { format: 'node' }), { format: 'node' }) !== bytes at height ${bundle.height}`,
         );
     }
 

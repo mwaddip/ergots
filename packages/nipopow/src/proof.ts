@@ -233,9 +233,9 @@ export function serializeProof(p: NipopowProof): Uint8Array {
   // suffix_tail_length: VLQ u32
   writeVlqU32(w, p.suffixTail.length);
 
-  // suffix_tail entries: each preceded by VLQ u32 size prefix
+  // suffix_tail entries: each preceded by VLQ u32 size prefix (ergo-core node wire basis)
   for (const h of p.suffixTail) {
-    const hBytes = serializeHeader(h);
+    const hBytes = serializeHeader(h, { format: 'node' });
     writeVlqU32(w, hBytes.length);
     w.writeBytes(hBytes);
   }

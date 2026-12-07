@@ -14,7 +14,7 @@ Authoritative wire-format reference: sigma-rust `ergo-lib/src/chain/transaction.
 4. `serializeTransaction(tx)` — serialize an `ErgoLikeTransaction` to wire bytes; rejects out-of-bound io-counts.
 5. `signingMessage(tx)` — the Fiat–Shamir pre-image: the transaction envelope with every input's proof replaced by an empty proof (VLQ-length-0; extension and all other fields unchanged).
 6. `transactionId(tx)` — `blake2b256(signingMessage(tx))`, the 32-byte transaction identifier.
-7. `TxParseError` — the only parse error class; 5-variant `code` union documenting each rejection cause. `parseTransaction` ignores bytes after a structurally complete transaction, as the JVM's `parseBytes` does (ergo `avldb/.../ErgoSerializer.scala:27-30`), so there is no `'trailing-bytes'` code: a transaction followed by other bytes parses.
+7. `TxParseError` - the only parse error class; typed `code` union documenting each rejection cause. `parseTransaction` ignores bytes after a structurally complete transaction, as the JVM's `parseBytes` does (ergo `avldb/.../ErgoSerializer.scala:27-30`), so there is no `'trailing-bytes'` code: a transaction followed by other bytes parses.
 8. Data model types: `ErgoLikeTransaction`, `Input`, `SpendingProof`, `DataInput`, `ErgoBoxCandidate`, `VersionContext`, `BlockTransactions`.
 9. Validation entry points: `validateStateless`, `validateStateful`, `buildInputContext`, `TxValidationError`, and protocol parameter defaults (`DEFAULT_PARAMETERS`).
 10. Browser-runnable: pure TypeScript over `Uint8Array`, ESM only.
@@ -63,6 +63,7 @@ type TxParseErrorCode =
   | 'token-table-index-out-of-range'
   | 'count-out-of-range'
   | 'extension-id-out-of-range'
+  | 'extension-unsupported-expr'
   | 'extension-v6-type'
   | 'output-tree-not-reencodable'
 ```
@@ -232,6 +233,7 @@ export type TxParseErrorCode =
   | 'token-table-index-out-of-range'
   | 'count-out-of-range'
   | 'extension-id-out-of-range'
+  | 'extension-unsupported-expr'
   | 'extension-v6-type'
   | 'output-tree-not-reencodable';
 ```
@@ -355,17 +357,21 @@ const DEFAULT_PARAMETERS: Omit<ChainParameters, 'blockVersion'>;  // the seven e
 
 **Postcondition (success):** Returns `undefined`. The transaction passes the stateless rule set.
 
-**Confirmed rule set** (mirrors sigma-rust `ErgoTransaction::validate_stateless`, `ergo_transaction.rs:99-116`):
+**Confirmed rule set** (mirrors JVM `ErgoTransaction.validateStateless`, `ErgoTransaction.scala:91-101`, rules 100-107):
 
-1. **`inputs-empty`** — `tx.inputs.length === 0`.
-2. **`outputs-empty`** — `tx.outputCandidates.length === 0`.
-3. **`output-sum-overflow`** — cumulative output value sum exceeds `i64::MAX` (`2^63 − 1`). Checked during summation; `location.outputIndex` is the index where the sum first overflowed.
-4. **`duplicate-input`** — two or more inputs share the same `boxId` (checked as hex string in insertion order). `location.inputIndex` is the second occurrence.
+1. **`inputs-empty`** - `tx.inputs.length === 0`.
+2. **`outputs-empty`** - `tx.outputCandidates.length === 0`.
+3. **`inputs-too-many`** - `tx.inputs.length > 0x7fff`.
+4. **`data-inputs-too-many`** - `tx.dataInputs.length > 0x7fff`.
+5. **`outputs-too-many`** - `tx.outputCandidates.length > 0x7fff`.
+6. **`output-value-negative`** - an output candidate carries a negative value (`location.outputIndex` present).
+7. **`output-sum-overflow`** - an output value or the cumulative output value sum exceeds `i64::MAX` (`2^63 - 1`); `location.outputIndex` is the index where overflow occurred.
+8. **`duplicate-input`** - two or more inputs share the same `boxId` (checked as hex string in insertion order); `location.inputIndex` is the second occurrence.
 
 **NOT stateless** (counter-intuitive inclusions left out deliberately):
-- `output value > 0` — the BoxValue newtype + dust rule are stateful (require `minValuePerByte` × boxSize).
-- `creationHeight` range — stateful (`verify_output`).
-- Transaction byte-size — sigma-rust has no such rule at the stateless layer.
+- dust floor (`minValuePerByte` * boxSize) - stateful (`checkStructural`).
+- `creationHeight` range - stateful (`checkStructural`).
+- Transaction byte-size - not checked at the stateless layer.
 
 **Throws:** `TxValidationError` with one of the codes above.
 
@@ -373,7 +379,7 @@ const DEFAULT_PARAMETERS: Omit<ChainParameters, 'blockVersion'>;  // the seven e
 
 **Precondition:** `tx` is an `ErgoLikeTransaction`. `deps.inputBoxes` is ordered to match `tx.inputs` (same length, same order). `deps.dataInputBoxes` is ordered to match `tx.dataInputs`. `deps.stateContext.preHeader` represents the block being validated or predicted.
 
-The caller supplies the exact newest-first sequence visible as `CONTEXT.headers`. For a confirmed block, the caller drops the block's own header from the node's window of up to ten. For an upcoming block, the caller supplies up to nine headers starting at the current tip. These are the JVM's two producers (ergo 6.0.8 `Constants.scala:40`, `ErgoStateContext.scala:89-93,125-145,152-172,252`). Both supply only the available headers, including an empty list for the first block (`ErgoStateContext.scala:378-380`, `ErgoHistoryUtils.scala:24-25,35`, `ErgoLikeContext.scala:85-89` at sigma-state 6.0.7).
+The caller supplies the exact newest-first sequence visible as `CONTEXT.headers`. For a confirmed block, the caller drops the block's own header from the node's window of up to ten. For an upcoming block, the caller supplies up to nine headers starting at the current tip. Each preceding node header must be projected through `Header.toSigma` (`Header.scala:162-179`: fresh header without retained input bytes, empty `unparsedBytes`, and `id = deriveHeaderId(header, { format: 'sigma' })`), while `preHeader.parentId` carries the current block's node `parentId` (`deriveHeaderId(parentNodeHeader, { format: 'node' })`, or 32 zero bytes when `headers` is empty); for a v1 predecessor header with `powDistance = 0n`, the node ID (over `01 00`) and sigma ID (over `00`) differ and trigger `'preheader-parent-id-mismatch'` (`ErgoLikeContext.scala:86-89`). These are the JVM's two producers (ergo 6.0.8 `Constants.scala:40`, `ErgoStateContext.scala:89-93,125-145,152-172,252`). Both supply only the available headers, including an empty list for the first block (`ErgoStateContext.scala:378-380`, `ErgoHistoryUtils.scala:24-25,35`, `ErgoLikeContext.scala:85-89` at sigma-state 6.0.7).
 
 The evaluator receives the supplied sequence in order, as in JVM `ErgoContext.scala:17-19` and `ErgoLikeContext.scala:169-171`. It uses the newest header's state root for `CONTEXT.lastBlockUtxoRootHash` or the supplied `genesisStateDigest` when the sequence is empty (ergo 6.0.8 `ErgoStateContext.scala:97-101` and `ErgoInterpreter.scala:103-106`).
 
@@ -385,9 +391,9 @@ The evaluator receives the supplied sequence in order, as in JVM `ErgoContext.sc
 
 1. **`input-box-count-mismatch`** — `deps.inputBoxes.length ≠ tx.inputs.length`.
 2. **`input-box-id-mismatch`** — the box's id, over its bytes as received (`boxIdOf(box)`, see "Box id computation"), does not match `tx.inputs[i].boxId`. `location.inputIndex` + `location.boxId` present.
-3. **`data-input-box-mismatch`** — count or id mismatch for data-input boxes (the id on the same basis, `boxIdOf`).
-4. **`input-sum-overflow`** — cumulative input value sum exceeds `i64::MAX`.
-5. **`value-not-conserved`** — `Σ input values ≠ Σ output values` (strict; Ergo has no fee field — fee is a convention in the output values).
+3. **`data-input-box-mismatch`** - count or id mismatch for data-input boxes (the id on the same basis, `boxIdOf`), followed from height 1,885,000 by **`duplicate-data-inputs`** (rule 110 `txDataInputsUnique`, `ErgoTransaction.scala:430-435,519`: at most one duplicate pair of data inputs).
+4. **`input-sum-overflow`** - cumulative input value sum exceeds `i64::MAX`.
+5. **`value-not-conserved`** - sum of input values != sum of output values (strict; Ergo has no fee field), followed from height 1,885,000 by **`duplicate-rent-output-index`** (rule 125 `txRentDistinctOutputs`, `ErgoTransaction.scala:447-476`: context-extension var 127 values across inputs must be pairwise distinct).
 6. Per-output well-formedness (`verify_output` in sigma-rust; ergo-core `ErgoTransaction.scala:171-176`), checked in output-index order. `boxSize` is the length of the output box's serialization — the candidate with its txId and index — which writes the tree re-encoded, as the JVM's `out.bytes` does for an output constructed from its candidate (`ErgoLikeTransaction.scala:46-47`; `BoxUtils.scala:41`):
    - **`output-below-min-value`** — `output.value < boxSize × minValuePerByte`. `location.outputIndex` present.
    - **`creation-height-in-future`** — `(creationHeight | 0) > (blockHeight | 0)` (signed i32 compare, matching sigma-rust). `location.outputIndex` present.
@@ -404,6 +410,13 @@ The evaluator receives the supplied sequence in order, as in JVM `ErgoContext.sc
 ### 2. Init cost (charged before any per-input loop)
 
 `deps.accumulatedCost` (default `0`) + `INTERPRETER_INIT_COST` (10,000 block units) + per-input/data-input/output cost + token-access cost (all block units) seeds the cumulative block-cost accumulator `runningBlock` (`ErgoTransaction.scala:394-400`). If `accumulatedCost + initBlock` exceeds `maxBlockCost`, throws `TxValidationError('cost-limit-exceeded')`.
+
+### 2a. Context header linkage (checked before the per-input loop)
+
+Mirrors `ErgoTransaction.verifyInput` (`ErgoTransaction.scala:133`) constructing `ErgoContext` / `ErgoLikeContext` (`ErgoLikeContext.scala:86-89`) before `verifier.verify` (so this check runs before both the storage-rent branch and `checkSoftForkCondition`):
+
+- **`invalid-header-chain`** - adjacent script headers must satisfy `headers[i - 1].parentId === headers[i].id`.
+- **`preheader-parent-id-mismatch`** - when `headers` is non-empty, `headers[0].id` must equal `preHeader.parentId`.
 
 ### 3 — Per-input verify loop (in input-index order)
 
@@ -457,34 +470,43 @@ interface TxValidationLocation {
   cause?: unknown;        // the underlying error for 'output-not-serializable'
 }
 type TxValidationErrorCode =
-  // stateless
+  // stateless (ErgoTransaction.scala:91-101, rules 100-107)
   | 'inputs-empty'
   | 'outputs-empty'
+  | 'inputs-too-many'
+  | 'data-inputs-too-many'
+  | 'outputs-too-many'
+  | 'output-value-negative'    // location.outputIndex
   | 'duplicate-input'          // location.inputIndex = second occurrence
   | 'output-sum-overflow'      // location.outputIndex = index where sum first overflowed
-  // stateful structural
+  // stateful structural (ErgoTransaction.scala:402-451 + verifyOutput)
   | 'input-box-count-mismatch'
   | 'input-box-id-mismatch'    // location.inputIndex + location.boxId
   | 'data-input-box-mismatch'  // location.inputIndex when id mismatch
+  | 'duplicate-data-inputs'    // rule 110 (from height 1,885,000)
+  | 'duplicate-rent-output-index' // rule 125 (from height 1,885,000)
   | 'input-sum-overflow'
   | 'value-not-conserved'
   | 'output-below-min-value'   // location.outputIndex
   | 'creation-height-in-future'      // location.outputIndex
   | 'creation-height-below-max-input' // location.outputIndex (post-v3 only)
   | 'creation-height-negative'        // location.outputIndex (post-v1 only)
-  | 'output-not-serializable'  // location.outputIndex + location.cause; from serializeBoxAtTreeVersion(box, 1)
   | 'box-size-exceeded'        // location.outputIndex
   | 'script-size-exceeded'     // location.outputIndex
+  | 'output-not-serializable'  // location.outputIndex + location.cause; from serializeBoxAtTreeVersion(box, 1)
   | 'token-not-conserved'
   | 'invalid-minted-token'
   | 'token-amount-invalid'
+  // context header linkage (ErgoLikeContext.scala:86-89; checked before per-input verify, ErgoTransaction.scala:133)
+  | 'invalid-header-chain'
+  | 'preheader-parent-id-mismatch'
   // per-input verify (see Unwrapped errors for mid-reduction EvalError)
   | 'non-sigmaprop-result'     // location.inputIndex + location.boxId
   | 'script-reduced-false'     // location.inputIndex + location.boxId; also a false storage-rent verdict
   | 'cost-limit-exceeded';     // TxValidationError for accumulatedCost+initCost or post-input block-cost overrun (see below)
 ```
 
-**Total: 22 `TxValidationErrorCode` codes**, a union distinct from the 5 `TxParseErrorCode` codes: 27 in the package's error surface.
+These codes are distinct from the `TxParseErrorCode` codes.
 
 ## Unwrapped errors contract
 

@@ -110,8 +110,8 @@ export function parsePoPowHeader(reader: ByteReader): PoPowHeader {
 export function serializePoPowHeader(p: PoPowHeader): Uint8Array {
   const w = new ByteWriter();
 
-  // Header: VLQ size prefix + serialized bytes
-  const headerBytes = serializeHeader(p.header);
+  // Header: VLQ size prefix + serialized bytes (ergo-core node wire basis)
+  const headerBytes = serializeHeader(p.header, { format: 'node' });
   writeVlqU32(w, headerBytes.length);
   w.writeBytes(headerBytes);
 

@@ -43,13 +43,16 @@ import { checkBuild } from '../wire/check-build'
 import { isJvmClassCast } from '../wire/jvm-exceptions'
 import {
   exprTpe,
+  methodRangeTpe,
   recordArithUpcast,
   recordCallType,
   recordIndexUpcast,
+  recordMethodRange,
   recordRelationUpcast,
   recordedArithUpcast,
   recordedCallType,
   recordedIndexUpcast,
+  recordedMethodRange,
   recordedRelationUpcast,
 } from '../mir/expr-tpe'
 import { copyPreSubstType } from './_root-tpe'
@@ -315,6 +318,7 @@ function mapItems(xs: Expr[], fn: (child: Expr) => Expr): Expr[] {
  * API has none, and its type is read from its children as they were.
  */
 function keepCallType<C extends MethodCall | PropertyCall>(before: C, rebuilt: C, v: number): C {
+  recordMethodRange(rebuilt, recordedMethodRange(before) ?? methodRangeTpe(before, v))
   recordCallType(rebuilt, recordedCallType(before) ?? exprTpe(before, v))
   copyPreSubstType(before, rebuilt)
   return rebuilt

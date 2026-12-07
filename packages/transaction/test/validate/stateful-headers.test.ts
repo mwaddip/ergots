@@ -1,7 +1,17 @@
-import { expect, it } from 'vitest';
-import { validateStateful } from '../../src/index';
+import { describe, expect, it } from 'vitest';
+import { ByteWriter, serializeHeader, serializeHeaderWithoutPow, type Header } from '@ergots/scorex';
+import { serializeSValue, type ContextExtension, type ErgoBox } from '@ergots/ergoscript';
+import {
+  TxValidationError,
+  serializeTransaction,
+  validateStateful,
+  type ErgoLikeTransaction,
+  type StatefulDeps,
+} from '../../src/index';
+import { computeBoxId } from '../../src/validate/stateful';
 import { buildInputContext } from '../../src/context';
-import { santaTxInputs, type SantaTxEntry } from './_santa-tx';
+import { bytesToHex, hexToBytes } from '../_helpers';
+import { parseNodeHeader, santaTxInputs, type SantaTxEntry } from './_santa-tx';
 
 // SANTA 16d486b, vectors/transaction/v6/authored/substconstants-lift.json,
 // substconstants-lift-spend-headers9-nocon-v3-a3#63. The JVM accepts at cost 12118.
@@ -68,4 +78,273 @@ it('uses the genesis state digest when the script header window is empty', () =>
     activatedScriptVersion: 0,
   });
   expect(ctx.lastBlockUtxoRootHash?.digest).toEqual(genesisStateDigest);
+});
+
+const GEN_PK = hexToBytes('0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798');
+
+function makeV1HeaderHex(powDistance: bigint, format: 'node' | 'sigma' = 'node'): string {
+  const header: Header = {
+    version: 1,
+    id: new Uint8Array(32),
+    parentId: new Uint8Array(32),
+    adProofsRoot: new Uint8Array(32),
+    stateRoot: new Uint8Array(33),
+    transactionRoot: new Uint8Array(32),
+    timestamp: 1_690_000_000_000n,
+    nBits: 117_440_512,
+    height: 100,
+    extensionRoot: new Uint8Array(32),
+    autolykosSolution: {
+      minerPk: GEN_PK,
+      powOnetimePk: GEN_PK,
+      nonce: new Uint8Array(8),
+      powDistance,
+    },
+    votes: new Uint8Array(3),
+    unparsedBytes: new Uint8Array(0),
+  };
+  return bytesToHex(serializeHeader(header, { format }));
+}
+
+function makeSimpleSantaTxEntry(headersHex: string[]): SantaTxEntry {
+  const inputBox: ErgoBox = {
+    value: 1_000_000_000n,
+    ergoTreeBytes: hexToBytes('0008d3'),
+    creationHeight: 1,
+    tokens: [],
+    registers: {},
+    txId: new Uint8Array(32).fill(0x22),
+    index: 0,
+  };
+  const tx: ErgoLikeTransaction = {
+    inputs: [{
+      boxId: computeBoxId(inputBox),
+      spendingProof: { proofBytes: new Uint8Array(0), contextExtension: { values: new Map() } },
+    }],
+    dataInputs: [],
+    outputCandidates: [{
+      value: 1_000_000_000n,
+      ergoTreeBytes: hexToBytes('0008d3'),
+      creationHeight: 1,
+      tokens: [],
+      registers: {},
+    }],
+  };
+  const bw = new ByteWriter();
+  serializeSValue({ tag: 'SBox' }, { kind: 'Box', value: inputBox }, 1, bw);
+  return {
+    name: 'simple-truespend',
+    tx_bytes_hex: bytesToHex(serializeTransaction(tx)),
+    input_boxes_hex: [bytesToHex(bw.toBytes())],
+    data_input_boxes_hex: [],
+    headers_hex: headersHex,
+    preHeader: {
+      ...spend.preHeader,
+      parentId: '00'.repeat(32),
+      height: 101,
+    },
+    parameters: { ...spend.parameters, blockVersion: 4 },
+    expected: { valid: true, cost: 12105, reason: null },
+  };
+}
+
+function caughtError(fn: () => unknown): unknown {
+  try { fn(); } catch (e) { return e; }
+  return undefined;
+}
+
+describe('santaTxInputs node-to-sigma header projection (TxEngine.scala:132-135)', () => {
+  it('accepts v1 d = 1 and wide v1 d = 2^255 node headers at cost 12105', () => {
+    for (const d of [1n, 1n << 255n]) {
+      const { tx, deps } = santaTxInputs(makeSimpleSantaTxEntry([makeV1HeaderHex(d, 'node')]));
+      expect(validateStateful(tx, deps)).toBe(12105);
+    }
+  });
+
+  it('accepts empty headers_hex by deriving GenesisParentId (32 zero bytes) at cost 12105', () => {
+    const { tx, deps } = santaTxInputs(makeSimpleSantaTxEntry([]));
+    expect(deps.stateContext.headers).toHaveLength(0);
+    expect(deps.stateContext.preHeader.parentId).toEqual(new Uint8Array(32));
+    expect(validateStateful(tx, deps)).toBe(12105);
+  });
+
+  it('rejects v1 d = 0 (both canonical 01 00 and non-canonical 00) with preheader-parent-id-mismatch', () => {
+    for (const format of ['node', 'sigma'] as const) {
+      const { tx, deps } = santaTxInputs(makeSimpleSantaTxEntry([makeV1HeaderHex(0n, format)]));
+      const err = caughtError(() => validateStateful(tx, deps));
+      expect(err).toBeInstanceOf(TxValidationError);
+      expect((err as TxValidationError).code).toBe('preheader-parent-id-mismatch');
+    }
+  });
+
+  it('normalizes non-canonical infinity padding before hashing and rejects invalid header point tags', () => {
+    const infHeader: Header = {
+      version: 1,
+      id: new Uint8Array(32),
+      parentId: new Uint8Array(32),
+      adProofsRoot: new Uint8Array(32),
+      stateRoot: new Uint8Array(33),
+      transactionRoot: new Uint8Array(32),
+      timestamp: 1_690_000_000_000n,
+      nBits: 117_440_512,
+      height: 100,
+      extensionRoot: new Uint8Array(32),
+      autolykosSolution: {
+        minerPk: new Uint8Array(33),
+        powOnetimePk: GEN_PK,
+        nonce: new Uint8Array(8),
+        powDistance: 1n,
+      },
+      votes: new Uint8Array(3),
+      unparsedBytes: new Uint8Array(0),
+    };
+    const canonicalBytes = serializeHeader(infHeader, { format: 'node' });
+    const pkOffset = serializeHeaderWithoutPow(infHeader).length;
+    const paddedBytes = new Uint8Array(canonicalBytes);
+    paddedBytes[pkOffset + 1] = 0xff;
+    const canonicalParsed = parseNodeHeader(bytesToHex(canonicalBytes));
+    const paddedParsed = parseNodeHeader(bytesToHex(paddedBytes));
+    expect(paddedParsed.autolykosSolution.minerPk).toEqual(new Uint8Array(33));
+    expect(paddedParsed.id).toEqual(canonicalParsed.id);
+
+    const badTagBytes = new Uint8Array(canonicalBytes);
+    badTagBytes[pkOffset] = 0x04;
+    expect(() => parseNodeHeader(bytesToHex(badTagBytes))).toThrow(/invalid compressed point tag/);
+  });
+});
+
+describe('context header linkage runs before storage-rent and soft-fork accept-unverified (ErgoTransaction.scala:133)', () => {
+  function cloneDepsWithHeaders(
+    base: StatefulDeps['stateContext'],
+    blockVersion: number,
+    height: number,
+    headers: Header[],
+    parentId: Uint8Array,
+  ): StatefulDeps['stateContext'] {
+    return {
+      ...base,
+      headers,
+      preHeader: { ...base.preHeader, height, parentId },
+      parameters: { ...base.parameters, blockVersion },
+    };
+  }
+
+  function makeLinkedHeaders(): Header[] {
+    const { deps } = santaTxInputs(spend);
+    return deps.stateContext.headers.slice(0, 2).map((h) => ({
+      ...h,
+      id: new Uint8Array(h.id),
+      parentId: new Uint8Array(h.parentId),
+    }));
+  }
+
+  function flipFirstByte(bytes: Uint8Array): Uint8Array {
+    const out = new Uint8Array(bytes);
+    out[0] = (out[0]! ^ 0xff) & 0xff;
+    return out;
+  }
+
+  it('rejects header-linkage faults before the storage-rent branch can accept', () => {
+    // Expired box with sigmaProp(false) (00 08 d2): can only succeed via storage rent (cost 12150).
+    const inputBox: ErgoBox = {
+      value: 50_000_000n,
+      ergoTreeBytes: hexToBytes('0008d2'),
+      creationHeight: 100,
+      tokens: [],
+      registers: {},
+      txId: new Uint8Array(32).fill(0x33),
+      index: 0,
+    };
+    const extension: ContextExtension = {
+      values: new Map([[127, { tpe: { tag: 'SShort' }, value: { kind: 'Short', value: 0 } }]]),
+    };
+    const tx: ErgoLikeTransaction = {
+      inputs: [{
+        boxId: computeBoxId(inputBox),
+        spendingProof: { proofBytes: new Uint8Array(0), contextExtension: extension },
+      }],
+      dataInputs: [],
+      outputCandidates: [{
+        value: 50_000_000n,
+        ergoTreeBytes: hexToBytes('0008d2'),
+        creationHeight: 1_051_300,
+        tokens: [],
+        registers: {},
+      }],
+    };
+    const { deps: baseDeps } = santaTxInputs(spend);
+    const linked = makeLinkedHeaders();
+    const validState = cloneDepsWithHeaders(baseDeps.stateContext, 4, 1_051_300, linked, linked[0]!.id);
+    expect(validateStateful(tx, { inputBoxes: [inputBox], dataInputBoxes: [], stateContext: validState })).toBe(12150);
+
+    const badParentState = cloneDepsWithHeaders(
+      baseDeps.stateContext, 4, 1_051_300, linked, flipFirstByte(linked[0]!.id),
+    );
+    const parentErr = caughtError(() =>
+      validateStateful(tx, { inputBoxes: [inputBox], dataInputBoxes: [], stateContext: badParentState }),
+    );
+    expect(parentErr).toBeInstanceOf(TxValidationError);
+    expect((parentErr as TxValidationError).code).toBe('preheader-parent-id-mismatch');
+
+    const brokenChain = [{ ...linked[0]!, parentId: flipFirstByte(linked[0]!.parentId) }, linked[1]!];
+    const brokenChainState = cloneDepsWithHeaders(
+      baseDeps.stateContext, 4, 1_051_300, brokenChain, brokenChain[0]!.id,
+    );
+    const chainErr = caughtError(() =>
+      validateStateful(tx, { inputBoxes: [inputBox], dataInputBoxes: [], stateContext: brokenChainState }),
+    );
+    expect(chainErr).toBeInstanceOf(TxValidationError);
+    expect((chainErr as TxValidationError).code).toBe('invalid-header-chain');
+  });
+
+  it('rejects header-linkage faults before checkSoftForkCondition accept-unverified can accept', () => {
+    // v5 sized sigmaProp(false) (0d 02 08 d2) at blockVersion = 5 (activatedScriptVersion = 4):
+    // can only succeed via checkSoftForkCondition === 'accept-unverified' (cost 12100).
+    const inputBox: ErgoBox = {
+      value: 1_000_000_000n,
+      ergoTreeBytes: hexToBytes('0d0208d2'),
+      creationHeight: 1,
+      tokens: [],
+      registers: {},
+      txId: new Uint8Array(32).fill(0x44),
+      index: 0,
+    };
+    const tx: ErgoLikeTransaction = {
+      inputs: [{
+        boxId: computeBoxId(inputBox),
+        spendingProof: { proofBytes: new Uint8Array(0), contextExtension: { values: new Map() } },
+      }],
+      dataInputs: [],
+      outputCandidates: [{
+        value: 1_000_000_000n,
+        ergoTreeBytes: hexToBytes('0008d3'),
+        creationHeight: 1,
+        tokens: [],
+        registers: {},
+      }],
+    };
+    const { deps: baseDeps } = santaTxInputs(spend);
+    const linked = makeLinkedHeaders();
+    const validState = cloneDepsWithHeaders(baseDeps.stateContext, 5, 1_051_200, linked, linked[0]!.id);
+    expect(validateStateful(tx, { inputBoxes: [inputBox], dataInputBoxes: [], stateContext: validState })).toBe(12100);
+
+    const badParentState = cloneDepsWithHeaders(
+      baseDeps.stateContext, 5, 1_051_200, linked, flipFirstByte(linked[0]!.id),
+    );
+    const parentErr = caughtError(() =>
+      validateStateful(tx, { inputBoxes: [inputBox], dataInputBoxes: [], stateContext: badParentState }),
+    );
+    expect(parentErr).toBeInstanceOf(TxValidationError);
+    expect((parentErr as TxValidationError).code).toBe('preheader-parent-id-mismatch');
+
+    const brokenChain = [{ ...linked[0]!, parentId: flipFirstByte(linked[0]!.parentId) }, linked[1]!];
+    const brokenChainState = cloneDepsWithHeaders(
+      baseDeps.stateContext, 5, 1_051_200, brokenChain, brokenChain[0]!.id,
+    );
+    const chainErr = caughtError(() =>
+      validateStateful(tx, { inputBoxes: [inputBox], dataInputBoxes: [], stateContext: brokenChainState }),
+    );
+    expect(chainErr).toBeInstanceOf(TxValidationError);
+    expect((chainErr as TxValidationError).code).toBe('invalid-header-chain');
+  });
 });

@@ -13,6 +13,8 @@ All entry points use ESM and run in evergreen browsers and Node.js 20 or later. 
 ```ts
 function parseProof(bytes: Uint8Array): NipopowProof;
 function serializeProof(proof: NipopowProof): Uint8Array;
+function parseNodeHeader(bytes: Uint8Array): Header;
+function parseNodeHeaderFromReader(reader: ByteReader): Header;
 function verifyProof(bytes: Uint8Array, opts?: VerifyOptions): VerificationResult;
 function verifyParsedProof(proof: NipopowProof, opts?: VerifyOptions): VerificationResult;
 function compareProofs(a: Uint8Array, b: Uint8Array, opts?: DifficultyParams): boolean;
@@ -22,7 +24,11 @@ const V2_ACTIVATION_HEIGHT_MAINNET = 417792;
 
 ### `parseProof(bytes)`
 
-Accepts 1 to 2,000,000 bytes. Decodes the miner key in every header and the one-time key in version 1 headers. The 33-byte field can begin with zero for infinity or with 2 or 3 for a finite compressed secp256k1 point. The parser normalizes infinity to 33 zero bytes and derives the header ID from the serialized header. A malformed field raises `ProofParseError`.
+Accepts 1 to 2,000,000 bytes. Decodes the miner key in every header and the one-time key in version 1 headers. The 33-byte field can begin with zero for infinity or with 2 or 3 for a finite compressed secp256k1 point. The parser normalizes infinity to 33 zero bytes, uses `@ergots/scorex`'s node header wire format (unbounded version 1 `powDistance`, canonical `[0x01, 0x00]` for `0n`), and derives the header ID from the node-serialized header. A malformed field raises `ProofParseError`.
+
+### `parseNodeHeader(bytes)` and `parseNodeHeaderFromReader(reader)`
+
+`parseNodeHeader(bytes)` parses one standalone Ergo node header using the same node header reader as `parseProof`: curve-point decoding/normalization, node wire format (`format: 'node'`), canonical node ID derivation, and strict rejection of undeclared trailing bytes. `parseNodeHeaderFromReader(reader)` reads one node header from a `ByteReader` without requiring exhaustion (matching `ErgoSerializer.parseBytes`). Both raise `ProofParseError` on malformed input.
 
 ### `serializeProof(proof)`
 
@@ -241,9 +247,9 @@ All four extend `Error` and expose a string `code`.
 | `empty-proof` | Input has zero bytes. |
 | `oversized` | A body, count or size exceeds its bound, or a length-prefixed proof element has unused bytes. |
 | `truncated` | The input ends before a complete field. |
-| `trailing-bytes` | Extra bytes follow a proof or a bounded PoPowHeader header or Merkle proof. |
+| `trailing-bytes` | Extra bytes follow a proof, standalone node header, or bounded PoPowHeader header or Merkle proof. |
 | `vlq-overflow` | A variable-length integer exceeds the VLQ encoding limit. |
-| `value-out-of-range` | A decoded value exceeds its field's range, including header height above `2 ** 31 - 1` or version 1 distance at least `2 ** 255`. |
+| `value-out-of-range` | A decoded value exceeds its field's range, including header height above `2 ** 31 - 1`. |
 | `invalid-m`, `invalid-k` | The respective value is zero or exceeds signed 32-bit range. |
 | `invalid-mk` | `m + k` exceeds signed 32-bit range. |
 | `invalid-header-point` | A header key has an invalid tag, field coordinate or curve point. |

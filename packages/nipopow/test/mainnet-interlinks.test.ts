@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ByteReader, parseHeader } from '@ergots/scorex';
+import { parseNodeHeader } from '../src/header.ts';
 import { updateInterlinks, makePopowHeader } from '../src/interlinks.ts';
 import { hexToBytes, bytesToHex } from './helpers.ts';
 
@@ -10,8 +10,7 @@ const FIX = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 const fx = JSON.parse(readFileSync(join(FIX, 'mainnet_consecutive.json'), 'utf8'));
 
 function headerAt(i: number) {
-  const r = new ByteReader(hexToBytes(fx.heights[i].headerHex));
-  const h = parseHeader(r);
+  const h = parseNodeHeader(hexToBytes(fx.heights[i].headerHex));
   expect(bytesToHex(h.id)).toBe(fx.heights[i].id); // id anchors the whole entry
   return h;
 }

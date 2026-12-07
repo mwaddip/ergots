@@ -32,6 +32,7 @@ import {
     ByteReader,
     parseHeader,
     serializeHeader,
+    serializeHeaderWithoutPow,
     type Header,
     type AutolykosSolution,
 } from '@ergots/scorex';
@@ -129,10 +130,57 @@ function makeSyntheticV1Header(height: number): Header {
     return header;
 }
 
-/** Serialize a synthetic V1 header to its wire bytes. */
+/** Serialize a synthetic V1 header to its canonical Ergo node wire bytes. */
 function makeSyntheticV1Bytes(height: number): Uint8Array {
-    return serializeHeader(makeSyntheticV1Header(height));
+    return serializeHeader(makeSyntheticV1Header(height), { format: 'node' });
 }
+
+// Exact JVM-blessed V1 node header hex bytes from SANTA NipopowProve.v1_pow_distance.json
+// (blessed by ergo-core 6.0.8 HeaderSerializer / NipopowAlgos):
+// - H1: d = 0 with non-canonical 00 length byte (sigma encoding, rejected by node round-trip)
+// - H3: d = 2^255 (32-byte big-endian, length prefix 0x20)
+// - H4: d = 2^256 (33-byte big-endian, length prefix 0x21)
+// - H6: d = 0 with canonical 01 00 encoding (ergo-core BigIntegers.asUnsignedByteArray(BigInt(0).bigInteger))
+const JVM_V1_H1_NONCANON_D0_HEX =
+    '010000000000000000000000000000000000000000000000000000000000000000' +
+    '0000000000000000000000000000000000000000000000000000000000000000' +
+    '000000000000000000000000000000000000000000000000000000000000000000' +
+    '0000000000000000000000000000000000000000000000000000000000000000' +
+    '80d095ffbc310e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8' +
+    '0101000001000000' +
+    '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' +
+    '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' +
+    '000000000000310500';
+const JVM_V1_H3_D_2_255_HEX =
+    '01643eef31c5c5df2145d9ac203beef7ce1b4e7fadfb5a65be37b9bf6baecc5d3c' +
+    '0000000000000000000000000000000000000000000000000000000000000000' +
+    '000000000000000000000000000000000000000000000000000000000000000000' +
+    '0000000000000000000000000000000000000000000000000000000000000000' +
+    '80a3a4ffbc31f1150d3de642bb90888ebab870a70b30bc59cc9cbeba6a24a6ba4610680fc45d' +
+    '0101000003000000' +
+    '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' +
+    '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' +
+    '0000000000003105208000000000000000000000000000000000000000000000000000000000000000';
+const JVM_V1_H4_D_2_256_HEX =
+    '0169027053d7cb0cd03d6dbdf604ba44321e4b0ca2baa62b6d551a9288d9bd5b84' +
+    '0000000000000000000000000000000000000000000000000000000000000000' +
+    '000000000000000000000000000000000000000000000000000000000000000000' +
+    '0000000000000000000000000000000000000000000000000000000000000000' +
+    'c0ccabffbc31250058eaac5eb4a529d18c011210983bac986b4e8380acfc2715ae41b07e1347' +
+    '0101000004000000' +
+    '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' +
+    '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' +
+    '000000000000310521010000000000000000000000000000000000000000000000000000000000000000';
+const JVM_V1_H6_CANON_D0_HEX =
+    '016db2393b8028cbce6f421be32d4265cf4410657f0e2637d62c44ea6626c6a546' +
+    '0000000000000000000000000000000000000000000000000000000000000000' +
+    '000000000000000000000000000000000000000000000000000000000000000000' +
+    '0000000000000000000000000000000000000000000000000000000000000000' +
+    'c09fbaffbc310f468b1ce9fd1b2aca11c5770422a5c19805cdbca5c4a133056cb931f13f5f39' +
+    '0101000006000000' +
+    '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' +
+    '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' +
+    '00000000000031050100';
 
 // ─── Tests ───────────────────────────────────────────────────────────────
 
@@ -212,6 +260,64 @@ describe('validateHeader: V1 below activation (skip PoW)', () => {
         expect(state.lastHeader?.version).toBe(1);
         expect(state.lastHeader?.height).toBe(100);
     });
+
+    it('accepts canonical node V1 d = 0 encoding (01 00) from JVM-blessed height 6', () => {
+        const state = freshMainnetState();
+        const bytes = hexToBytes(JVM_V1_H6_CANON_D0_HEX);
+        expect(() => validateHeader(makeBundle(bytes, 6), state)).not.toThrow();
+        expect(state.lastHeader?.height).toBe(6);
+        expect(state.lastHeader?.autolykosSolution.powDistance).toBe(0n);
+    });
+
+    it('rejects non-canonical sigma V1 d = 0 encoding (00) from JVM-blessed height 1 with byte-roundtrip-mismatch', () => {
+        const state = freshMainnetState();
+        const bytes = hexToBytes(JVM_V1_H1_NONCANON_D0_HEX);
+        try {
+            validateHeader(makeBundle(bytes, 1), state);
+            throw new Error('expected throw');
+        } catch (err) {
+            expect(err).toBeInstanceOf(HarnessError);
+            expect((err as HarnessError).phase).toBe('header');
+            expect((err as HarnessError).code).toBe('byte-roundtrip-mismatch');
+        }
+    });
+
+    it('accepts wide V1 powDistance values (2^255 at height 3 and 2^256 at height 4)', () => {
+        const state3 = freshMainnetState();
+        expect(() => validateHeader(makeBundle(hexToBytes(JVM_V1_H3_D_2_255_HEX), 3), state3)).not.toThrow();
+        expect(state3.lastHeader?.autolykosSolution.powDistance).toBe(1n << 255n);
+
+        const state4 = freshMainnetState();
+        expect(() => validateHeader(makeBundle(hexToBytes(JVM_V1_H4_D_2_256_HEX), 4), state4)).not.toThrow();
+        expect(state4.lastHeader?.autolykosSolution.powDistance).toBe(1n << 256n);
+    });
+
+    it('rejects non-canonical infinity padding (00 ff...) with byte-roundtrip-mismatch and invalid point tags with parse-failed', () => {
+        const synthetic = makeSyntheticV1Header(100);
+        const nonCanonInf = serializeHeader(synthetic, { format: 'node' });
+        const pkOffset = serializeHeaderWithoutPow(synthetic).length;
+        nonCanonInf[pkOffset] = 0x00;
+        nonCanonInf[pkOffset + 1] = 0xff;
+        try {
+            validateHeader(makeBundle(nonCanonInf, 100), freshMainnetState());
+            throw new Error('expected throw');
+        } catch (err) {
+            expect(err).toBeInstanceOf(HarnessError);
+            expect((err as HarnessError).phase).toBe('header');
+            expect((err as HarnessError).code).toBe('byte-roundtrip-mismatch');
+        }
+
+        const badTag = makeSyntheticV1Bytes(100);
+        badTag[pkOffset] = 0x04;
+        try {
+            validateHeader(makeBundle(badTag, 100), freshMainnetState());
+            throw new Error('expected throw');
+        } catch (err) {
+            expect(err).toBeInstanceOf(HarnessError);
+            expect((err as HarnessError).phase).toBe('header');
+            expect((err as HarnessError).code).toBe('parse-failed');
+        }
+    });
 });
 
 describe('validateHeader: V1 above activation (forged-prefix rejection)', () => {
@@ -253,7 +359,7 @@ describe('validateHeader: parent-link', () => {
         // match the V2 fixture's parentId. We re-parse the V2 fixture first
         // to get a "previous" header object, then mutate its id to something
         // that cannot match the next header's parentId.
-        const prevHeader = parseHeader(new ByteReader(MAINNET_H420000_BYTES));
+        const prevHeader = parseHeader(new ByteReader(MAINNET_H420000_BYTES), { format: 'node' });
         const tamperedPrev: Header = {
             ...prevHeader,
             id: new Uint8Array(32).fill(0xaa), // guaranteed mismatch

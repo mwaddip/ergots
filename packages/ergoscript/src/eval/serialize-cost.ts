@@ -733,13 +733,10 @@ function addHeaderCost(h: Header, ctx: EvalContext): void {
     // constructible as a hand-crafted SHeader constant in a V3+ tree (parse-svalue
     // accepts an SHeader literal with no version>=2 constraint), so this branch is
     // reachable via serialize / deserializeTo[Header] (and SHeader byte-roundtrip).
-    // The dBytes length here uses the JVM's BigIntegers.asUnsignedByteArray
-    // (0n -> [], cost 3+0=3), so the COST computed here is JVM-faithful. HOWEVER
-    // @ergots/scorex's byte serializer for a V1 d=0 emits a [0x00] byte (sigma-rust
-    // to_bytes_be convention), which DIVERGES from the JVM's [] — a pre-existing
-    // sigma-rust-vs-JVM BYTE-shape fork in scorex, independent of this cost. Tracked
-    // as a P5a residual (validation-model decision: which reference wins for the
-    // shared scorex autolykos-V1 d-encoding); the cost here is correct regardless.
+    // The dBytes length here uses sigma-state's BigIntegers.asUnsignedByteArray
+    // (0n -> [], cost 3+0=3), matching @ergots/scorex's default format: 'sigma'
+    // byte serializer (while format: 'node' emits [0x00] to match ergo-core /
+    // bcprov-jdk15to18 1.85.1 on the NiPoPoW/node layer).
     ctx.addCost(3 + 33) // pk
     ctx.addCost(3 + 33) // w (powOnetimePk)
     ctx.addCost(3 + 8) // nonce

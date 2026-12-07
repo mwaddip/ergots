@@ -107,9 +107,10 @@ describe('SCX-03: serializeAutolykosSolution v1 rejects negative powDistance', (
     expect(() => serializeAutolykosSolution({ ...baseSolution, powDistance: -999999n }, 1)).toThrow(
       RangeError,
     )
-    // Zero and positive values continue to serialize
+    // Zero encodes canonically as d_len = 0 (empty d_bytes, matching JVM BigIntegers.asUnsignedByteArray(ZERO));
+    // positive 1-byte values encode as d_len = 1 + 1 byte.
     expect(serializeAutolykosSolution({ ...baseSolution, powDistance: 0n }, 1).length).toBe(
-      33 + 33 + 8 + 2,
+      33 + 33 + 8 + 1,
     )
     expect(serializeAutolykosSolution({ ...baseSolution, powDistance: 255n }, 1).length).toBe(
       33 + 33 + 8 + 2,

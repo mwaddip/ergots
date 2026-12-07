@@ -2,10 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { deriveHeaderId } from '@ergots/scorex';
 import { main } from '../src/main.js';
+import type { WalkerState } from '../src/validate-block.js';
 import { lockWalkOutputs } from '../src/walk-lock.js';
 
-const mocks = vi.hoisted(() => ({ getInfo: vi.fn(), assemble: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+    getInfo: vi.fn(),
+    assemble: vi.fn(),
+    getValidationFragments: vi.fn(),
+    validateBlock: vi.fn(),
+}));
 
 vi.mock('../src/rest/node-client.js', () => ({
     NodeRestError: class extends Error {},
@@ -13,10 +20,7 @@ vi.mock('../src/rest/node-client.js', () => ({
         getInfo = mocks.getInfo;
         close() {}
         getHeaderIdsAtHeight() { return ['header']; }
-        getValidationFragments() {
-            const { headerBytes } = JSON.parse(readFileSync(new URL('./fixtures/rest/h2-validation-fragments.json', import.meta.url), 'utf8'));
-            return { headerBytes };
-        }
+        getValidationFragments() { return mocks.getValidationFragments(); }
     },
 }));
 vi.mock('../src/rest/indexer-client.js', () => ({
@@ -26,10 +30,13 @@ vi.mock('../src/rest/indexer-client.js', () => ({
 vi.mock('../src/bundle-assembler.js', () => ({
     BundleAssembler: class { assemble = mocks.assemble; },
 }));
-vi.mock('../src/validate-block.js', () => ({
-    validateBlock() {},
-    V2_ACTIVATION_HEIGHT_MAINNET: 417792,
-}));
+vi.mock('../src/validate-block.js', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../src/validate-block.js')>();
+    return {
+        ...actual,
+        validateBlock: (...args: unknown[]) => mocks.validateBlock(...args),
+    };
+});
 const silenceStderr = () => vi.spyOn(process.stderr, 'write').mockReturnValue(true);
 
 describe('walk state', () => {
@@ -47,6 +54,11 @@ describe('walk state', () => {
         mocks.assemble.mockReset().mockImplementation(async (height: number) => ({
             height, transactions: [], headerBytes: new Uint8Array(0),
         }));
+        mocks.getValidationFragments.mockReset().mockImplementation(() => {
+            const { headerBytes } = JSON.parse(readFileSync(new URL('./fixtures/rest/h2-validation-fragments.json', import.meta.url), 'utf8'));
+            return { headerBytes };
+        });
+        mocks.validateBlock.mockReset();
         stderr = silenceStderr();
     });
 
@@ -189,5 +201,33 @@ describe('walk state', () => {
         ]);
         expect(code).toBe(1);
         expect(stderr.mock.calls.flat().join('')).toMatch(/census-dir-unwritable|not writable|does not exist/i);
+    });
+
+    it('rebuilds walker state on resume with a canonical v1 d = 0 node header and derives its node ID', async () => {
+        expect(await run(2)).toBe(0);
+        // JVM-blessed height 6 canonical node v1 d = 0 header (01 00) from SANTA NipopowProve.v1_pow_distance.json.
+        const v1CanonD0Hex =
+            '016db2393b8028cbce6f421be32d4265cf4410657f0e2637d62c44ea6626c6a546' +
+            '0000000000000000000000000000000000000000000000000000000000000000' +
+            '000000000000000000000000000000000000000000000000000000000000000000' +
+            '0000000000000000000000000000000000000000000000000000000000000000' +
+            'c09fbaffbc310f468b1ce9fd1b2aca11c5770422a5c19805cdbca5c4a133056cb931f13f5f39' +
+            '0101000006000000' +
+            '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' +
+            '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798' +
+            '00000000000031050100';
+        mocks.getValidationFragments.mockReturnValue({ headerBytes: v1CanonD0Hex });
+        mocks.validateBlock.mockClear();
+
+        expect(await run(3)).toBe(0);
+        expect(mocks.validateBlock).toHaveBeenCalledTimes(1);
+        const rebuiltState = mocks.validateBlock.mock.calls[0]![1] as WalkerState;
+        expect(rebuiltState.lastHeader).not.toBeNull();
+        expect(rebuiltState.lastHeader!.height).toBe(6);
+        expect(rebuiltState.lastHeader!.autolykosSolution.powDistance).toBe(0n);
+        const nodeId = deriveHeaderId(rebuiltState.lastHeader!, { format: 'node' });
+        const sigmaId = deriveHeaderId(rebuiltState.lastHeader!, { format: 'sigma' });
+        expect(rebuiltState.lastHeader!.id).toEqual(nodeId);
+        expect(rebuiltState.lastHeader!.id).not.toEqual(sigmaId);
     });
 });

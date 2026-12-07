@@ -38,7 +38,7 @@ import { GROUP_GENERATOR_BYTES } from '../../src/eval/_group-generator'
 import { hydrateSValue, hexToBytes, synthesizeStubBox, sTypeFromJson } from '../_helpers'
 import { serializeSigmaBoolean } from '../../src/wire/sigma-boolean'
 import { serializeSValue } from '../../src/wire/serialize-svalue'
-import { ByteReader, ByteWriter, ReaderError } from '@ergots/scorex'
+import { ByteReader, ByteWriter, headerBytesOf, ReaderError } from '@ergots/scorex'
 import { ExprParseError } from '../../src/wire/errors'
 import { STypeParseError } from '../../src/wire/parse-stype'
 import { parseEvaluatedValue } from '../../src/wire/evaluated-value'
@@ -124,14 +124,14 @@ export function svalueToSantaJson(v: SValue): unknown {
       serializeSigmaBoolean(v.value, w)
       return { kind: 'SigmaProp', raw_hex: bytesToHex(w.toBytes()) }
     }
+    case 'Header':
+      return { kind: 'Header', bytes_hex: bytesToHex(headerBytesOf(v.value)) }
     case 'AvlTree':
-    case 'Box':
-    case 'Header': {
+    case 'Box': {
       // Canonical-bytes channel — exact inverse of hydrateCanonicalBytes
       // (test/_helpers/index.ts:51): serializeSValue at version 3, the
       // version-free data-layer constant (F2 531c8fa rationale).
-      const tag: SType['tag'] =
-        v.kind === 'AvlTree' ? 'SAvlTree' : v.kind === 'Box' ? 'SBox' : 'SHeader'
+      const tag: SType['tag'] = v.kind === 'AvlTree' ? 'SAvlTree' : 'SBox'
       const w = new ByteWriter()
       serializeSValue({ tag } as SType, v, 3, w)
       return { kind: v.kind, bytes_hex: bytesToHex(w.toBytes()) }

@@ -6,7 +6,7 @@ import {
   parseSigmaBoolean, serializeSigmaBoolean, SigmaBooleanParseError, SigmaBooleanSerializeError,
   type ContextExtension, type ErgoBox, type EvalContext, type ParsedErgoTree, type PreHeader,
 } from '@ergots/ergoscript'
-import { ByteReader, ByteWriter, parseHeader, ReaderError } from '@ergots/scorex'
+import { ByteReader, ByteWriter, deriveHeaderId, parseHeader, ReaderError, type Header } from '@ergots/scorex'
 import {
   BatchAVLProver, verifyAvlBatchPartial, AvlVerifyError,
   type AvlTreeConfig, type Operation,
@@ -17,7 +17,7 @@ import {
   parseBlockTransactions, serializeBlockTransactions,
   type ErgoLikeTransaction, type StatefulDeps,
 } from '@ergots/transaction'
-import { serializeProof } from '@ergots/nipopow'
+import { parseNodeHeaderFromReader, ProofParseError, serializeProof } from '@ergots/nipopow'
 import { prove, updateInterlinks, makePopowHeader, ProofBuildError } from '@ergots/nipopow/prover'
 import type { Json as HarnessJson } from './harness/grading'
 import { mainOne, mainRun, type ChildCommand, type RunFile } from './harness/run'
@@ -515,14 +515,35 @@ function buildFullCtxOpts(
   // selfBoxIndex via reference-equality indexOf (see the v2 arm).
   const selfBox = inputs[c.self_index]
 
+  const decodeEvalHeaderPoint = (pt: Uint8Array, field: 'minerPk' | 'powOnetimePk'): Uint8Array => {
+    const FIELD_PRIME = (1n << 256n) - (1n << 32n) - 977n
+    const SQRT_EXP = (FIELD_PRIME + 1n) / 4n
+    const tag = pt[0]
+    if (tag === 0) return new Uint8Array(pt.length)
+    if (tag !== 2 && tag !== 3) throw new FullCtxRefused(`${field}: invalid compressed point tag ${tag}`)
+    let x = 0n
+    for (const b of pt.subarray(1)) x = (x << 8n) | BigInt(b)
+    if (x >= FIELD_PRIME) throw new FullCtxRefused(`${field}: x coordinate is outside the secp256k1 field`)
+    const rhs = (x * x * x + 7n) % FIELD_PRIME
+    let y = 1n
+    let power = rhs
+    for (let exp = SQRT_EXP; exp > 0n; exp >>= 1n) {
+      if ((exp & 1n) === 1n) y = (y * power) % FIELD_PRIME
+      power = (power * power) % FIELD_PRIME
+    }
+    if ((y * y) % FIELD_PRIME !== rhs) throw new FullCtxRefused(`${field}: compressed point is outside the secp256k1 curve`)
+    return pt
+  }
+
   if (!Array.isArray(c.headers)) throw new Error('context.headers missing or not an array')
   const headers = c.headers.map((h, i) => {
     if (typeof h !== 'string') throw new Error(`context.headers[${i}] not a string`)
     let bytes: Uint8Array
     try { bytes = hexToBytes(h) } catch { throw new Error(`context.headers[${i}] bad hex`) }
     try {
-      return parseHeader(new ByteReader(bytes))
+      return parseHeader(new ByteReader(bytes), { validatePoint: decodeEvalHeaderPoint })
     } catch (err) {
+      if (err instanceof FullCtxRefused) throw err
       if (err instanceof ReaderError) throw new FullCtxRefused(`context.headers[${i}]: ${err.message}`)
       throw err
     }
@@ -800,7 +821,33 @@ function toPreHeader(p: TxEntry['preHeader']): PreHeader {
   }
 }
 
-/** One tx entry → its verdict. Setup/decode failures (parseTransaction, box/header parse) are
+/**
+ * Convert a decoded Ergo node `Header` into the script-visible sigma `Header`
+ * (`Header.toSigma`, Header.scala:162-179; `CHeader.apply`, CHeader.scala:133-137):
+ * fresh object (no retained input slice, mirroring `_bytes = null`), empty `unparsedBytes`,
+ * and `id` derived via sigma-state canonical serialization.
+ */
+function nodeHeaderToSigma(h: Header): Header {
+  const sigma: Header = {
+    version: h.version,
+    id: new Uint8Array(32),
+    parentId: h.parentId,
+    adProofsRoot: h.adProofsRoot,
+    stateRoot: h.stateRoot,
+    transactionRoot: h.transactionRoot,
+    timestamp: h.timestamp,
+    nBits: h.nBits,
+    height: h.height,
+    extensionRoot: h.extensionRoot,
+    autolykosSolution: h.autolykosSolution,
+    votes: h.votes,
+    unparsedBytes: new Uint8Array(0),
+  }
+  sigma.id = deriveHeaderId(sigma, { format: 'sigma' })
+  return sigma
+}
+
+/** One tx entry -> its verdict. Setup/decode failures (parseTransaction, box/header parse) are
  *  `errored`; validateStateful returning is `accept` at the block cost it returns, throwing is
  *  `reject` (record the code). Wrapped by the caller's panic-net for anything otherwise-uncaught. */
 function runTxEntry(e: TxEntry): TxResult {
@@ -818,13 +865,20 @@ function runTxEntry(e: TxEntry): TxResult {
     // the pre-header's version where it has none.
     const blockVersion = (e.parameters as { blockVersion?: number }).blockVersion ?? e.preHeader.version
     tx = parseTransaction(hexToBytes(e.tx_bytes_hex), blockVersionContext(blockVersion))
+    // Match TxEngine.scala:132-135: parse `headers_hex` with ergo-core HeaderSerializer
+    // (node format + point decoding + canonical node ID, ignoring trailing bytes per
+    // ErgoSerializer.parseBytes), set preHeader.parentId from headers.head.id or
+    // Header.GenesisParentId (32 zero bytes), and project each header through Header.toSigma.
+    const nodeHeaders = e.headers_hex.map((h) => parseNodeHeaderFromReader(new ByteReader(hexToBytes(h))))
+    const preHeader = toPreHeader(e.preHeader)
+    preHeader.parentId = nodeHeaders.length > 0 ? nodeHeaders[0]!.id : new Uint8Array(32)
     deps = {
       inputBoxes: e.input_boxes_hex.map(box),
       dataInputBoxes: e.data_input_boxes_hex.map(box),
       stateContext: {
-        headers: e.headers_hex.map((h) => parseHeader(new ByteReader(hexToBytes(h)))),
+        headers: nodeHeaders.map(nodeHeaderToSigma),
         genesisStateDigest: hexToBytes(TX_GENESIS_STATE_DIGEST_HEX),
-        preHeader: toPreHeader(e.preHeader),
+        preHeader,
         // `validateStateful` reads the voted block version from `parameters.blockVersion` as its
         // signed byte; when SANTA's entry has none, SANTA's engine falls back to the pre-header's,
         // and so does the arm.
@@ -1054,21 +1108,24 @@ type NipopowResult = {
 
 /** The chain's headers, each with the interlinks ergots derives for it: the first header's is its own id, every
  *  later one's is `updateInterlinks` over the header before it. */
-function nipopowChain(chain: NipopowChainItem[]): { header: ReturnType<typeof parseHeader>; interlinks: Uint8Array[] }[] {
-  const out: { header: ReturnType<typeof parseHeader>; interlinks: Uint8Array[] }[] = []
+function nipopowChain(chain: NipopowChainItem[]): { header: Header; interlinks: Uint8Array[] }[] {
+  const out: { header: Header; interlinks: Uint8Array[] }[] = []
   for (const item of chain) {
-    const header = parseHeader(new ByteReader(hexToBytes(item.headerHex)))
+    // Match ergo-core HeaderSerializer.parseBytes (NipopowEngine.scala:83, ErgoSerializer.scala:27-30):
+    // point decoding/normalization, unbounded v1 powDistance parse, canonical node ID, trailing bytes ignored.
+    const header = parseNodeHeaderFromReader(new ByteReader(hexToBytes(item.headerHex)))
     const prev = out[out.length - 1]
     out.push({ header, interlinks: prev ? updateInterlinks(prev.header, prev.interlinks) : [header.id] })
   }
   return out
 }
 
-/** Run one nipopow entry over its vector's chain → exactly one NipopowResult (total, never-panic).
+/** Run one nipopow entry over its vector's chain -> exactly one NipopowResult (total, never-panic).
  *
- *  A refusal by ergots' own typed errors is `errored`: `ReaderError` (the header reader refuses a header's bytes)
- *  and `ProofBuildError` (the prover refuses the chain or the parameters, e.g. a chain shorter than m + k). Any
- *  other throw, a malformed vector included, is `panicked` with the message in `note`. */
+ *  A refusal by ergots' own typed errors is `errored`: `ReaderError` / `ProofParseError` (the header reader
+ *  refuses a header's bytes or curve point) and `ProofBuildError` (the prover refuses the chain or the
+ *  parameters, e.g. a chain shorter than m + k). Any other throw, a malformed vector included, is `panicked`
+ *  with the message in `note`. */
 export function runNipopowEntry(e: NipopowEntry, chain: NipopowChainItem[]): NipopowResult {
   if (e.kind !== 'nipopow_interlinks' && e.kind !== 'nipopow_prove') return { error: 'not-implemented' }
   const field = e.kind === 'nipopow_interlinks' ? 'interlinks' : 'proofHex'
@@ -1089,7 +1146,9 @@ export function runNipopowEntry(e: NipopowEntry, chain: NipopowChainItem[]): Nip
     const popow = built.slice(0, end).map((b) => makePopowHeader(b.header, b.interlinks))
     return { proofHex: bytesToHex(serializeProof(prove(popow, { m, k }))), error: null }
   } catch (err) {
-    if (err instanceof ReaderError || err instanceof ProofBuildError) return { [field]: null, error: 'errored' }
+    if (err instanceof ReaderError || err instanceof ProofParseError || err instanceof ProofBuildError) {
+      return { [field]: null, error: 'errored' }
+    }
     const note = err instanceof Error ? `${err.name}: ${err.message}` : String(err)
     return { [field]: null, error: 'panicked', note }
   }

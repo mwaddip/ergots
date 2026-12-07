@@ -1,6 +1,6 @@
 // JVM node JSON → @ergots/scorex Header objects. Node-side tooling only —
 // never imported by packages/*/src. Conversion is id-gated by the caller:
-// blake2b256(serializeHeader(headerFromJson(j))) MUST equal j.id.
+// blake2b256(serializeHeader(headerFromJson(j), { format: 'node' })) MUST equal j.id.
 //
 // Field names verified 2026-08-18 against a live response from
 // http://213.239.193.208:9053/nipopow/popowHeaderByHeight/1100000 (version-3
@@ -11,6 +11,19 @@
 // chars, NONCE_LEN), votes = 3 bytes (6 hex chars). nBits/version/height/
 // timestamp/powSolutions.d arrived as JSON numbers, not strings.
 import { hexToBytes } from './hex.mjs';
+
+/**
+ * Quote unquoted JSON integer literals of 16+ digits before `JSON.parse` so
+ * large numeric fields (such as 64-digit Autolykos v1 `powSolutions.d`) do not
+ * lose precision to IEEE-754 doubles before `BigInt(...)` conversion.
+ */
+export function parseNodeJson(text) {
+  const guarded = text.replace(
+    /"(?:\\.|[^"\\])*"|([:,[]\s*)(-?\d{16,})(?=\s*[,\]}])/g,
+    (match, prefix, num) => (num === undefined ? match : `${prefix}"${num}"`),
+  );
+  return JSON.parse(guarded);
+}
 
 /** JVM header JSON → Header (plain object matching @ergots/scorex's shape). */
 export function headerFromJson(j) {

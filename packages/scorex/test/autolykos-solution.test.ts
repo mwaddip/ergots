@@ -108,4 +108,36 @@ describe('AutolykosSolution', () => {
     expect(calls).toEqual(['minerPk', 'powOnetimePk'])
     expect(sol.powDistance).toBe(5n)
   })
+
+  it('v1 powDistance = 0 serializes canonically as dLen = 0 and canonicalizes [0x00] to dLen = 0', () => {
+    const canonZero = new Uint8Array(33 + 33 + 8 + 1) // trailing 0x00 = dLen 0
+    canonZero[0] = 0x02
+    canonZero[33] = 0x03
+    const parsedZero = parseAutolykosSolution(new ByteReader(canonZero), 1)
+    expect(parsedZero.powDistance).toBe(0n)
+    expect(serializeAutolykosSolution(parsedZero, 1)).toEqual(canonZero)
+
+    const nonCanonZero = new Uint8Array(33 + 33 + 8 + 2)
+    nonCanonZero[0] = 0x02
+    nonCanonZero[33] = 0x03
+    nonCanonZero[74] = 0x01 // dLen = 1
+    nonCanonZero[75] = 0x00 // dBytes = [0x00]
+    const parsedNonCanon = parseAutolykosSolution(new ByteReader(nonCanonZero), 1)
+    expect(parsedNonCanon.powDistance).toBe(0n)
+    expect(serializeAutolykosSolution(parsedNonCanon, 1)).toEqual(canonZero)
+
+    // Node (ergo-core / bcprov 1.85.1) format: d = 0 emits [0x01, 0x00] and parses d >= 2^255.
+    expect(serializeAutolykosSolution(parsedZero, 1, { format: 'node' })).toEqual(nonCanonZero)
+    expect(serializeAutolykosSolution(parsedNonCanon, 1, { format: 'node' })).toEqual(nonCanonZero)
+
+    const wide255 = new Uint8Array(33 + 33 + 8 + 1 + 32)
+    wide255[0] = 0x02
+    wide255[33] = 0x03
+    wide255[74] = 32
+    wide255[75] = 0x80
+    expect(() => parseAutolykosSolution(new ByteReader(wide255), 1)).toThrow(ReaderError)
+    const nodeWide = parseAutolykosSolution(new ByteReader(wide255), 1, { format: 'node' })
+    expect(nodeWide.powDistance).toBe(1n << 255n)
+    expect(serializeAutolykosSolution(nodeWide, 1, { format: 'node' })).toEqual(wide255)
+  })
 });

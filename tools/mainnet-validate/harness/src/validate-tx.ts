@@ -99,6 +99,7 @@
 import type { Header } from '@ergots/scorex';
 import { ByteReader } from '@ergots/scorex';
 import { ByteWriter } from '@ergots/scorex';
+import { nodeHeaderToSigma } from './validate-tx-lib.js';
 import {
     parseSValue,
     parseSType,
@@ -551,8 +552,9 @@ export function validateTx(
         );
     }
 
-    // Drop the current header (ergo 6.0.8 ErgoStateContext.scala:92-93,252).
-    const headers = walkerState.rollingHeaders.slice(1, 10);
+    // Drop the current header (ergo 6.0.8 ErgoStateContext.scala:92-93,252) and
+    // project each node header to its script-visible sigma Header (Header.toSigma).
+    const headers = walkerState.rollingHeaders.slice(1, 10).map(nodeHeaderToSigma);
     const parent = headers[0];
     if (parent === undefined) {
         return 0;

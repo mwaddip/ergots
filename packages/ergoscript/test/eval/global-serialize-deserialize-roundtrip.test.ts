@@ -363,14 +363,28 @@ describe('serialize/deserializeTo round-trip (v6 P5a)', () => {
     expect(roundTrip(T, v)).toEqual(expected(v))
   })
 
-  // ── Header (V2 only) ───────────────────────────────────────────────────────
-  //
-  // V1 headers are EXCLUDED from the round-trip matrix because of a
-  // sigma-rust-vs-JVM byte-shape fork on the d=0 Autolykos powDistance
-  // encoding: scorex (following sigma-rust) emits [1, 0x00], the JVM emits
-  // []. See the residual note in the P5a design spec §Open items. Real V1
-  // mainnet headers have d≠0 so the fork is adversarial-only; the serialize
-  // COST is JVM-faithful regardless.
+  // Header (V1, V2, V5): scorex's default 'sigma' format matches sigma-state's
+  // HeaderSerializer on V1 d = 0 (empty byte array -> length prefix 00) as well
+  // as V2+ headers.
+
+  it('round-trip Header V1 (d = 0, derived sigma id)', () => {
+    const T: SType = { tag: 'SHeader' }
+    const v2 = makeV2Header()
+    const header: Header = {
+      ...v2,
+      version: 1,
+      autolykosSolution: {
+        minerPk: v2.autolykosSolution.minerPk,
+        powOnetimePk: v2.autolykosSolution.minerPk,
+        nonce: v2.autolykosSolution.nonce,
+        powDistance: 0n,
+      },
+      unparsedBytes: new Uint8Array(0),
+    }
+    header.id = deriveHeaderId(header)
+    const v: SValue = { kind: 'Header', value: header }
+    expect(roundTrip(T, v)).toEqual(expected(v))
+  })
 
   it('round-trip Header V2 (derived id)', () => {
     const T: SType = { tag: 'SHeader' }

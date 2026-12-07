@@ -4,8 +4,8 @@ import { validateStateful } from '@ergots/transaction';
 import { buildStatefulDeps, validateTxLib } from '../src/validate-tx-lib.js';
 import { HarnessError } from '../src/errors.js';
 import type { TxBundle, BlockBundle } from '../src/bundle-types.js';
-import { validateBlock, type WalkerState } from '../src/validate-block.js';
-import { ByteReader, parseHeader } from '@ergots/scorex';
+import { decodeNodeHeaderPoint, validateBlock, type WalkerState } from '../src/validate-block.js';
+import { ByteReader, deriveHeaderId, parseHeader, serializeHeader } from '@ergots/scorex';
 import type { Header } from '@ergots/scorex';
 import { parseSValue } from '@ergots/ergoscript';
 
@@ -15,10 +15,19 @@ vi.mock('@ergots/transaction', async (importOriginal) => {
 });
 
 const mkHeader = (height: number): Header => ({
-  version: 3, parentId: new Uint8Array(32), timestamp: 1700000000000n, nBits: 0x1d00ffff,
-  height, votes: new Uint8Array(3), stateRoot: new Uint8Array(33),
-  autolykosSolution: { minerPk: new Uint8Array(33) },
-} as unknown as Header);
+  version: 3, id: new Uint8Array(32), parentId: new Uint8Array(32),
+  adProofsRoot: new Uint8Array(32), stateRoot: new Uint8Array(33),
+  transactionRoot: new Uint8Array(32), timestamp: 1700000000000n, nBits: 0x1d00ffff,
+  height, extensionRoot: new Uint8Array(32),
+  autolykosSolution: {
+    minerPk: new Uint8Array(33),
+    powOnetimePk: null,
+    nonce: new Uint8Array(8),
+    powDistance: null,
+  },
+  votes: new Uint8Array(3),
+  unparsedBytes: new Uint8Array(0),
+});
 
 // inputBoxesHex[0] from packages/transaction/test/fixtures/stateful/8551d5a22ab56b1921fddfcc56a3a473f159803fb76a37929eff85e8116a6917.json
 // 566 bytes — parses cleanly as an SBox.
@@ -43,7 +52,10 @@ it('threads accumulatedCost across validated transactions while keeping maxBlock
   const fragments = (height: number) => JSON.parse(readFileSync(
     new URL('./fixtures/rest/h' + height + '-validation-fragments.json', import.meta.url), 'utf8',
   )) as { headerBytes: string; transactions: { signingMessage: string }[] };
-  const previous = parseHeader(new ByteReader(hexToBytes(fragments(2).headerBytes)));
+  const previous = parseHeader(new ByteReader(hexToBytes(fragments(2).headerBytes)), {
+    format: 'node',
+    validatePoint: decodeNodeHeaderPoint,
+  });
   const current = fragments(3);
   const tx: TxBundle = {
     txId: new Uint8Array(32), signingMessage: new Uint8Array(),
@@ -100,6 +112,47 @@ describe('buildStatefulDeps', () => {
     expect(deps.stateContext.preHeader.height).toBe(100);
     expect(deps.stateContext.parameters?.maxBlockCost).toBe(2_000_000);
     expect(deps.accumulatedCost).toBe(0);
+  });
+
+  it('projects preceding v1 d = 0 node headers to sigma Header.id (Header.toSigma)', () => {
+    const v1D0: Header = {
+      version: 1,
+      id: new Uint8Array(32),
+      parentId: new Uint8Array(32),
+      adProofsRoot: new Uint8Array(32),
+      stateRoot: new Uint8Array(33),
+      transactionRoot: new Uint8Array(32),
+      timestamp: 1_000_000n,
+      nBits: 0x07_0339_b8,
+      height: 6,
+      extensionRoot: new Uint8Array(32),
+      autolykosSolution: {
+        minerPk: new Uint8Array(33),
+        powOnetimePk: new Uint8Array(33),
+        nonce: new Uint8Array(8),
+        powDistance: 0n,
+      },
+      votes: new Uint8Array(3),
+      unparsedBytes: new Uint8Array(0),
+    };
+    const nodeBytes = serializeHeader(v1D0, { format: 'node' });
+    const nodeParsed = parseHeader(new ByteReader(nodeBytes), { format: 'node' });
+    const current = { ...mkHeader(7), parentId: nodeParsed.id };
+    const tx: TxBundle = {
+      txId: new Uint8Array(32), signingMessage: new Uint8Array(),
+      inputs: [], outputs: [], dataInputBoxes: [], txBytes: new Uint8Array(),
+    };
+    const deps = buildStatefulDeps(tx, blockWith({ height: 7 }), {
+      lastHeader: current,
+      rollingHeaders: [current, nodeParsed],
+      network: 'mainnet',
+      v2ActivationHeight: 417792,
+    }, 0);
+    const nodeId = deriveHeaderId(nodeParsed, { format: 'node' });
+    const sigmaId = deriveHeaderId(nodeParsed, { format: 'sigma' });
+    expect(deps.stateContext.preHeader.parentId).toEqual(nodeId);
+    expect(deps.stateContext.headers[0]!.id).toEqual(sigmaId);
+    expect(deps.stateContext.headers[0]!.id).not.toEqual(nodeId);
   });
 
   it("carries the voted block version through to stateContext.parameters.blockVersion", () => {
