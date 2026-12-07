@@ -2,215 +2,27 @@
  * Eval-only static type recovery for `MapCollection`, `Coll.map` (`12:3`), and
  * `Coll.flatMap` (`12:15`).
  *
- * Supplies JVM method signatures absent from `METHOD_SIGNATURES` (closed-range
- * accessors across `SGroupElement`, `SSigmaProp`, `SCollection`, `SOption`,
- * `SBox`, `SAvlTree`, `SContext`, `SHeader`, `SPreHeader`, `SGlobal`, numeric
- * conversions, plus polymorphic `SCollection`/`SOption` methods) so `Map`,
- * `12:3`, and `12:15` specialise against the JVM static type and reject
+ * Looks up JVM method signatures in `METHOD_SIGNATURES` (`mir/method-signatures.ts`)
+ * so `Map`, `12:3`, and `12:15` specialise against the JVM static type and reject
  * incompatible mappers via `stypeToRType(OV)` (`transformers.scala:40-46`,
  * `methods.scala:862-866, 1004-1007`, `SMethod.scala:177-199`).
  */
 
-import { NOTYPE_JVM, SANY_JVM, type Expr, type SType, type STypeVar } from '../mir/types'
+import { NOTYPE_JVM, SANY_JVM, type Expr, type SType } from '../mir/types'
 import { exprTpe, recordedValUseSource } from '../mir/expr-tpe'
 import { isJvmNumeric, isOwnSAny, numericTypeIndex } from '../mir/jvm-types'
 import { hasSAny, hasTypeVar } from '../mir/stype-helpers'
 import { methodSignature, specializeMethodRange, type MethodSignature } from '../mir/method-signatures'
 
-const SBOOL: SType = { tag: 'SBoolean' }
-const SBYTE: SType = { tag: 'SByte' }
-const SSHORT: SType = { tag: 'SShort' }
-const SINT: SType = { tag: 'SInt' }
-const SLONG: SType = { tag: 'SLong' }
-const SBIGINT: SType = { tag: 'SBigInt' }
-const SGE: SType = { tag: 'SGroupElement' }
-const SBOX: SType = { tag: 'SBox' }
-const SAVL: SType = { tag: 'SAvlTree' }
-const SHEADER: SType = { tag: 'SHeader' }
-const SPREHEADER: SType = { tag: 'SPreHeader' }
-const SCONTEXT: SType = { tag: 'SContext' }
-const SGLOBAL: SType = { tag: 'SGlobal' }
-const SCOLL_BYTE: SType = { tag: 'SColl', elem: SBYTE }
-const SCOLL_INT: SType = { tag: 'SColl', elem: SINT }
-const SCOLL_BOX: SType = { tag: 'SColl', elem: SBOX }
-const SCOLL_HEADER: SType = { tag: 'SColl', elem: SHEADER }
-const SCOLL_TOKENS: SType = {
-  tag: 'SColl',
-  elem: { tag: 'STuple', items: [SCOLL_BYTE, SLONG] },
-}
-const SCOLL_BYTE_PAIRS: SType = {
-  tag: 'SColl',
-  elem: { tag: 'STuple', items: [SCOLL_BYTE, SCOLL_BYTE] },
-}
-const SCOLL_BYTES: SType = { tag: 'SColl', elem: SCOLL_BYTE }
-const SOPTION_AVL: SType = { tag: 'SOption', elem: SAVL }
-const SOPTION_BYTES: SType = { tag: 'SOption', elem: SCOLL_BYTE }
-const IV_VAR: STypeVar = { name: 'IV' }
-const OV_VAR: STypeVar = { name: 'OV' }
-const T_VAR: STypeVar = { name: 'T' }
-const R_VAR: STypeVar = { name: 'R' }
-const IV_TPE: SType = { tag: 'STypeVar', name: 'IV' }
-const OV_TPE: SType = { tag: 'STypeVar', name: 'OV' }
-const T_TPE: SType = { tag: 'STypeVar', name: 'T' }
-const R_TPE: SType = { tag: 'STypeVar', name: 'R' }
-const SCOLL_IV: SType = { tag: 'SColl', elem: IV_TPE }
-const SCOLL_OV: SType = { tag: 'SColl', elem: OV_TPE }
-const SOPTION_T: SType = { tag: 'SOption', elem: T_TPE }
-const SOPTION_R: SType = { tag: 'SOption', elem: R_TPE }
-
-function numericCastSignatures(): Array<[string, MethodSignature]> {
-  const numericTypes: Array<[number, SType]> = [
-    [2, SBYTE], [3, SSHORT], [4, SINT], [5, SLONG], [6, SBIGINT],
-    [9, { tag: 'SUnsignedBigInt' }],
-  ]
-  const out: Array<[string, MethodSignature]> = []
-  for (const [typeId, recv] of numericTypes) {
-    out.push([`${typeId}:1`, { tDom: [recv], tRange: SBYTE }])
-    out.push([`${typeId}:2`, { tDom: [recv], tRange: SSHORT }])
-    out.push([`${typeId}:3`, { tDom: [recv], tRange: SINT }])
-    out.push([`${typeId}:4`, { tDom: [recv], tRange: SLONG }])
-    out.push([`${typeId}:5`, { tDom: [recv], tRange: SBIGINT }])
-  }
-  return out
-}
-
-export const MAP_SIGNATURE: MethodSignature = {
-  tDom: [
-    SCOLL_IV,
-    { tag: 'SFunc', args: [IV_TPE], result: OV_TPE, tpeParams: [] },
-  ],
-  tRange: SCOLL_OV,
-  tpeParams: [IV_VAR, OV_VAR],
-}
-
-export const FLAT_MAP_SIGNATURE: MethodSignature = {
-  tDom: [
-    SCOLL_IV,
-    { tag: 'SFunc', args: [IV_TPE], result: SCOLL_OV, tpeParams: [] },
-  ],
-  tRange: SCOLL_OV,
-  tpeParams: [IV_VAR, OV_VAR],
-}
-
-function boxRegisterSignatures(): Array<[string, MethodSignature]> {
-  // SBox.getRegV5 (99:7) and SBox.R0..R9 (99:9..18): all return SOption(STypeVar("T"))
-  // with no explicit type arguments in sigma-state 6.0.7 (methods.scala:1270-1286, 1329-1330).
-  const out: Array<[string, MethodSignature]> = [
-    ['99:7', { tDom: [SBOX, SINT], tRange: SOPTION_T, tpeParams: [T_VAR] }],
-  ]
-  for (let id = 9; id <= 18; id++) {
-    out.push([`99:${id}`, { tDom: [SBOX], tRange: SOPTION_T, tpeParams: [T_VAR] }])
-  }
-  return out
-}
-
-const EVAL_ONLY_SIGNATURES: ReadonlyMap<string, MethodSignature> = new Map<string, MethodSignature>([
-  ...numericCastSignatures(),
-  ...boxRegisterSignatures(),
-  // SGroupElement (methods.scala:647-674)
-  ['7:3', { tDom: [SGE, SBIGINT], tRange: SGE }],
-  ['7:4', { tDom: [SGE, SGE], tRange: SGE }],
-  ['7:5', { tDom: [SGE], tRange: SGE }],
-  // SSigmaProp (methods.scala:703-707)
-  ['8:1', { tDom: [{ tag: 'SSigmaProp' }], tRange: SCOLL_BYTE }],
-  ['8:2', { tDom: [{ tag: 'SSigmaProp' }], tRange: SBOOL }],
-  // SCollection (methods.scala:821-1106)
-  ['12:1', { tDom: [SCOLL_IV], tRange: SINT, tpeParams: [IV_VAR] }],
-  ['12:2', { tDom: [SCOLL_IV, SINT, IV_TPE], tRange: IV_TPE, tpeParams: [IV_VAR] }],
-  ['12:3', MAP_SIGNATURE],
-  ['12:4', { tDom: [SCOLL_IV, { tag: 'SFunc', args: [IV_TPE], result: SBOOL, tpeParams: [] }], tRange: SBOOL, tpeParams: [IV_VAR] }],
-  ['12:5', {
-    tDom: [SCOLL_IV, OV_TPE, { tag: 'SFunc', args: [OV_TPE, IV_TPE], result: OV_TPE, tpeParams: [] }],
-    tRange: OV_TPE,
-    tpeParams: [IV_VAR, OV_VAR],
-  }],
-  ['12:6', { tDom: [SCOLL_IV, { tag: 'SFunc', args: [IV_TPE], result: SBOOL, tpeParams: [] }], tRange: SBOOL, tpeParams: [IV_VAR] }],
-  ['12:7', { tDom: [SCOLL_IV, SINT, SINT], tRange: SCOLL_IV, tpeParams: [IV_VAR] }],
-  ['12:8', { tDom: [SCOLL_IV, { tag: 'SFunc', args: [IV_TPE], result: SBOOL, tpeParams: [] }], tRange: SCOLL_IV, tpeParams: [IV_VAR] }],
-  ['12:9', { tDom: [SCOLL_IV, SCOLL_IV], tRange: SCOLL_IV, tpeParams: [IV_VAR] }],
-  ['12:10', { tDom: [SCOLL_IV, SINT], tRange: IV_TPE, tpeParams: [IV_VAR] }],
-  ['12:15', FLAT_MAP_SIGNATURE],
-  ['12:20', { tDom: [SCOLL_IV, SINT, IV_TPE], tRange: SCOLL_IV, tpeParams: [IV_VAR] }],
-  ['12:21', { tDom: [SCOLL_IV, SCOLL_INT, SCOLL_IV], tRange: SCOLL_IV, tpeParams: [IV_VAR] }],
-  ['12:26', { tDom: [SCOLL_IV, IV_TPE, SINT], tRange: SINT, tpeParams: [IV_VAR] }],
-  ['12:29', { tDom: [SCOLL_IV, SCOLL_OV], tRange: { tag: 'SColl', elem: { tag: 'STuple', items: [IV_TPE, OV_TPE] } }, tpeParams: [IV_VAR, OV_VAR] }],
-  // SOption (methods.scala:750-785)
-  ['36:2', { tDom: [SOPTION_T], tRange: SBOOL, tpeParams: [T_VAR] }],
-  ['36:3', { tDom: [SOPTION_T], tRange: T_TPE, tpeParams: [T_VAR] }],
-  ['36:4', { tDom: [SOPTION_T, T_TPE], tRange: T_TPE, tpeParams: [T_VAR] }],
-  ['36:7', { tDom: [SOPTION_T, { tag: 'SFunc', args: [T_TPE], result: R_TPE, tpeParams: [] }], tRange: SOPTION_R, tpeParams: [T_VAR, R_VAR] }],
-  ['36:8', { tDom: [SOPTION_T, { tag: 'SFunc', args: [T_TPE], result: SBOOL, tpeParams: [] }], tRange: SOPTION_T, tpeParams: [T_VAR] }],
-  // SBox (methods.scala:1297-1350)
-  ['99:1', { tDom: [SBOX], tRange: SLONG }],
-  ['99:2', { tDom: [SBOX], tRange: SCOLL_BYTE }],
-  ['99:3', { tDom: [SBOX], tRange: SCOLL_BYTE }],
-  ['99:4', { tDom: [SBOX], tRange: SCOLL_BYTE }],
-  ['99:5', { tDom: [SBOX], tRange: SCOLL_BYTE }],
-  ['99:6', { tDom: [SBOX], tRange: { tag: 'STuple', items: [SINT, SCOLL_BYTE] } }],
-  ['99:8', { tDom: [SBOX], tRange: SCOLL_TOKENS }],
-  // SAvlTree (methods.scala:1391-1660)
-  ['100:1', { tDom: [SAVL], tRange: SCOLL_BYTE }],
-  ['100:2', { tDom: [SAVL], tRange: SBYTE }],
-  ['100:3', { tDom: [SAVL], tRange: SINT }],
-  ['100:4', { tDom: [SAVL], tRange: { tag: 'SOption', elem: SINT } }],
-  ['100:5', { tDom: [SAVL], tRange: SBOOL }],
-  ['100:6', { tDom: [SAVL], tRange: SBOOL }],
-  ['100:7', { tDom: [SAVL], tRange: SBOOL }],
-  ['100:8', { tDom: [SAVL, SBYTE], tRange: SAVL }],
-  ['100:9', { tDom: [SAVL, SCOLL_BYTE, SCOLL_BYTE], tRange: SBOOL }],
-  ['100:10', { tDom: [SAVL, SCOLL_BYTE, SCOLL_BYTE], tRange: SOPTION_BYTES }],
-  ['100:11', { tDom: [SAVL, SCOLL_BYTES, SCOLL_BYTE], tRange: { tag: 'SColl', elem: SOPTION_BYTES } }],
-  ['100:12', { tDom: [SAVL, SCOLL_BYTE_PAIRS, SCOLL_BYTE], tRange: SOPTION_AVL }],
-  ['100:13', { tDom: [SAVL, SCOLL_BYTE_PAIRS, SCOLL_BYTE], tRange: SOPTION_AVL }],
-  ['100:14', { tDom: [SAVL, SCOLL_BYTES, SCOLL_BYTE], tRange: SOPTION_AVL }],
-  ['100:15', { tDom: [SAVL, SCOLL_BYTE], tRange: SAVL }],
-  // SContext (methods.scala:1736-1745)
-  ['101:1', { tDom: [SCONTEXT], tRange: SCOLL_BOX }],
-  ['101:2', { tDom: [SCONTEXT], tRange: SCOLL_HEADER }],
-  ['101:3', { tDom: [SCONTEXT], tRange: SPREHEADER }],
-  ['101:4', { tDom: [SCONTEXT], tRange: SCOLL_BOX }],
-  ['101:5', { tDom: [SCONTEXT], tRange: SCOLL_BOX }],
-  ['101:6', { tDom: [SCONTEXT], tRange: SINT }],
-  ['101:7', { tDom: [SCONTEXT], tRange: SBOX }],
-  ['101:8', { tDom: [SCONTEXT], tRange: SINT }],
-  ['101:9', { tDom: [SCONTEXT], tRange: SAVL }],
-  ['101:10', { tDom: [SCONTEXT], tRange: SCOLL_BYTE }],
-  ['101:11', { tDom: [SCONTEXT, SBYTE], tRange: SOPTION_T, tpeParams: [T_VAR] }],
-  // SHeader (methods.scala:1797-1812)
-  ['104:1', { tDom: [SHEADER], tRange: SCOLL_BYTE }],
-  ['104:2', { tDom: [SHEADER], tRange: SBYTE }],
-  ['104:3', { tDom: [SHEADER], tRange: SCOLL_BYTE }],
-  ['104:4', { tDom: [SHEADER], tRange: SCOLL_BYTE }],
-  ['104:5', { tDom: [SHEADER], tRange: SAVL }],
-  ['104:6', { tDom: [SHEADER], tRange: SCOLL_BYTE }],
-  ['104:7', { tDom: [SHEADER], tRange: SLONG }],
-  ['104:8', { tDom: [SHEADER], tRange: SLONG }],
-  ['104:9', { tDom: [SHEADER], tRange: SINT }],
-  ['104:10', { tDom: [SHEADER], tRange: SCOLL_BYTE }],
-  ['104:11', { tDom: [SHEADER], tRange: SGE }],
-  ['104:12', { tDom: [SHEADER], tRange: SGE }],
-  ['104:13', { tDom: [SHEADER], tRange: SCOLL_BYTE }],
-  ['104:14', { tDom: [SHEADER], tRange: SBIGINT }],
-  ['104:15', { tDom: [SHEADER], tRange: SCOLL_BYTE }],
-  // SPreHeader (methods.scala:1840-1846)
-  ['105:1', { tDom: [SPREHEADER], tRange: SBYTE }],
-  ['105:2', { tDom: [SPREHEADER], tRange: SCOLL_BYTE }],
-  ['105:3', { tDom: [SPREHEADER], tRange: SLONG }],
-  ['105:4', { tDom: [SPREHEADER], tRange: SLONG }],
-  ['105:5', { tDom: [SPREHEADER], tRange: SINT }],
-  ['105:6', { tDom: [SPREHEADER], tRange: SGE }],
-  ['105:7', { tDom: [SPREHEADER], tRange: SCOLL_BYTE }],
-  // SGlobal (methods.scala:1871-1882)
-  ['106:1', { tDom: [SGLOBAL], tRange: SGE }],
-  ['106:2', { tDom: [SGLOBAL, SCOLL_BYTE, SCOLL_BYTE], tRange: SCOLL_BYTE }],
-])
+export const MAP_SIGNATURE: MethodSignature = methodSignature(12, 3)!
+export const FLAT_MAP_SIGNATURE: MethodSignature = methodSignature(12, 15)!
 
 const staticMemoBeforeV3 = new WeakMap<Expr, SType>()
 const staticMemoFromV3 = new WeakMap<Expr, SType>()
 
-/** Look up `(typeId, methodId)` across `EVAL_ONLY_SIGNATURES` and `METHOD_SIGNATURES`. */
+/** Look up `(typeId, methodId)` in `METHOD_SIGNATURES`. */
 export function evalMethodSignature(typeId: number, methodId: number): MethodSignature | undefined {
-  return EVAL_ONLY_SIGNATURES.get(`${typeId}:${methodId}`) ?? methodSignature(typeId, methodId)
+  return methodSignature(typeId, methodId)
 }
 
 interface StaticTypeFrame {

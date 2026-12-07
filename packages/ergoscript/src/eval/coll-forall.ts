@@ -43,8 +43,7 @@ import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { evalExpr } from './eval'
 import { extractCollItems, extractFuncValue } from './_coll-helpers'
-import { assertArgTypeResolved } from './_lambda'
-import { assertCheckedNode, assertCheckedValue } from './_check-type'
+import { invokeUnaryClosure } from './_lambda'
 
 // Outer cost: add_per_item_jit_cost(base=3, per_chunk=1, chunk_size=10, n)
 // Sigma-rust ref: coll_forall.rs:60
@@ -52,10 +51,6 @@ import { assertCheckedNode, assertCheckedValue } from './_check-type'
 const COLL_FORALL_OUTER_BASE = 3
 const COLL_FORALL_OUTER_PER_CHUNK = 1
 const COLL_FORALL_OUTER_CHUNK_SIZE = 10
-
-// Per-iter cost: add_jit_cost(5) per visited element before body eval
-// Sigma-rust ref: coll_forall.rs:29
-const COLL_FORALL_PER_ITER = 5
 
 /**
  * Evaluate a `ForAll` node. Mixed pattern: outer after children (FULL n), per-iter in loop.
@@ -90,36 +85,8 @@ export function evalForAll(e: ForAll, env: Env, ctx: EvalContext): SValue {
     inputColl.items.length
   )
 
-  const argId = closure.argIds[0]!
-
-  // 5. Loop: per-iter cost + env-extend + body eval + result-type check + short-circuit.
-  // Sigma-rust coll_forall.rs:62-66:
-  //   for item in normalized_input_vals {
-  //     let res = condition_call(item)?.try_extract_into::<bool>()?;
-  //     if !res { return Ok(false.into()); }
-  //   }
-  // TS uses immutable Env.extend — no save/restore needed.
-  // SHORT-CIRCUIT: return immediately on first FALSE (unlike Filter which visits ALL items).
-  // NOTE: This is the inverse of Exists (which short-circuits on first true).
   for (const item of inputColl.items) {
-    // Reject applying a lambda whose arg type is an unresolved type var (the JVM's
-    // "Unknown type T" throw at stypeToRType, Evaluation.scala:54-55). Per-element,
-    // so an empty input never binds and never throws.
-    assertArgTypeResolved(closure.argTpes[0]!)
-    // FuncValue.eval (values.scala:1074): Value.checkType reads the arg's declared type and the
-    // value's class against the item, before the AddToEnvironmentDesc 5 is charged and before
-    // the body is evaluated. Per-element ⇒ an empty input never checks. See eval/_check-type.ts.
-    assertCheckedValue(closure.argTpes[0]!, item, ctx.treeVersion ?? 0)
-    // Per-iter cost (sigma-rust coll_forall.rs:29: ctx.add_jit_cost(5)?).
-    // Only charged for VISITED items — short-circuit reduces the number of charges.
-    ctx.addCost(COLL_FORALL_PER_ITER)
-    const bodyEnv = closure.capturedEnv.extend(argId, item)
-
-    // Eval body (sigma-rust coll_forall.rs:31: func_value.body.eval(env, ctx)).
-    const itemRes = evalExpr(closure.body, bodyEnv, ctx)
-    // Lambda body (values.scala:1080): Value.checkType reads the body's declared type and the
-    // value's class after each application. See eval/_check-type.ts.
-    assertCheckedNode(closure.body, itemRes, ctx)
+    const itemRes = invokeUnaryClosure(closure, item, ctx)
 
     // Result-type check: ForAll's predicate MUST return Boolean.
     // sigma-rust uses try_extract_into::<bool>() which also errors on non-Boolean.

@@ -21,7 +21,7 @@
  * `src/crypto/hashes.ts`). sha256 always emits 32 bytes; no dkLen needed.
  */
 
-import { sha256 } from '@noble/hashes/sha2.js'
+import { sha2_256 } from '../crypto/hashes'
 import type { CalcSha256, SValue } from '../mir/types'
 import type { Env } from './env'
 import type { EvalContext } from './eval-context'
@@ -38,7 +38,7 @@ export function evalCalcSha256(
   const bytes = collByteToUint8Array(input, 'CalcSha256')
   // Pattern B: charge AFTER eval-child + AFTER type guard.
   ctx.addPerItemCost(80, 8, 64, bytes.length)
-  const digest = sha256(bytes)
+  const digest = sha2_256(bytes)
   // JVM `CalcSha256.eval`
   // (`data/shared/src/main/scala/sigma/ast/trees.scala:591-600`) calls
   // `SigmaDsl.sha256(inputV)` → `CSigmaDslBuilder.sha256`

@@ -54,15 +54,8 @@ import {
 import type { ErgoBoxCandidate } from '../types';
 import type { SType } from '@ergots/ergoscript';
 import { TxParseError } from '../errors';
+import { MAX_BOX_SIZE } from '../params';
 import { hex } from './_hex';
-
-/**
- * JVM `ErgoBox.MaxBoxSize` = `SigmaConstants.MaxBoxSize` = 4 * 1024
- * (sigma-rust `ErgoBox::MAX_BOX_SIZE`). The candidate span parses under a lazy
- * `positionLimit` window of this size, armed at the candidate start and
- * restored after the registers loop.
- */
-const ERGO_BOX_MAX_SIZE = 4096;
 
 /**
  * Parse one `ErgoBoxCandidate` body from the reader, resolving each token's
@@ -87,7 +80,7 @@ export function parseBoxCandidate(
   // span ends with the registers. Save/set/restore INLINE (no finally) — a
   // window overrun abandons the parse exactly like the reference.
   const previousPositionLimit = r.positionLimit;
-  r.positionLimit = r.position + ERGO_BOX_MAX_SIZE;
+  r.positionLimit = r.position + MAX_BOX_SIZE;
 
   // value — VLQ u64 (BoxValue::sigma_serialize), unsigned, NOT ZigZag.
   const value = r.readVlqBigInt();

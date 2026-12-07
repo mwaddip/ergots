@@ -19,20 +19,7 @@ export function isOwnSAny(t: SType): boolean {
 }
 
 /** `true` when `t` contains ergots' own unresolved `SAny` stand-in at any depth (not JVM `SAny` or `NoType`). */
-export function hasOwnSAny(t: SType): boolean {
-  if (isOwnSAny(t)) return true
-  switch (t.tag) {
-    case 'SColl':
-    case 'SOption':
-      return hasOwnSAny(t.elem)
-    case 'STuple':
-      return t.items.some(hasOwnSAny)
-    case 'SFunc':
-      return t.args.some(hasOwnSAny) || hasOwnSAny(t.result)
-    default:
-      return false
-  }
-}
+export { hasSAny as hasOwnSAny } from './stype-helpers'
 
 /**
  * The JVM's `SNumericType` order, `numericTypeIndex` (core/.../sigma/ast/SType.scala:412-556):

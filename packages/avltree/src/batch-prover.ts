@@ -831,7 +831,7 @@ export class BatchAVLProver {
         this.deepCloneNode(node.left),
         this.deepCloneNode(node.right),
         node.balance,
-        node.key ? new Uint8Array(node.key) : undefined,
+        node.key,
       )
     }
     // LabelNode

@@ -21,7 +21,7 @@
  * primitive lives in `crypto/hashes.ts` as `blake2b256`.
  */
 
-import { blake2b } from '@noble/hashes/blake2.js'
+import { blake2b256 } from '../crypto/hashes'
 import type { CalcBlake2b256, SValue } from '../mir/types'
 import type { Env } from './env'
 import type { EvalContext } from './eval-context'
@@ -38,7 +38,7 @@ export function evalCalcBlake2b256(
   const bytes = collByteToUint8Array(input, 'CalcBlake2b256')
   // Pattern B: charge AFTER eval-child + AFTER type guard.
   ctx.addPerItemCost(20, 7, 128, bytes.length)
-  const digest = blake2b(bytes, { dkLen: 32 })
+  const digest = blake2b256(bytes)
   // JVM `CalcBlake2b256.eval`
   // (`data/shared/src/main/scala/sigma/ast/trees.scala:545-554`) calls
   // `SigmaDsl.blake2b256(inputV)` → `CSigmaDslBuilder.blake2b256`

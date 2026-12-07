@@ -22,9 +22,13 @@
  * sigma-state 6.0.3; `HOF_FunDef_type_var_body.json`.
  */
 
-import type { SType } from '../mir/types'
+import type { Closure, SType, SValue } from '../mir/types'
 import { hasTypeVar } from '../mir/stype-helpers'
-import { EvalError } from './eval-context'
+import { EvalError, type EvalContext } from './eval-context'
+import { evalExpr } from './eval'
+import { assertCheckedNode, assertCheckedValue } from './_check-type'
+
+const ADD_TO_ENV_COST = 5
 
 /** Compact human render of an SType, surfacing the type-var name(s). */
 function renderType(t: SType): string {
@@ -62,4 +66,19 @@ export function assertArgTypeResolved(argTpe: SType): void {
       'apply-unresolved-type-var',
     )
   }
+}
+
+/**
+ * Invoke a unary `Closure` per JVM `FuncValue.eval` (`values.scala:1069-1086`):
+ * assert resolved arg type, check argument class, charge `AddToEnvironmentDesc` (5),
+ * extend `capturedEnv`, evaluate body, and check body result class.
+ */
+export function invokeUnaryClosure(closure: Closure, arg: SValue, ctx: EvalContext): SValue {
+  assertArgTypeResolved(closure.argTpes[0]!)
+  assertCheckedValue(closure.argTpes[0]!, arg, ctx.treeVersion ?? 0)
+  ctx.addCost(ADD_TO_ENV_COST)
+  const bodyEnv = closure.capturedEnv.extend(closure.argIds[0]!, arg)
+  const result = evalExpr(closure.body, bodyEnv, ctx)
+  assertCheckedNode(closure.body, result, ctx)
+  return result
 }

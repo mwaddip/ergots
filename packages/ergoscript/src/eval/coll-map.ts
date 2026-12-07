@@ -66,8 +66,7 @@ import type { Env } from './env'
 import { EvalError, type EvalContext } from './eval-context'
 import { evalExpr } from './eval'
 import { extractFuncValue } from './_coll-helpers'
-import { assertArgTypeResolved } from './_lambda'
-import { assertCheckedNode, assertCheckedValue } from './_check-type'
+import { invokeUnaryClosure } from './_lambda'
 import { evalStaticExprType } from './_eval-call-tpe'
 import { hasSAny } from '../mir/stype-helpers'
 import { sValueType } from './svalue-type'
@@ -78,10 +77,6 @@ import { assertRuntimeType, mapped, empty } from './_coll'
 const COLL_MAP_OUTER_BASE = 20
 const COLL_MAP_OUTER_PER_CHUNK = 1
 const COLL_MAP_OUTER_CHUNK_SIZE = 10
-
-// Per-iter cost: add_jit_cost(5) per element before body eval
-// Sigma-rust ref: coll_map.rs:31
-const COLL_MAP_PER_ITER = 5
 
 /**
  * Evaluate a `Map` node. Mixed pattern: outer after children, per-iter in loop.
@@ -142,39 +137,9 @@ export function evalMappedCollection(
     inputColl.items.length
   )
 
-  const argId = closure.argIds[0]!
-
-  // 5. Loop: per-iter cost + env-extend + body eval + body-tpe read.
-  // Mirrors JVM `FuncValue.eval` `values.scala:1069-1086`: for each item
-  // bind the arg (charging 5 for `AddToEnvironmentDesc`), evaluate the body,
-  // then `Value.checkType(body, res)` = `isValueOfType` — a SHAPE check that
-  // any `Coll[_]` fits an `SCollectionType`, any `Tuple2[_,_]` fits a pair
-  // `STuple`, etc. (`SType.scala:198-205`). The JVM's per-element RANGE
-  // check is shape-only: a `Coll[Long]` passes a lambda whose range is
-  // `Coll[Coll[Int]]`, and an empty `Coll[GroupElement]` passes one whose
-  // range is `Coll[Coll[Box]]` (SANTA `Coll.reference_store_ops` rows #20,
-  // #37). The JVM's rejection of a misfit is the per-item array store in
-  // `MapCollection.eval` (`transformers.scala:45`), which the module's
-  // `mapped` call below makes.
   const outItems: SValue[] = []
   for (const item of inputColl.items) {
-    // Reject applying a lambda whose arg type is an unresolved type var (the JVM's
-    // "Unknown type T" throw at stypeToRType, Evaluation.scala:54-55). Per-element,
-    // so an empty input never binds.
-    assertArgTypeResolved(closure.argTpes[0]!)
-    // FuncValue.eval (values.scala:1074): Value.checkType reads the arg's declared type and the
-    // value's class against the item, before the AddToEnvironmentDesc 5 is charged and before
-    // the body is evaluated. Per-element ⇒ an empty input never checks. See eval/_check-type.ts.
-    assertCheckedValue(closure.argTpes[0]!, item, ctx.treeVersion ?? 0)
-    // Per-iter cost: 5 for `AddToEnvironmentDesc` (JVM values.scala:1076).
-    ctx.addCost(COLL_MAP_PER_ITER)
-    const bodyEnv = closure.capturedEnv.extend(argId, item)
-    const itemRes = evalExpr(closure.body, bodyEnv, ctx)
-    // Lambda body (`data/shared/src/main/scala/sigma/ast/values.scala:1080`:
-    // `Value.checkType(body, res)`): the body's declared type and the value's class, after each
-    // application. See eval/_check-type.ts.
-    assertCheckedNode(closure.body, itemRes, ctx)
-    outItems.push(itemRes)
+    outItems.push(invokeUnaryClosure(closure, item, ctx))
   }
 
   // 6. Determine the output's elem type for the result Coll, and the store

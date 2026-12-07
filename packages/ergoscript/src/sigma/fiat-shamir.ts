@@ -48,10 +48,8 @@ import { serializeTree } from '../wire/ergo-tree'
 
 export const FIAT_SHAMIR_HASH_BYTES = 24
 
-/** Leaf marker — sigma-rust `fiat_shamir.rs::LEAF_PREFIX = 1`. */
-export const FS_LEAF_PREFIX = 1
-/** Internal-node marker — sigma-rust `fiat_shamir.rs::INTERNAL_NODE_PREFIX = 0`. */
-export const FS_INTERNAL_NODE_PREFIX = 0
+const FS_LEAF_PREFIX = 1
+const FS_INTERNAL_NODE_PREFIX = 0
 
 /**
  * Conjecture-type discriminants (sigma-rust `proof_tree.rs:131-135`). Used as
@@ -63,7 +61,7 @@ export const FS_INTERNAL_NODE_PREFIX = 0
  */
 export const FS_CONJ_AND = 0
 export const FS_CONJ_OR = 1
-export const FS_CONJ_THRESHOLD = 2
+const FS_CONJ_THRESHOLD = 2
 
 /** Maximum non-negative value writable as a signed 16-bit big-endian length field (i16::MAX). */
 const I16_MAX = 0x7fff
