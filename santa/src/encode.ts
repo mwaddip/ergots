@@ -1,6 +1,6 @@
 import type { SValue, SType } from '@ergots/ergoscript'
 import { serializeSValue, boxBytesOf } from '@ergots/ergoscript'
-import { ByteWriter } from '@ergots/scorex'
+import { ByteWriter, headerBytesOf } from '@ergots/scorex'
 import { bytesToHex } from './hex'
 import { stypeToSanta } from './stype'
 import type { Json } from './json'
@@ -38,7 +38,9 @@ export function encodeSValue(v: SValue, treeVersion: number): Json {
       // read from non-canonical bytes, and throws for one whose contents cannot be written.
       return { kind: 'Box', bytes_hex: bytesToHex(boxBytesOf(v.value)) }
     case 'Header':
-      return { kind: 'Header', bytes_hex: serializeBytesKind({ tag: 'SHeader' }, v, treeVersion) }
+      // The JVM's value is `h.ergoHeader.bytes`: the slice the header was parsed from, or its canonical
+      // serialization when constructed in memory (ErgoHeader.scala:132-136, EvalCore.scala:175-177).
+      return { kind: 'Header', bytes_hex: bytesToHex(headerBytesOf(v.value)) }
     case 'AvlTree':
       return { kind: 'AvlTree', bytes_hex: serializeBytesKind({ tag: 'SAvlTree' }, v, treeVersion) }
     case 'SigmaProp':

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ByteReader, parseHeader } from '@ergots/scorex';
+import { ByteReader } from '@ergots/scorex';
 import type { Header } from '@ergots/scorex';
 import { EvalError, parseSValue } from '@ergots/ergoscript';
 import type { ErgoBox, PreHeader } from '@ergots/ergoscript';
@@ -15,7 +15,7 @@ import { validateStateful } from '../../src/validate/stateful';
 import { TxValidationError } from '../../src/errors';
 import type { ChainParameters } from '../../src/types.ts';
 import { TESTNET_GENESIS_STATE_DIGEST } from '../_helpers';
-import { loadSantaTxEntries, santaTxInputs } from './_santa-tx';
+import { loadSantaTxEntries, nodeHeaderToSigma, parseNodeHeader, santaTxInputs } from './_santa-tx';
 
 const hexToBytes = (h: string): Uint8Array => {
   const a = new Uint8Array(h.length / 2);
@@ -55,10 +55,11 @@ function depsFor(e: Entry) {
   const tx = parseTransaction(hexToBytes(e.tx_bytes_hex), blockVersionContext(blockVersion));
   const inputBoxes = e.input_boxes_hex.map(parseBox);
   const dataInputBoxes = e.data_input_boxes_hex.map(parseBox);
-  const headers: Header[] = e.headers_hex.map((h) => parseHeader(new ByteReader(hexToBytes(h))));
+  const nodeHeaders: Header[] = e.headers_hex.map(parseNodeHeader);
+  const headers: Header[] = nodeHeaders.map(nodeHeaderToSigma);
   const ph = e.preHeader;
   const preHeader: PreHeader = {
-    version: ph.version, parentId: hexToBytes(ph.parentId), timestamp: BigInt(ph.timestamp),
+    version: ph.version, parentId: nodeHeaders.length > 0 ? nodeHeaders[0]!.id : new Uint8Array(32), timestamp: BigInt(ph.timestamp),
     nBits: ph.nBits, height: ph.height, minerPk: hexToBytes(ph.minerPk), votes: hexToBytes(ph.votes),
   };
   const parameters: ChainParameters = { ...e.parameters, blockVersion };

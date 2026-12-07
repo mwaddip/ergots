@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { blake2b256, ByteWriter, serializeHeader } from '@ergots/scorex';
+import { blake2b256, ByteReader, ByteWriter, serializeHeader } from '@ergots/scorex';
+import { parseNodeHeader, parseNodeHeaderFromReader } from '../src/header.ts';
 import { parseProof, serializeProof } from '../src/proof.ts';
 import { ProofParseError } from '../src/errors.ts';
 import { buildSyntheticProof, hexToBytes } from './helpers.ts';
@@ -32,7 +33,7 @@ function proofBytesWithRawSuffixTailHeader(
   baseProof: ReturnType<typeof proofWithHeaders>,
   rawTailHeader: Uint8Array,
 ): Uint8Array {
-  const canonicalTail = serializeHeader(baseProof.suffixTail[0]!);
+  const canonicalTail = serializeHeader(baseProof.suffixTail[0]!, { format: 'node' });
   const baseBytes = serializeProof(baseProof);
   // Layout at end of proof: [...beforeTail, vlq(canonicalTail.length), ...canonicalTail, continuousByte]
   const lenWriter = new ByteWriter();
@@ -262,5 +263,89 @@ describe('parseProof header points', () => {
     expect(blake2b256(nonCanonical)).not.toEqual(blake2b256(canonical));
     expect(tail.id).toEqual(blake2b256(serializeHeader(tail)));
     expect(tail.id).toEqual(blake2b256(canonical));
+  });
+
+  it('uses ergo-core node format for v1 d = 0 (01 00) and accepts v1 d >= 2^255 in proofs', () => {
+    // Ergo v6.0.8 AutolykosSolution.scala:7,69,82-83 (bcprov-jdk15to18 1.85.1):
+    // node HeaderSerializer emits 01 00 for d = 0n and parses d >= 2^255 without fitsIn256Bits.
+    const proof = proofWithHeaders();
+    const header = proof.suffixTail[0]!;
+    header.version = 1;
+    header.autolykosSolution.powOnetimePk = new Uint8Array(33);
+    header.autolykosSolution.powDistance = 0n;
+
+    const canonicalNodeZero = serializeHeader(header, { format: 'node' });
+    expect(canonicalNodeZero[245]).toBe(1);
+    expect(canonicalNodeZero[246]).toBe(0);
+
+    // Non-canonical dLen = 0 (sigma-state encoding) parses and derives the node 01 00 header ID.
+    const sigmaZero = serializeHeader(header, { format: 'sigma' });
+    expect(sigmaZero[245]).toBe(0);
+    expect(sigmaZero.length).toBe(canonicalNodeZero.length - 1);
+
+    const parsedZero = parseProof(proofBytesWithRawSuffixTailHeader(proof, sigmaZero));
+    const tailZero = parsedZero.suffixTail[0]!;
+    expect(tailZero.autolykosSolution.powDistance).toBe(0n);
+    expect(tailZero.id).toEqual(blake2b256(canonicalNodeZero));
+    // Re-serializing the proof preserves the canonical node 01 00 bytes.
+    const reparsedZero = parseProof(serializeProof(parsedZero));
+    expect(reparsedZero.suffixTail[0]!.id).toEqual(blake2b256(canonicalNodeZero));
+
+    // Wide v1 powDistance = 2^255 and 2^256 parse cleanly in proof headers.
+    for (const wideD of [1n << 255n, 1n << 256n]) {
+      header.autolykosSolution.powDistance = wideD;
+      const wideBytes = serializeHeader(header, { format: 'node' });
+      const parsedWide = parseProof(proofBytesWithRawSuffixTailHeader(proof, wideBytes));
+      const tailWide = parsedWide.suffixTail[0]!;
+      expect(tailWide.autolykosSolution.powDistance).toBe(wideD);
+      expect(tailWide.id).toEqual(blake2b256(wideBytes));
+    }
+  });
+
+  it('parseNodeHeader normalizes zero-tag infinity, handles v1 d = 0 and wide d, and rejects bad points or trailing bytes', () => {
+    const proof = proofWithHeaders();
+    const header = proof.suffixTail[0]!;
+    header.version = 1;
+    header.autolykosSolution.minerPk = new Uint8Array(33);
+    header.autolykosSolution.powOnetimePk = new Uint8Array(33);
+    header.autolykosSolution.powDistance = 0n;
+
+    const canonicalNodeZero = serializeHeader(header, { format: 'node' });
+    // Non-canonical zero-tag infinity (0x00 followed by 0xaa padding) plus dLen = 0 (sigma form).
+    const sigmaZero = serializeHeader(header, { format: 'sigma' });
+    const paddedInf = new Uint8Array(sigmaZero);
+    paddedInf.fill(0xaa, 172, 204); // minerPk payload bytes after leading 0x00 tag
+    const parsedInf = parseNodeHeader(paddedInf);
+    expect(parsedInf.autolykosSolution.minerPk).toEqual(new Uint8Array(33));
+    expect(parsedInf.id).toEqual(blake2b256(canonicalNodeZero));
+
+    // Wide v1 powDistance = 2^255 and 2^256 parse cleanly.
+    for (const wideD of [1n << 255n, 1n << 256n]) {
+      header.autolykosSolution.powDistance = wideD;
+      const wideBytes = serializeHeader(header, { format: 'node' });
+      const parsedWide = parseNodeHeader(wideBytes);
+      expect(parsedWide.autolykosSolution.powDistance).toBe(wideD);
+      expect(parsedWide.id).toEqual(blake2b256(wideBytes));
+    }
+
+    // Trailing bytes are rejected by strict parseNodeHeader with ProofParseError('trailing-bytes'),
+    // while parseNodeHeaderFromReader reads the header prefix and leaves trailing bytes unread.
+    const withTrailing = new Uint8Array(canonicalNodeZero.length + 1);
+    withTrailing.set(canonicalNodeZero);
+    withTrailing[canonicalNodeZero.length] = 0x01;
+    expect(() => parseNodeHeader(withTrailing)).toThrow(
+      expect.objectContaining({ name: ProofParseError.name, code: 'trailing-bytes' }),
+    );
+    const rTrailing = new ByteReader(withTrailing);
+    const parsedFromReader = parseNodeHeaderFromReader(rTrailing);
+    expect(parsedFromReader.id).toEqual(blake2b256(canonicalNodeZero));
+    expect(rTrailing.remaining).toBe(1);
+
+    // Malformed compressed point tag is rejected with ProofParseError('invalid-header-point').
+    const badPoint = new Uint8Array(canonicalNodeZero);
+    badPoint.set(badTag, 171);
+    expect(() => parseNodeHeader(badPoint)).toThrow(
+      expect.objectContaining({ name: ProofParseError.name, code: 'invalid-header-point' }),
+    );
   });
 });

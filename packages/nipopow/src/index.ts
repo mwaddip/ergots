@@ -1,5 +1,6 @@
 // Primary export: parsing, serialization, verification, comparison
 export { parseProof, serializeProof, type NipopowProof } from './proof.ts';
+export { parseNodeHeader, parseNodeHeaderFromReader } from './header.ts';
 export {
   verifyProof,
   verifyParsedProof,

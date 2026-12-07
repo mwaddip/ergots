@@ -2,6 +2,8 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
+import { blake2b256, serializeHeader, type Header } from '@ergots/scorex'
+import { bytesToHex, hexToBytes } from '../src/hex'
 import { runTransactionVector } from '../src/runner'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -56,8 +58,8 @@ describe('runTransactionVector — the transaction arm reads the voted block ver
     name: `block-version=${opts.blockVersion ?? 'unset'}, preHeader=${opts.preHeaderVersion}`,
     tx_bytes_hex: opts.txBytesHex,
     input_boxes_hex: [INPUT_BOX_HEX],
-    data_input_boxes_hex: [],
-    headers_hex: [],
+    data_input_boxes_hex: [] as string[],
+    headers_hex: [] as string[],
     preHeader: {
       version: opts.preHeaderVersion,
       parentId: '00'.repeat(32),
@@ -151,5 +153,141 @@ describe('runTransactionVector — the transaction arm reads the voted block ver
     expect(r.error).toBeNull()
     expect(r.valid).toBe(false)
     expect(r.reason).toBe('input-box-id-mismatch')
+  })
+
+  it('parses headers_hex in node format (wide v1 powDistance and d = 0 as 00/01 00) and projects Header.toSigma for scripts', () => {
+    const GEN_PK = hexToBytes('0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798')
+    const makeV1Header = (powDistance: bigint): Header => ({
+      version: 1,
+      id: new Uint8Array(32),
+      parentId: new Uint8Array(32),
+      adProofsRoot: new Uint8Array(32),
+      stateRoot: new Uint8Array(33),
+      transactionRoot: new Uint8Array(32),
+      timestamp: 1_000_000n,
+      nBits: 0x01000001,
+      height: 1,
+      extensionRoot: new Uint8Array(32),
+      autolykosSolution: {
+        minerPk: GEN_PK,
+        powOnetimePk: GEN_PK,
+        nonce: new Uint8Array(8),
+        powDistance,
+      },
+      votes: new Uint8Array(3),
+      unparsedBytes: new Uint8Array(0),
+    })
+
+    // Build a v0 spending script:
+    // BoolToSigmaProp(BinAnd(
+    //   EQ(CONTEXT.preHeader.parentId, <expectedNodeId>),
+    //   EQ(CONTEXT.HEADERS(0).id, <expectedSigmaId>)
+    // ))
+    const buildHeaderIdCheckTx = (expectedNodeIdHex: string, expectedSigmaIdHex: string) => {
+      const preHeaderParentId = 'db6902' + 'db6503fe' // SPreHeader.parentId(SContext.preHeader(Context))
+      const header0Id = 'db6801' + 'b2' + 'db6502fe' + '0400' + '00' // SHeader.id(ByIndex(SContext.HEADERS(Context), 0, None))
+      const treeHex =
+        '00' + // v0 ErgoTree header, no constants, no size flag
+        'd1' + // BoolToSigmaProp
+        'ed' + // BinAnd
+        '93' + preHeaderParentId + '0e20' + expectedNodeIdHex +
+        '93' + header0Id + '0e20' + expectedSigmaIdHex
+      const inputBoxHex = 'c0843d' + treeHex + '01' + '00' + '00' + '00'.repeat(32) + '00'
+      const boxIdHex = bytesToHex(blake2b256(hexToBytes(inputBoxHex)))
+      const txBytesHex = '01' + boxIdHex + '0000' + '00' + '00' + '01' + 'c0843d' + '0008d3' + '01' + '00' + '00'
+      return { inputBoxHex, txBytesHex }
+    }
+
+    // 1) v1 powDistance = 1 (control), 2^255, and 2^256: node HeaderSerializer accepts all three
+    //    without setup error, and node ID equals sigma ID (both serialize d > 0 identically).
+    for (const d of [1n, 1n << 255n, 1n << 256n]) {
+      const h = makeV1Header(d)
+      const wireBytes = serializeHeader(h, { format: 'node' })
+      const expectedIdHex = bytesToHex(blake2b256(wireBytes))
+      const { inputBoxHex, txBytesHex } = buildHeaderIdCheckTx(expectedIdHex, expectedIdHex)
+      const r = run({
+        ...baseEntry({ txBytesHex, blockVersion: 4, preHeaderVersion: 4 }),
+        input_boxes_hex: [inputBoxHex],
+        headers_hex: [bytesToHex(wireBytes)],
+      })
+      expect(r.error, `d=${d}`).toBeNull()
+      expect(r.valid, `d=${d}`).toBe(true)
+    }
+
+    // 1b) Trailing byte after a header is ignored (matching ErgoSerializer.parseBytes).
+    {
+      const h = makeV1Header(1n)
+      const wireBytes = serializeHeader(h, { format: 'node' })
+      const expectedIdHex = bytesToHex(blake2b256(wireBytes))
+      const { inputBoxHex, txBytesHex } = buildHeaderIdCheckTx(expectedIdHex, expectedIdHex)
+      const r = run({
+        ...baseEntry({ txBytesHex, blockVersion: 4, preHeaderVersion: 4 }),
+        input_boxes_hex: [inputBoxHex],
+        headers_hex: [bytesToHex(wireBytes) + '00'],
+      })
+      expect(r.error).toBeNull()
+      expect(r.valid).toBe(true)
+    }
+
+    // 2) v1 powDistance = 0 supplied as 00 (sigma) or 01 00 (node):
+    //    TxEngine sets preHeader.parentId to the canonical NODE ID (01 00), while Header.toSigma
+    //    sets CONTEXT.HEADERS(0).id to the canonical SIGMA ID (00). Because those IDs differ,
+    //    ErgoLikeContext constructor (ErgoLikeContext.scala:89) rejects both transactions before
+    //    script evaluation (`valid: false`, `preheader-parent-id-mismatch`).
+    const hZero = makeV1Header(0n)
+    const sigmaZeroBytes = serializeHeader(hZero, { format: 'sigma' })
+    const nodeZeroBytes = serializeHeader(hZero, { format: 'node' })
+    const nodeZeroIdHex = bytesToHex(blake2b256(nodeZeroBytes))
+    const sigmaZeroIdHex = bytesToHex(blake2b256(sigmaZeroBytes))
+    expect(nodeZeroIdHex).not.toBe(sigmaZeroIdHex)
+    const { inputBoxHex: zeroBoxHex, txBytesHex: zeroTxHex } = buildHeaderIdCheckTx(nodeZeroIdHex, sigmaZeroIdHex)
+    for (const rawHeaderBytes of [sigmaZeroBytes, nodeZeroBytes]) {
+      const r = run({
+        ...baseEntry({ txBytesHex: zeroTxHex, blockVersion: 4, preHeaderVersion: 4 }),
+        input_boxes_hex: [zeroBoxHex],
+        headers_hex: [bytesToHex(rawHeaderBytes)],
+      })
+      expect(r.error).toBeNull()
+      expect(r.valid).toBe(false)
+      expect(r.reason).toBe('preheader-parent-id-mismatch')
+    }
+
+    // 3) Two unlinked headers are rejected by ErgoLikeContext.scala:87 (`invalid-header-chain`).
+    {
+      const hNew = makeV1Header(1n)
+      const hOld = { ...makeV1Header(2n), height: 2 }
+      const hNewBytes = serializeHeader(hNew, { format: 'node' })
+      const hOldBytes = serializeHeader(hOld, { format: 'node' })
+      const hNewIdHex = bytesToHex(blake2b256(hNewBytes))
+      const { inputBoxHex, txBytesHex } = buildHeaderIdCheckTx(hNewIdHex, hNewIdHex)
+      const r = run({
+        ...baseEntry({ txBytesHex, blockVersion: 4, preHeaderVersion: 4 }),
+        input_boxes_hex: [inputBoxHex],
+        headers_hex: [bytesToHex(hNewBytes), bytesToHex(hOldBytes)],
+      })
+      expect(r.error).toBeNull()
+      expect(r.valid).toBe(false)
+      expect(r.reason).toBe('invalid-header-chain')
+    }
+
+    // 4) Empty headers_hex derives preHeader.parentId from Header.GenesisParentId (32 zero bytes,
+    //    TxEngine.scala:133), ignoring a non-zero parentId in the vector JSON.
+    {
+      const genesisParentHex = '00'.repeat(32)
+      const preHeaderParentId = 'db6902' + 'db6503fe'
+      const treeHex = '00' + 'd1' + '93' + preHeaderParentId + '0e20' + genesisParentHex
+      const inputBoxHex = 'c0843d' + treeHex + '01' + '00' + '00' + '00'.repeat(32) + '00'
+      const boxIdHex = bytesToHex(blake2b256(hexToBytes(inputBoxHex)))
+      const txBytesHex = '01' + boxIdHex + '0000' + '00' + '00' + '01' + 'c0843d' + '0008d3' + '01' + '00' + '00'
+      const base = baseEntry({ txBytesHex, blockVersion: 4, preHeaderVersion: 4 })
+      const r = run({
+        ...base,
+        input_boxes_hex: [inputBoxHex],
+        headers_hex: [],
+        preHeader: { ...base.preHeader, parentId: '22'.repeat(32) },
+      })
+      expect(r.error).toBeNull()
+      expect(r.valid).toBe(true)
+    }
   })
 })

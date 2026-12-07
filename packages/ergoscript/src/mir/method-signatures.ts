@@ -335,7 +335,24 @@ function explicitSubstFor(
 }
 
 /**
- * Static type of a parsed `MethodCall`.
+ * Specialized `method.stype.tRange` of a `MethodCall` BEFORE `MethodCall.tpe`'s
+ * second explicit substitution. Mirrors `MethodCallSerializer.getSpecializedMethodFor`
+ * (`MethodCallSerializer.scala:77-97`) and feeds `SMethod.extraDescriptors`
+ * (`SMethod.scala:108-115`).
+ */
+export function resolveSpecializedMethodRange(
+  sig: MethodSignature,
+  receiver: SType,
+  argTypes: readonly SType[],
+  explicitTypeArgs: Readonly<Record<string, SType>>
+): SType {
+  const explicitSubst = explicitSubstFor(sig, explicitTypeArgs)
+  const concreteMethod = withConcreteTypes(asFunction(sig), explicitSubst)
+  return specializeFor(concreteMethod, [receiver, ...argTypes]).result
+}
+
+/**
+ * Static type of a parsed `MethodCall` (`MethodCall.tpe`).
  *
  * Mirrors sigma-state v6.0.7 `MethodCallSerializer.scala:77-97`, followed by
  * the second explicit substitution in `values.scala:1355-1357`.
@@ -347,15 +364,34 @@ export function resolveMethodCallType(
   explicitTypeArgs: Readonly<Record<string, SType>>
 ): SType {
   const explicitSubst = explicitSubstFor(sig, explicitTypeArgs)
-  const concreteMethod = withConcreteTypes(asFunction(sig), explicitSubst)
-  const specialized = specializeFor(concreteMethod, [receiver, ...argTypes])
-  return explicitSubst.size === 0
-    ? specialized.result
-    : applySubst(specialized.result, explicitSubst)
+  const range = resolveSpecializedMethodRange(sig, receiver, argTypes, explicitTypeArgs)
+  return explicitSubst.size === 0 ? range : applySubst(range, explicitSubst)
 }
 
 /**
- * Static type of a parsed `PropertyCall`.
+ * Specialized `method.stype.tRange` of a `PropertyCall` BEFORE `MethodCall.tpe`'s
+ * second explicit substitution. Mirrors `PropertyCallSerializer.scala:36-50` and
+ * feeds `SMethod.extraDescriptors` (`SMethod.scala:108-115`).
+ */
+export function resolveSpecializedPropertyRange(
+  sig: MethodSignature,
+  receiver: SType | undefined,
+  explicitTypeArgs: Readonly<Record<string, SType>>
+): SType {
+  const explicitSubst = explicitSubstFor(sig, explicitTypeArgs)
+  if ((sig.explicitTypeArgs?.length ?? 0) > 0) {
+    return withConcreteTypes(asFunction(sig), explicitSubst).result
+  }
+  if (receiver === undefined) {
+    throw new Error(
+      'resolvePropertyCallType: receiver type is required when the signature has no explicit type arguments'
+    )
+  }
+  return specializeFor(asFunction(sig), [receiver]).result
+}
+
+/**
+ * Static type of a parsed `PropertyCall` (`MethodCall.tpe`).
  *
  * Mirrors sigma-state v6.0.7 `PropertyCallSerializer.scala:36-50`, followed
  * by `values.scala:1355-1357`. Explicit properties apply their declared type
@@ -368,16 +404,6 @@ export function resolvePropertyCallType(
   explicitTypeArgs: Readonly<Record<string, SType>>
 ): SType {
   const explicitSubst = explicitSubstFor(sig, explicitTypeArgs)
-  let method: SFuncType
-  if ((sig.explicitTypeArgs?.length ?? 0) > 0) {
-    method = withConcreteTypes(asFunction(sig), explicitSubst)
-  } else {
-    if (receiver === undefined) {
-      throw new Error(
-        'resolvePropertyCallType: receiver type is required when the signature has no explicit type arguments'
-      )
-    }
-    method = specializeFor(asFunction(sig), [receiver])
-  }
-  return explicitSubst.size === 0 ? method.result : applySubst(method.result, explicitSubst)
+  const range = resolveSpecializedPropertyRange(sig, receiver, explicitTypeArgs)
+  return explicitSubst.size === 0 ? range : applySubst(range, explicitSubst)
 }

@@ -6,7 +6,7 @@ import { MAX_BOX_SIZE, MAX_SCRIPT_SIZE, INTERPRETER_INIT_COST, resolveParameters
 import { hex, bytesEqual, I64_MAX } from './_bytes';
 import { blake2b256 } from '@ergots/scorex';
 import { signingMessage } from '../wire/signing-message';
-import { promoteCandidate, buildInputContext, JIT_COST_PER_BLOCK_COST } from '../context';
+import { promoteCandidate, buildInputContext, checkContextHeaders, JIT_COST_PER_BLOCK_COST } from '../context';
 import { storageRentVerdict, rentOutputIndicesDistinct, STORAGE_CONTRACT_COST } from './storage-rent';
 import { serializeBox } from './_box';
 
@@ -250,6 +250,12 @@ export function validateStateful(tx: ErgoLikeTransaction, deps: StatefulDeps): n
     throw new TxValidationError(`init cost ${startBlockBig} > limit ${maxBlockCost}`, 'cost-limit-exceeded');
   }
   let runningBlock = startBlock;   // ONE cumulative BLOCK-cost accumulator across all inputs (JVM model)
+
+  // Mirror ErgoTransaction.verifyInput (ErgoTransaction.scala:133) constructing ErgoContext
+  // before verifier.verify (which includes the storage-rent branch and checkSoftForkCondition):
+  // enforce ErgoLikeContext header-chain linkage and preHeader.parentId == headers[0].id once
+  // before the per-input loop.
+  checkContextHeaders(headers, preHeader);
 
   for (let i = 0; i < tx.inputs.length; i++) {
     const input = tx.inputs[i]!;

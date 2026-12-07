@@ -63,9 +63,9 @@ import {
 | `validateStateless` | function | Stateless checks (non-empty, no dup inputs, output sum no overflow) |
 | `validateStateful` | function | Full structural + per-input verify; requires `StatefulDeps` with `stateContext.parameters.blockVersion` and optional `accumulatedCost` (default 0); returns the cumulative block cost (`accumulatedCost + tx cost`) |
 | `TxParseError` | class | Typed parse / serialize error; `.code: TxParseErrorCode` |
-| `TxParseErrorCode` | type | `'token-table-index-out-of-range' \| 'count-out-of-range' \| 'extension-id-out-of-range' \| 'extension-v6-type' \| 'output-tree-not-reencodable'` |
+| `TxParseErrorCode` | type | `'token-table-index-out-of-range' \| 'count-out-of-range' \| 'extension-id-out-of-range' \| 'extension-unsupported-expr' \| 'extension-v6-type' \| 'output-tree-not-reencodable'` |
 | `TxValidationError` | class | Typed validation error; `.code: TxValidationErrorCode`; `.location?: TxValidationLocation` |
-| `TxValidationErrorCode` | type | 22-variant union (see Error handling section) |
+| `TxValidationErrorCode` | type | Typed union of stateless, structural, context-header, and per-input validation error codes (see Error handling section) |
 | `TxValidationLocation` | type | `{ inputIndex?, outputIndex?, boxId?, cause? }` |
 | `StatefulDeps` | interface | Input boxes + data-input boxes + state context + optional `accumulatedCost` (block cost so far, default 0) |
 | `StateContext` | interface | Script-visible headers, genesis state digest, pre-header, and chain parameters with required `blockVersion` |
@@ -285,7 +285,7 @@ const DEFAULT_PARAMETERS: Omit<ChainParameters, 'blockVersion'>;  // the seven e
                                                                   // a caller always names blockVersion
 ```
 
-Supply the exact headers the script sees. For a confirmed block, drop the block's own header from the node's window of up to ten. For an upcoming block, take up to nine from the current tip. The library passes the sequence through to `CONTEXT.headers` and uses its first header's state root. An empty sequence is valid and uses `genesisStateDigest` as the previous state root (ergo 6.0.8 `ErgoStateContext.scala:89-101,138,165,252`).
+Supply the exact headers the script sees. For a confirmed block, drop the block's own header from the node's window of up to ten. For an upcoming block, take up to nine from the current tip. Project each preceding node header through the JVM's `Header.toSigma` conversion (`Header.scala:162-179`: fresh header without retained input bytes, empty `unparsedBytes`, and `id = deriveHeaderId(header, { format: 'sigma' })`), while setting `preHeader.parentId` to the current block's node `parentId` (`deriveHeaderId(parentNodeHeader, { format: 'node' })`, or 32 zero bytes when `headers` is empty). For a v1 predecessor header with `powDistance = 0n`, the node ID (over `01 00`) and sigma ID (over `00`) differ, so the context header linkage check rejects with `'preheader-parent-id-mismatch'`, matching JVM `ErgoLikeContext.scala:86-89`. The library passes the sequence through to `CONTEXT.headers` and uses its first header's state root. An empty sequence is valid and uses `genesisStateDigest` as the previous state root (ergo 6.0.8 `ErgoStateContext.scala:89-101,138,165,252`).
 
 **Rule set (in order):**
 1. `stateContext.parameters.blockVersion`: read as the JVM's `Byte`, an integer wrapped as `.toByte` wraps it. A non-integer throws a `TypeError` before anything is validated. `activatedVersionOfBlock(blockVersion)` (from `@ergots/ergoscript`) is the activated script version for the spend check and each input's `activatedScriptVersion`, and the signed byte decides the height rules.
@@ -295,7 +295,8 @@ Supply the exact headers the script sees. For a confirmed block, drop the block'
 5. Per-output well-formedness: dust, future height, monotonic height (post-v3), negative height (post-v1), box/script size ≤ 4096, and the output's bytes written at tree version 1 (`output-not-serializable`, see "Error handling"). The box size (for the dust minimum and the size cap) is the output box's serialization, with its tree re-encoded; the script size is the tree's bytes as received.
 6. Token conservation: amount overflow, not-conserved, invalid minted token.
 7. `accumulatedCost` (default `0`, must be a non-negative safe integer) plus init/structural cost (block units) seeds the cumulative block-cost accumulator (`runningBlock`); reject if `accumulatedCost + initBlock` exceeds `maxBlockCost`.
-8. Per-input (block-cost, JVM-faithful), either:
+8. Context header linkage (`ErgoLikeContext.scala:86-89`, built at `ErgoTransaction.scala:133` before storage-rent and spend checks): adjacent script headers must satisfy `headers[i - 1].parentId === headers[i].id` (`'invalid-header-chain'`), and when `headers` is non-empty `headers[0].id === preHeader.parentId` (`'preheader-parent-id-mismatch'`).
+9. Per-input (block-cost, JVM-faithful), either:
    - **Storage rent** (the rent branch of the JVM's `ErgoInterpreter.verify`, ergo v6.0.6). It applies when the box is at least 1,051,200 blocks old, the proof is empty, and the extension holds var 127. If var 127 is not a `Short` or does not index an output, the input falls back to the spend check. Otherwise `checkExpiredBox`'s verdict is final: false throws `script-reduced-false` without consulting the script; true costs 50 block units (then `runningBlock > maxBlockCost` rejects). The recreation's registers are compared as the JVM compares stored register nodes: a Box-valued register by the nested box's id over its original bytes, and a `Tuple` expression never equal to a Constant. The storage fee is `storageFeeFactor × box bytes` as a 32-bit `Int` product, so it wraps for boxes of 1718 bytes and more at the default factor, as in the JVM. The box bytes are `boxBytesOf(box)`: a parsed box's bytes as received, as the JVM's `ErgoBox.bytes`.
    - **Spend check**, after the rent branch and `boxTreeOf(selfBox.ergoTreeBytes)`: `checkSoftForkCondition(tree, activatedVersionOfBlock(blockVersion))` from `@ergots/ergoscript`. On `'accept-unverified'` the input adds 0 to `runningBlock` (the JVM returns `(true, context.initCost)` and ergo-core starts each input at `initCost = 0`), runs no reduction, verifies no proof, and the loop continues. On `'proceed'` the input takes the **script path**: the box's tree under the box rules → reduce (`reduceWith` from `@ergots/ergoscript`, the JVM's `Interpreter.fullReduction`; for a tree with a Deserialize node its cost includes the interpreter's charges for the tree's bytes and for each decoded script; the context's `activatedScriptVersion` is set to the same activated version so the reduction-time readers follow the voted version) → `SigmaProp` check → accumulate `floor(reductionJit/10) + floor(estimateCryptoCost(result.value)/10)` (reject if `runningBlock > maxBlockCost`) → `verifySignature`. A tree whose version is above the activated version at or below 3 raises `EvalError('tree-version-above-activated')` from `checkSoftForkCondition`; a tree that degraded cannot be evaluated: the spend rejects with `EvalError('unparsed-ergotree')`, as in the JVM.
 
@@ -358,7 +359,7 @@ import {
   type StateContext,
 } from '@ergots/transaction';
 import { EvalError, VerifyError, type ErgoBox, type PreHeader } from '@ergots/ergoscript';
-import type { Header } from '@ergots/scorex';
+import { deriveHeaderId, type Header } from '@ergots/scorex';
 
 // 1. Parse the raw bytes under the block's version context.
 const txBytes: Uint8Array = /* … from node or wallet */;
@@ -372,8 +373,14 @@ validateStateless(tx);   // throws TxValidationError on failure
 // 3. Build StatefulDeps — supply the UTXO set + chain context.
 const inputBoxes: ErgoBox[] = /* … fetch from node by tx.inputs[i].boxId … */;
 const dataInputBoxes: ErgoBox[] = /* … */;
-const window: Header[] = /* … block's own header and up to nine predecessors, newest-first … */;
-const headers = window.slice(1);
+const window: Header[] = /* … block's own node header and up to nine predecessors, newest-first … */;
+// Project preceding node headers through Header.toSigma (sigma Header.id, empty unparsedBytes)
+// while keeping preHeader.parentId as the current block's node parentId.
+const headers = window.slice(1).map((h) => {
+  const sigma: Header = { ...h, id: new Uint8Array(32), unparsedBytes: new Uint8Array(0) };
+  sigma.id = deriveHeaderId(sigma, { format: 'sigma' });
+  return sigma;
+});
 const genesisStateDigest: Uint8Array = /* … chain's state digest before the first block … */;
 const preHeader: PreHeader = /* … from the block being validated … */;
 
@@ -512,6 +519,7 @@ type TxParseErrorCode =
   | 'token-table-index-out-of-range'
   | 'count-out-of-range'
   | 'extension-id-out-of-range'
+  | 'extension-unsupported-expr'
   | 'extension-v6-type'
   | 'output-tree-not-reencodable';
 ```
@@ -523,6 +531,7 @@ type TxParseErrorCode =
 | `'token-table-index-out-of-range'` | An output candidate references a token-table index beyond the transaction's distinct-token table. Parse only. |
 | `'count-out-of-range'` | inputs outside `[1, 65535]`; dataInputs outside `{0}∪[1, 65535]`; outputCandidates outside `[1, 32767]`; distinct-token count > 65535×255; an input's proof longer than `0xFFFF` bytes; a context-extension entry count ≥ 128 (count byte ≥ `0x80` on parse, more than 127 entries on serialize); a section's `verOrCount` or transaction count does not fit an `Int`, or the count is 0. Parse and serialize. |
 | `'extension-id-out-of-range'` | A context-extension variable-id byte is ≥ `0x80`. Parse only. |
+| `'extension-unsupported-expr'` | A context-extension value expression is not an `EvaluatedValue` node. Parse only. |
 | `'extension-v6-type'` | A context-extension value's type contains `Option`, `Header` or `UnsignedBigInt` (rule-1019 `CheckV6Type`). Parse only. |
 | `'output-tree-not-reencodable'` | An output tree parsed but cannot be written back; `cause` is the write error. The JVM rejects such a transaction at parse, since its transaction id writes every output tree. Parse only. |
 
@@ -542,6 +551,9 @@ try {
         break;
       case 'extension-id-out-of-range':
         console.error('context-extension variable id >= 0x80');
+        break;
+      case 'extension-unsupported-expr':
+        console.error('context-extension expression is not an EvaluatedValue');
         break;
       case 'extension-v6-type':
         console.error('context-extension value of a v6-only type');
@@ -572,15 +584,21 @@ interface TxValidationLocation {
   cause?: unknown;       // the underlying error, for 'output-not-serializable'; also the standard Error.cause
 }
 type TxValidationErrorCode =
-  // stateless
+  // stateless (ErgoTransaction.scala:91-101, rules 100-107)
   | 'inputs-empty'
   | 'outputs-empty'
+  | 'inputs-too-many'
+  | 'data-inputs-too-many'
+  | 'outputs-too-many'
+  | 'output-value-negative'
   | 'duplicate-input'
   | 'output-sum-overflow'
-  // stateful structural
+  // stateful structural (ErgoTransaction.scala:402-451 + verifyOutput)
   | 'input-box-count-mismatch'
   | 'input-box-id-mismatch'
   | 'data-input-box-mismatch'
+  | 'duplicate-data-inputs'
+  | 'duplicate-rent-output-index'
   | 'input-sum-overflow'
   | 'value-not-conserved'
   | 'output-below-min-value'
@@ -593,11 +611,16 @@ type TxValidationErrorCode =
   | 'token-not-conserved'
   | 'invalid-minted-token'
   | 'token-amount-invalid'
+  // context header linkage (ErgoLikeContext.scala:86-89; checked before per-input verify)
+  | 'invalid-header-chain'
+  | 'preheader-parent-id-mismatch'
   // per-input / cost
   | 'non-sigmaprop-result'
   | 'script-reduced-false'   // also a false storage-rent verdict (the JVM fails the same rule)
   | 'cost-limit-exceeded';   // accumulatedCost+initCost overrun OR per-input block-cost (eval+crypto, or 50 for rent) overrun; see note
 ```
+
+**Context header linkage (`'invalid-header-chain'`, `'preheader-parent-id-mismatch'`).** Before the per-input verify loop (and inside `buildInputContext`), the validator mirrors sigma-state's `ErgoLikeContext` constructor (`ErgoLikeContext.scala:86-89`, built at `ErgoTransaction.scala:133` before storage-rent and `checkSoftForkCondition`): adjacent script headers must satisfy `headers[i - 1].parentId === headers[i].id`, and when non-empty `headers[0].id === preHeader.parentId`.
 
 **The voted `blockVersion`.** `validateStateful` reads `stateContext.parameters.blockVersion` as the JVM's `Byte` (settings/Parameters.scala:80), an integer wrapped as `.toByte` wraps it. A call whose `blockVersion` is not an integer throws a `TypeError` before anything is validated: a caller compiled without the types meets the missing field there. The byte decides the height rules (`creation-height-in-future`, `creation-height-below-max-input`, `creation-height-negative`), and `activatedVersionOfBlock(blockVersion)` from `@ergots/ergoscript` arms the spend check and each input's `activatedScriptVersion`.
 

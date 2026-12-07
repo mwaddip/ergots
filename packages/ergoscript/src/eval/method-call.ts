@@ -49,6 +49,8 @@ import type { EvalContext } from './eval-context'
 import { EvalError } from './eval-context'
 import { activatedScriptVersion } from './_activated-version'
 import { hasSAny } from '../mir/stype-helpers'
+import { methodRangeTpe } from '../mir/expr-tpe'
+import { ExprTpeError } from '../mir/expr-tpe-error'
 import { specializeMethodRange } from '../mir/method-signatures'
 import { MAP_SIGNATURE, canSpecializeMapper, evalStaticExprType } from './_eval-call-tpe'
 import { evalExpr } from './eval'
@@ -144,7 +146,7 @@ export type HandlerFn = (
 interface HandlerEntry {
   handler: HandlerFn
   minVersion?: number // optional ErgoTreeVersion gate; undefined = always callable
-  runtimeDescriptor?: 'type-argument' | 'option-result'
+  runtimeDescriptor?: 'type-argument' | 'option-result' | 'option-elem'
 }
 
 function handlerKey(typeId: number, methodId: number): string {
@@ -196,6 +198,21 @@ export function evalPropertyCall(e: PropertyCall, env: Env, ctx: EvalContext): S
 }
 
 /**
+ * Resolve the JVM-specialized `method.stype.tRange` of a `MethodCall` or `PropertyCall`
+ * BEFORE `MethodCall.tpe`'s second explicit substitution (`MethodCallSerializer.scala:77-97`,
+ * `SMethod.scala:108-115`), returning `undefined` only if a hand-built MIR node raises
+ * `ExprTpeError`.
+ */
+function resolveMethodRangeType(e: MethodCall | PropertyCall, treeVersion: number): SType | undefined {
+  try {
+    return methodRangeTpe(e, treeVersion)
+  } catch (err) {
+    if (err instanceof ExprTpeError) return undefined
+    throw err
+  }
+}
+
+/**
  * Shared call evaluation mirroring JVM `MethodCall.eval` (`values.scala:1360-1391`) and
  * `SMethod.evalMethod` / `invokeFixed` descriptor conversion (`SMethod.scala:108-114`):
  * evaluate receiver, charge overhead 4, resolve fixed-method type descriptors, evaluate args,
@@ -215,10 +232,26 @@ function evalCall(
   const entry = HANDLERS.get(key)
   // MethodCall.eval resolves fixed-method descriptors after the overhead and
   // before evaluating arguments or charging the method's own cost.
+  // SMethod.extraDescriptors runs stypeToRType on the specialized method's mtype
+  // (after first explicit substitution AND argument unification, BEFORE MethodCall.tpe's
+  // second explicit substitution: MethodCallSerializer.scala:77-94, SMethod.scala:108-115),
+  // so e.g. Global.some[Q](1) unifies Q := SInt -> Option[SInt], while
+  // Global.fromBigEndianBytes[SFunc([Int], Int, [T])] still sees tpeParams=[T] and rejects here.
   if (entry?.runtimeDescriptor !== undefined && (ctx.treeVersion ?? 0) >= (entry.minVersion ?? 0)) {
-    const tpe = explicitTypeArgs['T']
-    if (tpe !== undefined) {
-      assertRuntimeType(entry.runtimeDescriptor === 'option-result' ? { tag: 'SOption', elem: tpe } : tpe)
+    const explicitT = explicitTypeArgs['T']
+    if (explicitT !== undefined) {
+      const rangeTpe = resolveMethodRangeType(e, ctx.treeVersion ?? 0)
+      let descriptorTpe: SType
+      if (entry.runtimeDescriptor === 'option-elem') {
+        // SBox.getReg (methods.scala:1342) and SContext.getVarFromInput (methods.scala:1760)
+        // pass m.stype.tRange.asOption.elemType to stypeToRType.
+        descriptorTpe = rangeTpe?.tag === 'SOption' ? rangeTpe.elem : (rangeTpe ?? explicitT)
+      } else if (entry.runtimeDescriptor === 'option-result') {
+        descriptorTpe = rangeTpe ?? { tag: 'SOption' as const, elem: explicitT }
+      } else {
+        descriptorTpe = rangeTpe ?? explicitT
+      }
+      assertRuntimeType(descriptorTpe)
     }
   }
   const args = argExprs.map((arg) => evalExpr(arg, env, ctx))
@@ -752,10 +785,11 @@ function registerHandlers(): void {
   // Source (JVM): sigma/ast/methods.scala:1986-1992 — FixedCost(JitCost(5)),
   // V3-gated (isV3OrLaterErgoTreeVersion). `some(value: T): Option[T]`.
   // Pattern A self-cost 5 (charged before obj check). Returns Some(arg) with
-  // elem = the wire explicit type arg T. minVersion 3 → the dispatcher rejects
+  // elem from the specialized Option[T] range (falling back to explicitTypeArgs['T']
+  // only for hand-built MIR without extra). minVersion 3 -> the dispatcher rejects
   // pre-V3 trees with 'tree-version-too-low' before this handler runs.
   HANDLERS.set(handlerKey(106, 9), {
-    handler: (obj, args, ctx, explicitTypeArgs) => {
+    handler: (obj, args, ctx, explicitTypeArgs, extra) => {
       ctx.addCost(5)
       if (obj.kind !== 'Global') {
         throw new EvalError(
@@ -769,10 +803,12 @@ function registerHandlers(): void {
           'method-not-implemented'
         )
       }
-      const elem = explicitTypeArgs['T']
-      if (!elem) {
+      const explicitT = explicitTypeArgs['T']
+      if (!explicitT) {
         throw new EvalError('SGlobal.some requires explicit type arg T', 'method-call-type-mismatch')
       }
+      const rangeTpe = extra ? resolveMethodRangeType(extra.mc, ctx.treeVersion ?? 0) : undefined
+      const elem = rangeTpe?.tag === 'SOption' ? rangeTpe.elem : explicitT
       return { kind: 'Option', elem, value: args[0]! }
     },
     runtimeDescriptor: 'option-result',
@@ -965,7 +1001,7 @@ function registerHandlers(): void {
       }
       return { kind: 'Option', elem, value: entry.value }
     },
-    runtimeDescriptor: 'type-argument',
+    runtimeDescriptor: 'option-elem',
     minVersion: 3,
   })
 
@@ -1578,7 +1614,7 @@ function registerHandlers(): void {
       }
       return { kind: 'Option', elem, value: entry.value }
     },
-    runtimeDescriptor: 'type-argument',
+    runtimeDescriptor: 'option-elem',
     minVersion: 3,
   })
 

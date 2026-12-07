@@ -89,6 +89,7 @@ import { assertSameBuild, currentBuildIdentity, type BuildIdentity } from './bui
 import { lockWalkOutputs } from './walk-lock.js';
 import {
     validateBlock,
+    decodeNodeHeaderPoint,
     V2_ACTIVATION_HEIGHT_MAINNET,
     type WalkerState,
 } from './validate-block.js';
@@ -98,6 +99,7 @@ import { validateTxIds } from './validate-tx-ids.js';
 import { DegradeCensus } from './degrade-census.js';
 import {
     ByteReader,
+    deriveHeaderId,
     parseHeader,
     type Header,
 } from '@ergots/scorex';
@@ -230,7 +232,11 @@ export async function rebuildWalkerState(
         const headerId = ids[0]!;
         const fragments = await node.getValidationFragments(headerId);
         const headerBytes = hexDecode(fragments.headerBytes);
-        const header = parseHeader(new ByteReader(headerBytes));
+        const header = parseHeader(new ByteReader(headerBytes), {
+            format: 'node',
+            validatePoint: decodeNodeHeaderPoint,
+        });
+        header.id = deriveHeaderId(header, { format: 'node' });
         ascending.push(header);
         ascendingBytes.push(headerBytes);
     }

@@ -28,6 +28,8 @@ export type TxValidationErrorCode =
   | 'creation-height-below-max-input' | 'creation-height-negative'
   | 'box-size-exceeded' | 'script-size-exceeded' | 'output-not-serializable'
   | 'token-not-conserved' | 'invalid-minted-token' | 'token-amount-invalid'
+  // context header linkage (ErgoLikeContext.scala:86-89)
+  | 'invalid-header-chain' | 'preheader-parent-id-mismatch'
   // per-input verify
   | 'non-sigmaprop-result' | 'script-reduced-false' | 'cost-limit-exceeded';
 export interface TxValidationLocation {

@@ -32,8 +32,8 @@ function hex(b: Uint8Array): string {
         const headerId = ids[0]!;
         const fragments = await c.getValidationFragments(headerId);
         const serverBytes = hexDecode(fragments.headerBytes);
-        const parsed = parseHeader(new ByteReader(serverBytes));
-        const reSerialized = serializeHeader(parsed);
+        const parsed = parseHeader(new ByteReader(serverBytes), { format: 'node' });
+        const reSerialized = serializeHeader(parsed, { format: 'node' });
         expect(hex(reSerialized)).toBe(hex(serverBytes));
         const computedId = hex(blake2b(serverBytes, { dkLen: 32 }));
         expect(computedId).toBe(headerId);

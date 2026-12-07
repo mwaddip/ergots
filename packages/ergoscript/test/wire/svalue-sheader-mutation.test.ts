@@ -53,6 +53,29 @@ function loadFixture(name: string): Uint8Array {
   return new Uint8Array(readFileSync(join(FIXTURE_DIR, `${name}.bin`)))
 }
 
+// Legacy synthetic v1-header fixtures on disk encode powDistance = 0 as [0x01, 0x00].
+// Canonicalize deterministically from the raw on-disk bytes (without running the codec under test)
+// so mutation kill-rate measurements test canonical sigma-state bytes without false positives.
+const NONCANON_V1_ZERO_OFFSETS: Readonly<Record<string, number>> = {
+  'sheader-constants-v3-single-v1-header': 252,
+  'sheader-constants-v3-coll-of-headers': 469,
+}
+
+function loadCanonicalFixture(name: string): Uint8Array {
+  const bytes = loadFixture(name)
+  const dLenOffset = NONCANON_V1_ZERO_OFFSETS[name]
+  if (dLenOffset === undefined) return bytes
+  expect(bytes[dLenOffset]).toBe(0x01)
+  expect(bytes[dLenOffset + 1]).toBe(0x00)
+  const out = new Uint8Array(bytes.length - 1)
+  out[0] = bytes[0]!
+  out[1] = bytes[1]! - 1
+  out.set(bytes.slice(2, dLenOffset), 2)
+  out[dLenOffset] = 0x00
+  out.set(bytes.slice(dLenOffset + 2), dLenOffset + 1)
+  return out
+}
+
 function byteEqual(a: Uint8Array, b: Uint8Array): boolean {
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
@@ -176,7 +199,7 @@ describe('SHeader-constant wire mutation testing (structural bytes)', () => {
   test.each(FIXTURES)(
     '%s achieves ≥90%% kill rate on structural bytes',
     (name) => {
-      const bytes = loadFixture(name)
+      const bytes = loadCanonicalFixture(name)
       const structural = structuralOffsets(bytes)
 
       let killed = 0
@@ -244,8 +267,8 @@ describe('SHeader-constant wire mutation testing (full fixture, informational)',
   test.each(FIXTURES)(
     '%s baseline round-trip passes (full-fixture kill rate logged, not asserted)',
     (name) => {
-      const bytes = loadFixture(name)
-      // Baseline: the original fixture round-trips byte-equal.
+      const bytes = loadCanonicalFixture(name)
+      // Baseline: the canonicalized fixture round-trips byte-equal.
       const tree = parseTree(bytes)
       const out = serializeTree(tree)
       expect(byteEqual(out, bytes)).toBe(true)

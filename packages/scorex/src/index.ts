@@ -18,17 +18,23 @@ export {
   readFixed,
   writeFixed,
 } from './digests.ts';
-export type { AutolykosSolution } from './autolykos-solution.ts';
+export type {
+  AutolykosSolution,
+  HeaderWireFormat,
+  AutolykosSolutionParseOptions,
+  AutolykosSolutionSerializeOptions,
+} from './autolykos-solution.ts';
 export {
   parseAutolykosSolution,
   serializeAutolykosSolution,
 } from './autolykos-solution.ts';
-export type { Header } from './header.ts';
+export type { Header, ParseHeaderOptions, SerializeHeaderOptions } from './header.ts';
 export {
   parseHeader,
   serializeHeader,
   serializeHeaderWithoutPow,
   deriveHeaderId,
+  headerBytesOf,
 } from './header.ts';
 export {
   calcBigN,

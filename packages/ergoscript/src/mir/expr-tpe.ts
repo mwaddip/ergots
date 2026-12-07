@@ -23,6 +23,8 @@ import {
   methodSignature,
   resolveMethodCallType,
   resolvePropertyCallType,
+  resolveSpecializedMethodRange,
+  resolveSpecializedPropertyRange,
 } from './method-signatures'
 
 import { ExprTpeError } from './expr-tpe-error'
@@ -35,6 +37,7 @@ import { ExprTpeError } from './expr-tpe-error'
  * the `Expr` shape does not change; a node with no record is typed from its children.
  */
 const callTypes = new WeakMap<Expr, SType>()
+const methodRanges = new WeakMap<Expr, SType>()
 
 /**
  * Record the type the call `e` was built with; `exprTpe` of `e` returns it from then on.
@@ -52,6 +55,34 @@ export function recordCallType(e: MethodCall | PropertyCall, t: SType): void {
 /** The type recorded for `e` by `recordCallType`, if any. */
 export function recordedCallType(e: Expr): SType | undefined {
   return callTypes.get(e)
+}
+
+/** Record `method.stype.tRange` (before `MethodCall.tpe`'s second explicit substitution). */
+export function recordMethodRange(e: MethodCall | PropertyCall, t: SType): void {
+  methodRanges.set(e, t)
+}
+
+/** The pre-second-substitution method range recorded for `e`, if any. */
+export function recordedMethodRange(e: Expr): SType | undefined {
+  return methodRanges.get(e)
+}
+
+/**
+ * Specialized `method.stype.tRange` for `e` before `MethodCall.tpe`'s second explicit
+ * substitution, matching `SMethod.extraDescriptors` (`SMethod.scala:108-115`).
+ */
+export function methodRangeTpe(e: MethodCall | PropertyCall, treeVersion: number): SType {
+  const recorded = methodRanges.get(e)
+  if (recorded !== undefined) return recorded
+  const sig = methodSignature(e.typeId, e.methodId)
+  if (sig === undefined) return { tag: 'SAny' }
+  if (e.tag === 'MethodCall') {
+    const argTypes = e.args.map((arg) => exprTpe(arg, treeVersion))
+    const receiver = exprTpe(e.obj, treeVersion)
+    return resolveSpecializedMethodRange(sig, receiver, argTypes, e.explicitTypeArgs)
+  }
+  const receiver = (sig.explicitTypeArgs?.length ?? 0) > 0 ? undefined : exprTpe(e.obj, treeVersion)
+  return resolveSpecializedPropertyRange(sig, receiver, e.explicitTypeArgs)
 }
 
 /**

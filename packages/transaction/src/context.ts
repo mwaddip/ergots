@@ -1,6 +1,8 @@
 import type { Header } from '@ergots/scorex';
 import type { ErgoBox, ContextExtension, SValue, PreHeader } from '@ergots/ergoscript';
 import { makeContext } from '@ergots/ergoscript';
+import { TxValidationError } from './errors';
+import { bytesEqual } from './validate/_bytes';
 import type { ErgoBoxCandidate } from './types';
 
 /** sigma-rust JitCost is 10x block cost (validate-tx.ts). */
@@ -27,8 +29,31 @@ export function promoteCandidate(c: ErgoBoxCandidate, txId: Uint8Array, index: n
 }
 
 /**
+ * Enforce sigma-state `ErgoLikeContext` constructor header-linkage checks
+ * (`ErgoLikeContext.scala:86-89`):
+ * - adjacent headers link newest-first (`headers[i - 1].parentId === headers[i].id`),
+ * - when non-empty, `headers[0].id === preHeader.parentId`.
+ */
+export function checkContextHeaders(headers: readonly Header[], preHeader: PreHeader): void {
+  for (let i = 1; i < headers.length; i++) {
+    if (!bytesEqual(headers[i - 1]!.parentId, headers[i]!.id)) {
+      throw new TxValidationError(
+        `Incorrect chain: headers[${i - 1}].parentId does not match headers[${i}].id`,
+        'invalid-header-chain',
+      );
+    }
+  }
+  if (headers.length > 0 && !bytesEqual(headers[0]!.id, preHeader.parentId)) {
+    throw new TxValidationError(
+      'preHeader.parentId should be id of the best header',
+      'preheader-parent-id-mismatch',
+    );
+  }
+}
+
+/**
  * Build the per-input context with the supplied script headers
- * (ergo 6.0.8 ErgoContext.scala:17-19, sigma-state 6.0.7 ErgoLikeContext.scala:169-171).
+ * (ergo 6.0.8 ErgoContext.scala:17-19, sigma-state 6.0.7 ErgoLikeContext.scala:86-89,169-171).
  * The previous state digest comes from the newest header or from genesis
  * (ErgoStateContext.scala:97-101, ErgoInterpreter.scala:103-106).
  */
@@ -54,6 +79,7 @@ export function buildInputContext(args: {
    *  `activatedVersionOfBlock(parameters.blockVersion)`. */
   activatedScriptVersion: number;
 }) {
+  checkContextHeaders(args.headers, args.preHeader);
   return makeContext({
     height: args.height,
     selfBox: args.selfBox,

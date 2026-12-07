@@ -1,7 +1,7 @@
 // JVM-faithfulness pins for scorex header parsing (adversarial-only edges).
 // Reference: ~/projects/sigmastate-interpreter HeaderWithoutPow.scala / ErgoHeader.scala.
 import { describe, test, expect } from 'vitest'
-import { parseHeader, serializeHeader, deriveHeaderId } from '../src/header.ts'
+import { parseHeader, serializeHeader, deriveHeaderId, headerBytesOf } from '../src/header.ts'
 import { ByteReader } from '../src/reader.ts'
 import { encodeVlqU } from '../src/vlq.ts'
 import { bytesToHex } from './helpers.ts'
@@ -155,12 +155,65 @@ describe('header (d) — id basis is the consumed input slice', () => {
   // RED: a v1 header with NON-MINIMAL d-bytes [0x00, 0x05] (value 5; minimal is
   // [0x05]). The consumed-slice id hashes the input verbatim; a re-serialization
   // id (current behavior) hashes the minimal form and differs.
-  test('non-minimal encoding: id hashes the input slice, not a re-serialization', () => {
+  test('non-minimal encoding: id and headerBytesOf preserve the input slice, while serializeHeader canonicalizes', () => {
     const bytes = buildHeader({ version: 1, dBytes: new Uint8Array([0x00, 0x05]) })
     const h = parseHeader(new ByteReader(bytes))
     expect(h.autolykosSolution.powDistance).toBe(5n)
     expect(bytesToHex(h.id)).toBe(bytesToHex(blake2b256(bytes))) // consumed slice
     expect(bytesToHex(h.id)).not.toBe(bytesToHex(deriveHeaderId(h))) // != re-serialization
+    expect(bytesToHex(headerBytesOf(h))).toBe(bytesToHex(bytes))
+    expect(bytesToHex(serializeHeader(h))).not.toBe(bytesToHex(bytes))
+    // Defensive copy: mutating the returned array or the original input (including Buffer
+    // views where .slice() aliases) does not alter retained bytes or h.id.
+    const snap = headerBytesOf(h)
+    snap[0] = (snap[0]! ^ 0xff)
+    expect(bytesToHex(headerBytesOf(h))).toBe(bytesToHex(bytes))
+    // Shallow clone is a distinct object and falls back to canonical serializeHeader.
+    expect(bytesToHex(headerBytesOf({ ...h }))).toBe(bytesToHex(serializeHeader(h)))
+
+    // Subclass simulating Node Buffer.prototype.slice() returning a shared view, plus real Buffer in Node.
+    const viewLike = Object.assign(new Uint8Array(bytes), {
+      slice(start?: number, end?: number) { return Uint8Array.prototype.subarray.call(this, start, end) },
+    })
+    const fromView = parseHeader(new ByteReader(viewLike))
+    const expectedHex = bytesToHex(bytes)
+    viewLike[0] = viewLike[0]! ^ 0xff
+    expect(bytesToHex(headerBytesOf(fromView))).toBe(expectedHex)
+    const snapView = headerBytesOf(fromView)
+    snapView[0] = snapView[0]! ^ 0xff
+    expect(bytesToHex(headerBytesOf(fromView))).toBe(expectedHex)
+
+    if (typeof Buffer !== 'undefined') {
+      const buf = Buffer.from(bytes)
+      const fromBuf = parseHeader(new ByteReader(buf))
+      const ret = headerBytesOf(fromBuf)
+      expect(Buffer.isBuffer(ret)).toBe(false)
+      buf[0] = buf[0]! ^ 0xff
+      ret[1] = ret[1]! ^ 0xff
+      expect(bytesToHex(headerBytesOf(fromBuf))).toBe(expectedHex)
+      expect(bytesToHex(fromBuf.id)).toBe(bytesToHex(blake2b256(bytes)))
+    }
+  })
+
+  test('format: node accepts v1 powDistance >= 2^255 and derives d=0 id from 01 00', () => {
+    const d255 = new Uint8Array([0x80, ...Array(31).fill(0x00)])
+    const bytes255 = buildHeader({ version: 1, dBytes: d255 })
+    const h255 = parseHeader(new ByteReader(bytes255), { format: 'node' })
+    expect(h255.autolykosSolution.powDistance).toBe(1n << 255n)
+    expect(bytesToHex(serializeHeader(h255, { format: 'node' }))).toBe(bytesToHex(bytes255))
+
+    const d256 = new Uint8Array([0x01, ...Array(32).fill(0x00)])
+    const bytes256 = buildHeader({ version: 1, dBytes: d256 })
+    const h256 = parseHeader(new ByteReader(bytes256), { format: 'node' })
+    expect(h256.autolykosSolution.powDistance).toBe(1n << 256n)
+
+    const zeroLen0 = buildHeader({ version: 1, dBytes: new Uint8Array(0) })
+    const zeroLen1 = buildHeader({ version: 1, dBytes: new Uint8Array([0x00]) })
+    const hz = parseHeader(new ByteReader(zeroLen0), { format: 'node' })
+    expect(hz.autolykosSolution.powDistance).toBe(0n)
+    expect(bytesToHex(serializeHeader(hz, { format: 'node' }))).toBe(bytesToHex(zeroLen1))
+    expect(bytesToHex(deriveHeaderId(hz, { format: 'node' }))).toBe(bytesToHex(blake2b256(zeroLen1)))
+    expect(bytesToHex(serializeHeader(hz))).toBe(bytesToHex(zeroLen0))
   })
 
   // GUARD: for a canonical (minimal) header the two bases coincide.

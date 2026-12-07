@@ -22,7 +22,7 @@
  * `code` is a free-form string. Per PLAN T8, valid codes for the header
  * phase are:
  *
- *   - 'byte-roundtrip-mismatch'      — serializeHeader(parseHeader(bytes)) !== bytes
+ *   - 'byte-roundtrip-mismatch'      - serializeHeader(parseHeader(bytes, { format: 'node' }), { format: 'node' }) !== bytes
  *   - 'autolykos-v2-verify-false'    — verifyAutolykosV2 returned false
  *   - 'v1-header-after-v2-activation' — version 1 header at height >= v2ActivationHeight
  *   - 'parent-link-mismatch'         — header.parentId !== state.lastHeader.id

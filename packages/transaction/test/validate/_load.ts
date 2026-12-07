@@ -22,8 +22,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { ByteReader, parseHeader } from '@ergots/scorex';
+import { ByteReader } from '@ergots/scorex';
 import type { Header } from '@ergots/scorex';
+import { nodeHeaderToSigma, parseNodeHeader } from './_santa-tx';
 import { parseSValue } from '@ergots/ergoscript';
 import type { ErgoBox, PreHeader } from '@ergots/ergoscript';
 
@@ -142,9 +143,9 @@ export function loadStatefulFixtureAsDeps(
         parseBoxBytes(hexToBytes(h)),
     );
 
-    // The script receives up to nine of the stored preceding headers.
+    // The script receives up to nine of the stored preceding headers, projected through Header.toSigma.
     const headers: Header[] = j.headersHex.slice(0, 9).map((h) =>
-        parseHeader(new ByteReader(hexToBytes(h))),
+        nodeHeaderToSigma(parseNodeHeader(h)),
     );
 
     // preHeader — timestamp from string → BigInt (precision-safe u64)

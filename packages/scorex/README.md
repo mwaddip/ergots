@@ -57,18 +57,29 @@ r.readBytes(n);         // a negative or non-integer n throws ReaderError('posit
 ### Block Header types and codecs
 
 ```ts
-import { parseHeader, serializeHeader, serializeHeaderWithoutPow, deriveHeaderId } from '@ergots/scorex';
-import type { Header, AutolykosSolution } from '@ergots/scorex';
+import {
+  parseHeader,
+  serializeHeader,
+  serializeHeaderWithoutPow,
+  deriveHeaderId,
+  headerBytesOf,
+} from '@ergots/scorex';
+import type { Header, AutolykosSolution, HeaderWireFormat } from '@ergots/scorex';
 
 const header = parseHeader(reader);   // derives id in-process; not read from wire
 const bytes  = serializeHeader(header);
+const raw    = headerBytesOf(header); // retained consumed wire slice (defensive copy), or canonical serializeHeader
 const id     = deriveHeaderId(header); // blake2b256(serializeHeader(header)); 32 bytes
 
 // Validate each point as it is read, as the JVM decodes it (GroupElementSerializer):
 const checked = parseHeader(reader, { validatePoint: (bytes, field) => validOrThrow(bytes, field) });
+
+// Node P2P / NiPoPoW HeaderSerializer basis (ergo-core / bcprov 1.85.1):
+const nodeHeader = parseHeader(reader, { format: 'node' }); // unbounded v1 powDistance; d=0 writes 01 00
+const nodeId     = deriveHeaderId(nodeHeader, { format: 'node' });
 ```
 
-`parseHeader(reader, { validatePoint })` calls `validatePoint` with each header point's 33 raw bytes (`minerPk`, and a v1 header's `powOnetimePk`) right after that point is read, and stores the bytes it returns. So an invalid point fails before the next field is read, as in the JVM. Without the option the points pass through unvalidated, as `@ergots/nipopow` reads them. A v1 solution's `d` is read even when its length byte is 0, so that read's window check is made.
+`parseHeader(reader, { validatePoint, format })` calls `validatePoint` with each header point's 33 raw bytes (`minerPk`, and a v1 header's `powOnetimePk`) right after that point is read, and stores the bytes it returns. So an invalid point fails before the next field is read, as in the JVM. Without the option the points pass through unvalidated. A v1 solution's `d` is read even when its length byte is 0, so that read's window check is made. `format` defaults to `'sigma'` (`sigma-state` `ErgoHeader.sigmaSerializer`: rejects v1 `powDistance >= 2^255`, writes `d = 0n` as `d_len = 0`); pass `format: 'node'` for `ergo-core` `HeaderSerializer` / `@ergots/nipopow` (no `2^255` parse bound, writes `d = 0n` as `01 00`). `headerBytesOf(header)` returns a fresh plain `Uint8Array` copy of the parsed slice keyed by object identity in a `WeakMap` (shallow clones `{ ...h }` fall back to `serializeHeader`; mutating fields in place does not refresh retained bytes; `@ergots/nipopow` overrides `header.id` with the canonical node hash).
 
 ### Digest helpers
 

@@ -730,10 +730,10 @@ New `SType { tag: 'SUnsignedBigInt' }` and `SValue { kind: 'UnsignedBigInt'; val
 
 | Method | typeId:methodId | Cost | Returns | Notes |
 |---|---|---|---|---|
-| `Global.some` | 106:9 | 5 | `Option[T]` | 1-arg MethodCall; `T` from explicit wire type arg |
-| `Global.none` | 106:10 | 5 | `Option[T]` | 0-arg PropertyCall; `T` from explicit wire type arg |
+| `Global.some` | 106:9 | 5 | `Option[T]` | 1-arg MethodCall; `T` from the specialized `Option[T]` range (`MethodCallSerializer.scala:77-97`, unifying explicit wire type arg with the argument's static type) |
+| `Global.none` | 106:10 | 5 | `Option[T]` | 0-arg PropertyCall; `T` from the specialized `Option[T]` range (explicit wire type arg) |
 | `Global.serialize` | 106:3 | DynamicCost | `Coll[Byte]` | The argument's static type drives serialization. `Coll[Byte]` and `Coll[Boolean]` require the matching backing array class after the length write, including for empty collections. A static Unit slot writes no bytes without inspecting the runtime class; None writes only its option tag. Unresolved ergots-own `SAny` falls back to the runtime value type; non-serializable types produce `'global-serialize-failed'`. |
-| `Global.deserializeTo[T]` | 106:4 | `perItemCost(100, 32, 32, n)` | `T` | Bytes→SValue; MaxTreeDepth(110) enforced; → `'global-deserialize-failed'` |
+| `Global.deserializeTo[T]` | 106:4 | `perItemCost(100, 32, 32, n)` | `T` | Bytes->SValue driven by post-second-substitution `mc.tpe` (`methods.scala:1950-1951`, falling back to explicit `T` only on `ExprTpeError`); MaxTreeDepth(110) enforced; -> `'global-deserialize-failed'` |
 | `Global.fromBigEndianBytes[T]` | 106:5 | 10 | `T` (numeric) | Exact-length (Byte=1/Short=2/Int=4/Long=8) or max-32 (BigInt/UBI); → `'global-from-bigendian-bytes-failed'` |
 | `Global.encodeNbits` | 106:6 | 25 | `Long` | `SBigInt` → Bitcoin-compact nBits encoding |
 | `Global.decodeNbits` | 106:7 | 50 | `BigInt` | Bitcoin-compact `Long` → signed `BigInt`; → `'global-decode-nbits-failed'` on signed-256 overflow |

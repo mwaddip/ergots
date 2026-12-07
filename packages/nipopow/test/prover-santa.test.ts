@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ByteReader, parseHeader } from '@ergots/scorex';
+import { parseNodeHeader } from '../src/header.ts';
 import { prove, proveWithReader } from '../src/prover.ts';
 import { updateInterlinks, makePopowHeader } from '../src/interlinks.ts';
 import { serializeProof } from '../src/proof.ts';
@@ -17,7 +17,7 @@ const vectors = readdirSync(DIR).filter(f => f.endsWith('.json'))
 describe('JVM prover vectors (SANTA)', () => {
   for (const v of vectors) {
     const chain: PoPowHeader[] = v.chain.map((e: any) =>
-      makePopowHeader(parseHeader(new ByteReader(hexToBytes(e.headerHex))), e.interlinks.map(hexToBytes)));
+      makePopowHeader(parseNodeHeader(hexToBytes(e.headerHex)), e.interlinks.map(hexToBytes)));
 
     it(`${v.label}: our updateInterlinks reproduces every JVM interlinks vector`, () => {
       for (let i = 0; i + 1 < v.chain.length; i++) {

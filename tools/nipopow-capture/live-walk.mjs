@@ -47,11 +47,11 @@
 // normalizes `continuous` to `false` on both sides, still does the
 // filtered-prefix + surplus-attribution comparison above, still useful
 // against non-conformant or historical nodes.
-import { headerFromJson } from './json-codec.mjs';
+import { headerFromJson, parseNodeJson } from './json-codec.mjs';
 import { hexToBytes, bytesToHex } from './hex.mjs';
 import { proveWithReader, makePopowHeader } from '@ergots/nipopow/prover';
 import { serializeProof, verifyProof } from '@ergots/nipopow'; // parse/serialize/verify surface
-import { serializeHeader, blake2b256, ByteReader, parseHeader } from '@ergots/scorex';
+import { serializeHeader, blake2b256 } from '@ergots/scorex';
 
 const NODE = process.env.ERGO_NODE_URL ?? 'http://213.239.193.208:9053';
 const rawArgs = process.argv.slice(2);
@@ -102,49 +102,13 @@ function heightsForNextRecalculation(height, epochLength, useLastEpochs) {
   );
 }
 
-// Precision guard (discovered running this script — see task-9-report.md).
-// ROOT-CAUSE LOCATION: here, at the fetch/parse boundary — not
-// json-codec.mjs. json-codec.mjs's `BigInt(j.powSolutions.d)` is correct;
-// it only ever sees whatever its caller already parsed. The information is
-// lost earlier, the instant a plain `JSON.parse` (== res.json()) rounds an
-// oversized literal through an IEEE754 double — no code downstream of that
-// can recover it. So the fix belongs at the one place the raw wire text is
-// still available: the parse step itself, here in getJson.
-//
-// The JVM node's Autolykos v1 PoW-solution field `powSolutions.d` —
-// present on every version-1 header, and genesis (always in every proof's
-// `prefix`, unconditionally) is version 1 — is a raw, UNQUOTED,
-// exact-precision BigInt on the wire that runs 60-70+ digits (verified
-// live: genesis at height 1, raw text has
+// Precision guard (discovered running this script - see task-9-report.md).
+// Both this script and capture.mjs parse raw JVM node JSON via `parseNodeJson`
+// in json-codec.mjs, quoting bare 16+ digit integer literals before `JSON.parse`
+// so 60-70+ digit Autolykos v1 `powSolutions.d` values do not lose precision to
+// IEEE-754 doubles before `BigInt(...)` runs (for example genesis at height 1,
 // "d":46909460813884299753486408728361968139945651324239558400157099627).
-// A plain parse silently rounds this to a ~15-significant-digit double
-// before BigInt(...) ever runs, producing a wrong AutolykosSolution and a
-// wrong derived header id (the id gate in popowFromJson below caught it
-// immediately: "id gate failed at h=1" on the very first run of this
-// script, before this guard existed). Quoting any bare integer literal of
-// 16+ digits before parsing sidesteps the double round-trip entirely —
-// BigInt(string) parses the exact decimal digits, so json-codec.mjs's
-// existing BigInt(...) calls need no change; only the parse step here does.
 //
-// LATENT GAP ELSEWHERE (deferred, not this task's file to fix):
-// capture.mjs (Task 5, already merged) parses with a plain `res.json()`
-// too, with the identical exposure — it has simply never been pointed at a
-// version-1 (pre-height-417792) range, since its committed fixture only
-// covers heights 1,100,000-1,100,020 (version 3). It would not silently
-// corrupt a future fixture, though: capture.mjs has the same id-gate this
-// script does, so pointing it at a v1 height would fail loudly (thrown
-// error), not silently — but it would fail. Whoever next extends
-// capture.mjs's range below height 417792 needs this same guard (or the
-// `json-bigint`-based approach tools/mainnet-validate/harness already
-// uses for the identical class of problem).
-//
-// No new dependency here either: a small, tightly-scoped text transform
-// instead of pulling in json-bigint (separate npm project, not resolvable
-// from tools/nipopow-capture/ — see the file header of json-codec.mjs).
-function guardBigIntegers(text) {
-  return text.replace(/([:,[]\s*)(-?\d{16,})(\s*[,\]}])/g, '$1"$2"$3');
-}
-
 // Simple sequential retry-once (task-9-brief.md Step 1 caveat): the live
 // node occasionally answers a transient error (rate limit / reset) on an
 // otherwise-valid path. One retry, no backoff, no distinction between
@@ -154,7 +118,7 @@ async function getJson(path) {
     try {
       const res = await fetch(`${NODE}${path}`);
       if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-      return JSON.parse(guardBigIntegers(await res.text()));
+      return parseNodeJson(await res.text());
     } catch (err) {
       if (attempt >= 2) throw err;
       console.warn(`retry 1/1 for ${path}: ${err.message}`);
@@ -165,7 +129,7 @@ async function getJson(path) {
 /** Convert node PoPowHeader JSON → our PoPowHeader, id-gated, genesis-synthesized. */
 function popowFromJson(j) {
   const header = headerFromJson(j.header);
-  const derived = bytesToHex(blake2b256(serializeHeader(header)));
+  const derived = bytesToHex(blake2b256(serializeHeader(header, { format: 'node' })));
   if (derived !== j.header.id) throw new Error(`id gate failed at h=${j.header.height}`);
   const interlinks = (header.height === 1 ? [j.header.id] : j.interlinks).map(hexToBytes);
   // Rebuild the proof ourselves (makePopowHeader) — Task 5 proved this

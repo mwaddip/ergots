@@ -43,21 +43,48 @@ function loadFixture(name: string): Uint8Array {
   return new Uint8Array(readFileSync(join(FIXTURE_DIR, `${name}.bin`)))
 }
 
-const POSITIVE_FIXTURES = [
+const IDENTITY_FIXTURES = [
   'sheader-constants-v3-single-header',
-  'sheader-constants-v3-single-v1-header',
-  'sheader-constants-v3-coll-of-headers',
   'sheader-constants-v3-option-some',
   'sheader-constants-v3-option-none',
 ] as const
 
+// Legacy synthetic v1-header fixtures encode powDistance = 0 as non-canonical [0x01, 0x00].
+// JVM ErgoHeader.sigmaSerializer (BigIntegers.asUnsignedByteArray(ZERO)) canonicalizes d = 0
+// to dLen = 0 (empty d_bytes), shrinking each v1 zero-distance header and the tree's declared
+// size VLQ by 1 byte, and round-trips the canonical form byte-identically.
+const NONCANON_V1_ZERO_FIXTURES: ReadonlyArray<{ name: string; dLenOffset: number }> = [
+  { name: 'sheader-constants-v3-single-v1-header', dLenOffset: 252 },
+  { name: 'sheader-constants-v3-coll-of-headers', dLenOffset: 469 },
+]
+
 describe('SHeader SValue wire round-trip — V3 trees', () => {
-  test.each(POSITIVE_FIXTURES)('%s round-trips byte-equal', (name) => {
+  test.each(IDENTITY_FIXTURES)('%s round-trips byte-equal', (name) => {
     const bytes = loadFixture(name)
     const tree = parseTree(bytes)
     const out = serializeTree(tree)
     expect(out).toEqual(bytes)
   })
+
+  test.each(NONCANON_V1_ZERO_FIXTURES)(
+    '$name canonicalizes non-canonical v1 d=0 ([01, 00] -> [00]) and round-trips idempotently',
+    ({ name, dLenOffset }) => {
+      const bytes = loadFixture(name)
+      expect(bytes[dLenOffset]).toBe(0x01)
+      expect(bytes[dLenOffset + 1]).toBe(0x00)
+      const expected = new Uint8Array(bytes.length - 1)
+      expected[0] = bytes[0]!
+      // Size VLQ low byte decreases by 1 (no borrow for 0xfd -> 0xfc or 0xad -> 0xac).
+      expected[1] = bytes[1]! - 1
+      expected.set(bytes.slice(2, dLenOffset), 2)
+      expected[dLenOffset] = 0x00
+      expected.set(bytes.slice(dLenOffset + 2), dLenOffset + 1)
+
+      const out = serializeTree(parseTree(bytes))
+      expect(out).toEqual(expected)
+      expect(serializeTree(parseTree(out))).toEqual(out)
+    },
+  )
 })
 
 describe('SHeader SValue wire — V<3 rejection (NOT soft-fork-degradable)', () => {

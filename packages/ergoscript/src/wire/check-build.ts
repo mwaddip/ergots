@@ -32,8 +32,10 @@ import { NOTYPE_JVM } from '../mir/types'
 import {
   arithUpcastOf,
   exprTpe,
+  methodRangeTpe,
   recordArithUpcast,
   recordCallType,
+  recordMethodRange,
   recordRelationUpcast,
   recordedArithUpcast,
   recordedIndexUpcast,
@@ -244,6 +246,7 @@ export function checkBuild(e: Expr, site: BuildSite, v: number): void {
       // MethodCall.tpe is a val over the method specialized here (values.scala:1355), and Kiama's dup
       // passes that method to a rebuilt node, so the call's type is fixed now by the complete JVM
       // signature catalog. A non-catalogued pair can only be caller-built MIR (exprTpe's fallback).
+      recordMethodRange(e, methodRangeTpe(e, v))
       recordCallType(e, exprTpe(e, v))
       return
     }

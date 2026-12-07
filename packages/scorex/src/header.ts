@@ -25,11 +25,28 @@ import { decodeVlqU, encodeVlqU, readVlqU32 } from './vlq.ts';
 import { blake2b256 } from './crypto/blake2b256.ts';
 import { readFixed, writeFixed, BLOCK_ID_LEN, DIGEST32_LEN, AD_DIGEST_LEN } from './digests.ts';
 import { parseAutolykosSolution, serializeAutolykosSolution } from './autolykos-solution.ts';
-import type { AutolykosSolution, ValidatePointFn } from './autolykos-solution.ts';
+import type { AutolykosSolution, HeaderWireFormat, ValidatePointFn } from './autolykos-solution.ts';
 import { ReaderError } from './errors.ts';
 
 const VOTES_LEN = 3;
 const NBITS_LEN = 4; // raw big-endian u32
+const retainedHeaderBytes = new WeakMap<Header, Uint8Array>();
+
+/** Allocate a fresh plain Uint8Array copy so Node Buffer inputs never alias. */
+function copyBytes(view: Uint8Array): Uint8Array {
+  const out = new Uint8Array(view.byteLength);
+  out.set(view);
+  return out;
+}
+
+export interface ParseHeaderOptions {
+  validatePoint?: ValidatePointFn;
+  format?: HeaderWireFormat;
+}
+
+export interface SerializeHeaderOptions {
+  format?: HeaderWireFormat;
+}
 
 // JVM HeaderVersion.Interpreter60Version (HeaderWithoutPow.scala:143): the 6.0
 // block version. unparsedBytes payload is reserved for versions AFTER it.
@@ -68,13 +85,16 @@ export interface Header {
  *
  * `opts.validatePoint`, when given, is threaded through to
  * {@link parseAutolykosSolution} and applied right after each header point
- * (`minerPk`, and v1's `powOnetimePk`) is read — matching the JVM, which
+ * (`minerPk`, and v1's `powOnetimePk`) is read - matching the JVM, which
  * decodes each point through `GroupElementSerializer.parse` as it reads it
  * (`ErgoHeader.scala:73-74, 90`). Passed by `@ergots/ergoscript` and
  * `@ergots/nipopow`; omitted by callers that want the raw wire bytes
  * unvalidated.
+ *
+ * `opts.format` selects the v1 `powDistance` wire dialect (`'sigma'` default:
+ * `sigma-state` `d < 2^255` bound; `'node'`: `ergo-core` unbounded `d`).
  */
-export function parseHeader(reader: ByteReader, opts: { validatePoint?: ValidatePointFn } = {}): Header {
+export function parseHeader(reader: ByteReader, opts: ParseHeaderOptions = {}): Header {
   const start = reader.position;
   const version = reader.readU8();
 
@@ -128,7 +148,10 @@ export function parseHeader(reader: ByteReader, opts: { validatePoint?: Validate
 
   // AutolykosSolution: pass version so the parser can handle both v1 and v2.
   // v1 has additional pow_onetime_pk and pow_distance fields on the wire.
-  const autolykosSolution = parseAutolykosSolution(reader, version, opts.validatePoint);
+  const autolykosSolution = parseAutolykosSolution(reader, version, {
+    validatePoint: opts.validatePoint,
+    format: opts.format,
+  });
   const end = reader.position;
 
   // Derive ID: blake2b256 of the full serialized bytes
@@ -153,8 +176,22 @@ export function parseHeader(reader: ByteReader, opts: { validatePoint?: Validate
   // ErgoHeader.scala:132-140 id, :167-180 capture). deriveHeaderId() stays a
   // re-serialization helper for the construct-from-object path (it coincides
   // with this for canonical encodings).
-  header.id = blake2b256(reader.slice(start, end));
+  const consumed = reader.slice(start, end);
+  const retained = copyBytes(consumed);
+  retainedHeaderBytes.set(header, retained);
+  header.id = blake2b256(retained);
   return header;
+}
+
+/**
+ * Retained wire bytes of a parsed Header, or its canonical serialization when
+ * constructed in memory. Mirrors JVM `ErgoHeader.bytes` (`ErgoHeader.scala:132-136`).
+ * Keyed by object identity in a WeakMap: shallow clones (`{ ...h }`) fall back
+ * to `serializeHeader(h, opts)`, and callers always receive a fresh plain `Uint8Array`.
+ */
+export function headerBytesOf(header: Header, opts?: SerializeHeaderOptions): Uint8Array {
+  const retained = retainedHeaderBytes.get(header);
+  return retained !== undefined ? copyBytes(retained) : serializeHeader(header, opts);
 }
 
 /**
@@ -210,9 +247,9 @@ export function serializeHeaderWithoutPow(header: Header): Uint8Array {
  * Field order matches sigma-rust's `scorex_serialize` (serialize_without_pow + autolykos).
  * The `id` field is NOT included in the output (it is derived, not stored).
  */
-export function serializeHeader(header: Header): Uint8Array {
+export function serializeHeader(header: Header, opts: SerializeHeaderOptions = {}): Uint8Array {
   const withoutPow = serializeHeaderWithoutPow(header);
-  const solutionBytes = serializeAutolykosSolution(header.autolykosSolution, header.version);
+  const solutionBytes = serializeAutolykosSolution(header.autolykosSolution, header.version, opts);
   const out = new Uint8Array(withoutPow.length + solutionBytes.length);
   out.set(withoutPow, 0);
   out.set(solutionBytes, withoutPow.length);
@@ -223,9 +260,10 @@ export function serializeHeader(header: Header): Uint8Array {
  * Derive the Header ID: blake2b256 of the full serialized header bytes.
  * The `id` field on the input is NOT hashed -- it is the output.
  *
- * Per sigma-rust: id = blake2b256(serialize_without_pow + autolykos_bytes)
- * which is exactly the full serialized representation (id not included on wire).
+ * Pass `{ format: 'node' }` for `ergo-core` `HeaderSerializer` / NiPoPoW node-header
+ * IDs (where v1 `powDistance === 0n` encodes as `01 00`), or omit for `sigma-state`
+ * `ErgoHeader.sigmaSerializer` (`00`).
  */
-export function deriveHeaderId(header: Header): Uint8Array {
-  return blake2b256(serializeHeader(header));
+export function deriveHeaderId(header: Header, opts: SerializeHeaderOptions = {}): Uint8Array {
+  return blake2b256(serializeHeader(header, opts));
 }

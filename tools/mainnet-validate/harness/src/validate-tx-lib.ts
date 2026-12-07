@@ -8,11 +8,37 @@ import { parseTransaction, validateStateful, TxValidationError, blockVersionCont
 import type { StatefulDeps } from '@ergots/transaction';
 import { parseSValue } from '@ergots/ergoscript';
 import type { ErgoBox, PreHeader } from '@ergots/ergoscript';
-import { ByteReader } from '@ergots/scorex';
+import { ByteReader, deriveHeaderId } from '@ergots/scorex';
 import type { Header } from '@ergots/scorex';
 import type { BlockBundle, TxBundle } from './bundle-types.js';
 import type { WalkerState } from './validate-block.js';
 import { HarnessError } from './errors.js';
+
+/**
+ * Project a decoded Ergo node `Header` into the script-visible sigma `Header`
+ * (`Header.toSigma`, Header.scala:162-179; `CHeader.apply`, CHeader.scala:133-137):
+ * fresh object without retained input bytes, empty `unparsedBytes`, and `id`
+ * derived via sigma-state canonical serialization.
+ */
+export function nodeHeaderToSigma(h: Header): Header {
+  const sigma: Header = {
+    version: h.version,
+    id: new Uint8Array(32),
+    parentId: h.parentId,
+    adProofsRoot: h.adProofsRoot,
+    stateRoot: h.stateRoot,
+    transactionRoot: h.transactionRoot,
+    timestamp: h.timestamp,
+    nBits: h.nBits,
+    height: h.height,
+    extensionRoot: h.extensionRoot,
+    autolykosSolution: h.autolykosSolution,
+    votes: h.votes,
+    unparsedBytes: new Uint8Array(0),
+  };
+  sigma.id = deriveHeaderId(sigma, { format: 'sigma' });
+  return sigma;
+}
 
 /** Launch value of parameter 123 `BlockVersion` on each network
  *  (ergo `settings/LaunchParameters.scala:8-17`). A bundle with no
@@ -71,7 +97,7 @@ export function buildStatefulDeps(
   const inputBoxes = tx.inputs.map((i) => parseBox(i.spentBoxBytes));
   const dataInputBoxes = tx.dataInputBoxes.map((b) => parseBox(b));
   const currentHeader = state.rollingHeaders[0]!;
-  const preceding = state.rollingHeaders.slice(1, 10);
+  const preceding = state.rollingHeaders.slice(1, 10).map(nodeHeaderToSigma);
   const params = block.parameters;
   // The voted block version drives the activated script version and the
   // height rules in `validateStateful`. The bundle's `parameters.blockVersion`
