@@ -1,4 +1,5 @@
 import type { SigmaBoolean } from '../mir/types'
+import { VerifyError } from './errors'
 
 /**
  * Ahead-of-time sigma-protocol *verification* cost of a reduced SigmaBoolean,
@@ -12,37 +13,54 @@ import type { SigmaBoolean } from '../mir/types'
  *   Interpreter.scala:522-527 (ComputeCommitments_Schnorr 3400 / _DHT 6450),
  *   UnprovenTree.scala:210-221 (ToBytes_Schnorr 570 / _DHT 680 /
  *     ToBytes_ProofTreeConjecture 15).
- *
- * NOTE: the vendored sigma-rust crypto_cost.rs omits the +15
- * (ToBytes_ProofTreeConjecture) for Cthreshold — ergots follows the JVM.
  */
 const PROVE_DLOG = 10 + 3400 + 570        // 3980
 const PROVE_DHT = 10 + 6450 + 680         // 7140
 const TO_BYTES_CONJECTURE = 15            // Cand / Cor / Cthreshold node cost
 
 export function estimateCryptoCost(sb: SigmaBoolean): number {
-  switch (sb.tag) {
-    case 'TrivialProp':
-      return 0
-    case 'ProveDlog':
-      return PROVE_DLOG
-    case 'ProveDhTuple':
-      return PROVE_DHT
-    case 'Cand':
-    case 'Cor':
-      return TO_BYTES_CONJECTURE + sumChildren(sb.items)
-    case 'Cthreshold': {
-      const n = sb.items.length
-      const nCoefs = n - sb.k
-      const parsePoly = 10 + 10 * nCoefs          // ParsePolynomial PerItemCost(base 10, perChunk 10, chunk 1)
-      const evalPoly = (3 + 3 * nCoefs) * n        // EvaluatePolynomial PerItemCost(base 3, perChunk 3, chunk 1) × nChildren
-      return parsePoly + evalPoly + TO_BYTES_CONJECTURE + sumChildren(sb.items)
+  let total = 0
+  const stack: SigmaBoolean[] = [sb]
+  while (stack.length > 0) {
+    const cur = stack.pop()!
+    switch (cur.tag) {
+      case 'TrivialProp':
+        break
+      case 'ProveDlog':
+        total += PROVE_DLOG
+        break
+      case 'ProveDhTuple':
+        total += PROVE_DHT
+        break
+      case 'Cand':
+      case 'Cor':
+        total += TO_BYTES_CONJECTURE
+        for (let i = cur.items.length - 1; i >= 0; i--) stack.push(cur.items[i]!)
+        break
+      case 'Cthreshold': {
+        const n = cur.items.length
+        const k = cur.k
+        if (!Number.isInteger(k) || k < 0 || k > n || n > 0xff) {
+          throw new VerifyError(
+            `estimateCryptoCost: invalid Cthreshold k=${k}, n=${n}`,
+            'invalid-sigma-tree',
+          )
+        }
+        const nCoefs = n - k
+        const parsePoly = 10 + 10 * nCoefs          // ParsePolynomial PerItemCost(base 10, perChunk 10, chunk 1)
+        const evalPoly = (3 + 3 * nCoefs) * n        // EvaluatePolynomial PerItemCost(base 3, perChunk 3, chunk 1) * nChildren
+        total += parsePoly + evalPoly + TO_BYTES_CONJECTURE
+        for (let i = n - 1; i >= 0; i--) stack.push(cur.items[i]!)
+        break
+      }
+      default: {
+        const _exhaust: never = cur
+        throw new VerifyError(
+          `estimateCryptoCost: unknown SigmaBoolean tag ${JSON.stringify(_exhaust)}`,
+          'invalid-sigma-tree',
+        )
+      }
     }
   }
-}
-
-function sumChildren(items: SigmaBoolean[]): number {
-  let sum = 0
-  for (const it of items) sum += estimateCryptoCost(it)
-  return sum
+  return total
 }

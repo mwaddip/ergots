@@ -289,3 +289,4 @@ All four extend `Error` and expose a string `code`.
 | `missing-popow-header` | The reader returns null for a required header. |
 | `empty-interlinks` | `updateInterlinks` receives an empty vector for a non-genesis header. |
 | `malformed-interlinks` | `unpackInterlinks` receives a selected value whose length differs from 33 bytes. |
+| `cyclic-reader` | `proveWithReader` encounters a non-decreasing or non-finite header height while walking an interlink level. |

@@ -45,7 +45,10 @@ export function evalGlobalFromBigEndianBytes(
   // code; type system guarantees Coll[Byte] for well-typed trees).
   const bytes = collByteToUint8Array(args[0]!, 'Global.fromBigEndianBytes')
 
-  const T = explicitTypeArgs['T']!
+  const T = explicitTypeArgs['T']
+  if (!T) {
+    throw new EvalError('SGlobal.fromBigEndianBytes requires explicit type arg T', FAIL)
+  }
   switch (T.tag) {
     case 'SByte': {
       if (bytes.length !== 1) {

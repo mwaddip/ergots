@@ -93,11 +93,12 @@ function checkOutDir(santa: string, out: string): void {
     return join(existsSync(base) ? realpathSync(base) : base, ...rest);
   };
   const s = real(santa), o = real(out);
-  const within = (dir: string): boolean => o === dir || o.startsWith(dir + sep);
+  const withSep = (dir: string): string => (dir.endsWith(sep) ? dir : dir + sep);
+  const within = (dir: string): boolean => o === dir || o.startsWith(withSep(dir));
   if (o === s || within(join(s, "vectors")) || within(join(s, "oracle")))
     throw new Error(`${out}: the out-dir is inside the SANTA checkout's own tree (its root, vectors/ or oracle/); a runner never writes there`);
   // the run's first step clears <out-dir>/actuals and .children: a checkout under the out-dir could be among them
-  if (s.startsWith(o + sep)) throw new Error(`${out}: the out-dir contains the SANTA checkout (${s})`);
+  if (s.startsWith(withSep(o))) throw new Error(`${out}: the out-dir contains the SANTA checkout (${s})`);
 }
 
 export async function mainRun(runnerJson: string, santa: string, out: string, runFile: RunFile, child: ChildCommand): Promise<void> {
@@ -152,8 +153,14 @@ export async function mainRun(runnerJson: string, santa: string, out: string, ru
 
 /** A bounded file's child: run the one file, write its actuals, report its own peak (VmHWM, KiB) to `<out>.peak`. */
 export async function mainOne(santa: string, rel: string, outFile: string, runFile: RunFile): Promise<void> {
-  const path = join(santa, "vectors", rel);
+  const vectorsRoot = resolve(santa, "vectors");
+  const path = resolve(vectorsRoot, rel);
+  const rootPrefix = vectorsRoot.endsWith(sep) ? vectorsRoot : vectorsRoot + sep;
+  if (!path.startsWith(rootPrefix)) {
+    throw new Error(`vectors/${rel}: path escapes vectors directory`);
+  }
   writeJson(outFile, await runFile(path, readJson(path)));
   const hwm = readFileSync("/proc/self/status", "utf8").split("\n").find((l) => l.startsWith("VmHWM:"));
-  if (hwm !== undefined) writeFileSync(`${outFile}.peak`, hwm.split(/\s+/)[1]);
+  const token = hwm?.split(/\s+/)[1];
+  if (token !== undefined && /^\d+$/.test(token)) writeFileSync(`${outFile}.peak`, token);
 }

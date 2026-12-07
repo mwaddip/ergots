@@ -164,6 +164,9 @@ export function deserializeNode(bytes: Uint8Array, config: AvlTreeConfig): AvlNo
   if (bytes.length < 1) {
     throw new RangeError('deserializeNode: empty input')
   }
+  if (!Number.isSafeInteger(config.keyLength) || config.keyLength <= 0) {
+    throw new RangeError(`deserializeNode: invalid keyLength ${config.keyLength} (expected positive safe integer)`)
+  }
   const tag = bytes[0]!
   if (tag === LEAF_NODE_PREFIX) return deserializeLeaf(bytes, config)
   if (tag === INTERNAL_NODE_PREFIX) return deserializeInternal(bytes, config)

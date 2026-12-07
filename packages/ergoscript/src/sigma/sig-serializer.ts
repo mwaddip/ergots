@@ -84,7 +84,7 @@ export class ProofBytesReader {
       throw new RangeError(`readBytesUpTo: expected non-negative integer, got ${n}`)
     }
     const count = Math.min(n, this.remaining())
-    const slice = this.bytes.slice(this.pos, this.pos + count)
+    const slice = new Uint8Array(this.bytes.subarray(this.pos, this.pos + count))
     this.pos += count
     return slice
   }
@@ -99,7 +99,7 @@ export class ProofBytesReader {
         'truncated-signature'
       )
     }
-    const slice = this.bytes.slice(this.pos, this.pos + n)
+    const slice = new Uint8Array(this.bytes.subarray(this.pos, this.pos + n))
     this.pos += n
     return slice
   }

@@ -44,7 +44,7 @@ export class ByteWriter {
   writeBytes(bytes: Uint8Array): void {
     // Defensive copy: avoid aliasing the caller's buffer so a later mutation
     // of `bytes` doesn't silently corrupt our accumulated output.
-    this.chunks.push(bytes.slice());
+    this.chunks.push(new Uint8Array(bytes));
     this._length += bytes.length;
   }
 
@@ -60,8 +60,8 @@ export class ByteWriter {
    * 32 bits.
    */
   writeVlqU(value: number): void {
-    if (!Number.isInteger(value) || value < 0) {
-      throw new Error(`writeVlqU: invalid value: ${value}`);
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new RangeError(`writeVlqU: invalid value: ${value}`);
     }
     this.writeVlqBigInt(BigInt(value));
   }

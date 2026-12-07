@@ -202,7 +202,13 @@ export function serializeGetNipopowProof(req: GetNipopowProofRequest): Uint8Arra
   // enforces. Pre-fix the serializer would silently emit `{m:0,k:1}` etc., and the
   // parser would then reject the bytes — letting callers build wire messages
   // their own parser refuses.
-  if (req.m <= 0 || req.k <= 0 || req.m + req.k > 1000) {
+  if (
+    !Number.isInteger(req.m) ||
+    !Number.isInteger(req.k) ||
+    req.m <= 0 ||
+    req.k <= 0 ||
+    req.m + req.k > 1000
+  ) {
     throw new EnvelopeParseError(
       `GetNipopowProofRequest: m=${req.m}, k=${req.k}; require m>0, k>0, m+k<=1000`,
       'invalid-mk',

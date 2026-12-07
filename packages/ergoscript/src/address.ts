@@ -83,8 +83,9 @@ const MIN_ADDRESS_LENGTH = CHECKSUM_LENGTH + 2
 // a max-size address is still inherently O(n^2) — that is base58; user-facing
 // apps that never handle huge P2S scripts should apply a much smaller cap of
 // their own.)
+const MAX_BASE58_BYTES = 1 + MAX_TREE_SIZE + CHECKSUM_LENGTH
 const MAX_ADDRESS_STRING_LENGTH =
-  Math.ceil(((1 + MAX_TREE_SIZE + CHECKSUM_LENGTH) * 8) / Math.log2(58)) + 8
+  Math.ceil((MAX_BASE58_BYTES * 8) / Math.log2(58)) + 8
 
 /**
  * Thrown for address-level decode/encode failures: bad base58 input,
@@ -172,6 +173,12 @@ export function addressFromErgoTree(tree: ErgoTree, network: Network): string {
   }
   const pk = p2pkPublicKey(tree)
   if (pk !== null) {
+    if (pk.length !== 33) {
+      throw new AddressDecodeError(
+        `P2PK public key must be 33 bytes, got ${pk.length}`,
+        'invalid-p2pk-length',
+      )
+    }
     const prefix = network === 'mainnet' ? MAINNET_P2PK_PREFIX : TESTNET_P2PK_PREFIX
     return encodeAddressBytes(prefix, pk)
   }
@@ -328,6 +335,12 @@ const ALPHABET_MAP: Int8Array = (() => {
  * characters (the standard Bitcoin convention).
  */
 export function base58Encode(bytes: Uint8Array): string {
+  if (bytes.length > MAX_BASE58_BYTES) {
+    throw new AddressDecodeError(
+      `base58 input length ${bytes.length} exceeds maximum ${MAX_BASE58_BYTES}`,
+      'too-long',
+    )
+  }
   if (bytes.length === 0) return ''
   let zeros = 0
   while (zeros < bytes.length && bytes[zeros] === 0) zeros++
@@ -355,6 +368,12 @@ export function base58Encode(bytes: Uint8Array): string {
  * any non-alphabet character.
  */
 export function base58Decode(s: string): Uint8Array {
+  if (s.length > MAX_ADDRESS_STRING_LENGTH) {
+    throw new AddressDecodeError(
+      `base58 string length ${s.length} exceeds maximum ${MAX_ADDRESS_STRING_LENGTH}`,
+      'too-long',
+    )
+  }
   if (s.length === 0) return new Uint8Array(0)
   let zeros = 0
   while (zeros < s.length && s.charCodeAt(zeros) === ALPHABET.charCodeAt(0)) zeros++

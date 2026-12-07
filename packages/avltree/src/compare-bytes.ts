@@ -27,6 +27,9 @@ export function compareBytes(a: Uint8Array, b: Uint8Array): number {
  * sentinel as the engine's own ±inf gate. Not Ergo consensus.
  */
 export function negInfKey(keyLength: number): Uint8Array {
+  if (!Number.isSafeInteger(keyLength) || keyLength <= 0) {
+    throw new RangeError(`negInfKey: keyLength must be a positive safe integer, got ${keyLength}`)
+  }
   return new Uint8Array(keyLength)
 }
 
@@ -39,5 +42,8 @@ export function negInfKey(keyLength: number): Uint8Array {
  * sentinel as the engine's own ±inf gate. Not Ergo consensus.
  */
 export function posInfKey(keyLength: number): Uint8Array {
+  if (!Number.isSafeInteger(keyLength) || keyLength <= 0) {
+    throw new RangeError(`posInfKey: keyLength must be a positive safe integer, got ${keyLength}`)
+  }
   return new Uint8Array(keyLength).fill(0xff)
 }

@@ -183,6 +183,25 @@ export function makeContext(opts: EvalOpts = {}): EvalContext {
       )
     }
   }
+  if (opts.jitCostLimit !== undefined) {
+    if (typeof opts.jitCostLimit !== 'number' || Number.isNaN(opts.jitCostLimit) || opts.jitCostLimit < 0) {
+      throw new TypeError(
+        `makeContext: jitCostLimit must be a non-negative number, got ${String(opts.jitCostLimit)}`,
+      )
+    }
+  }
+  if (opts.treeVersion !== undefined) {
+    if (
+      typeof opts.treeVersion !== 'number' ||
+      !Number.isInteger(opts.treeVersion) ||
+      opts.treeVersion < 0 ||
+      opts.treeVersion > 7
+    ) {
+      throw new TypeError(
+        `makeContext: treeVersion must be an integer from 0 to 7, got ${String(opts.treeVersion)}`,
+      )
+    }
+  }
   const ctx: EvalContext = {
     jitCost: 0,
     jitCostLimit: opts.jitCostLimit,

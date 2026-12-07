@@ -120,7 +120,7 @@ function parseSigmaBooleanBody(r: ByteReader): SigmaBoolean {
       // core/shared/src/main/scala/sigma/data/SigmaBoolean.scala. So 0x00-lead
       // → canonical 33-zero identity (tail discarded); invalid non-0x00-lead
       // → throw.
-      const h = canonicalGePayload(r.readBytes(33).slice(), (cause) =>
+      const h = canonicalGePayload(new Uint8Array(r.readBytes(33)), (cause) =>
         new SigmaBooleanParseError(
           `ProveDlog.h is not a valid curve point: ${cause}`,
           'ec-point-invalid',
@@ -132,7 +132,7 @@ function parseSigmaBooleanBody(r: ByteReader): SigmaBoolean {
       // GroupElementSerializer-equivalent validate+normalize as ProveDlog.h
       // (JVM SigmaBoolean.scala:36-44,71-80 via ProveDHTupleSerializer).
       const readLeg = (name: string): Uint8Array =>
-        canonicalGePayload(r.readBytes(33).slice(), (cause) =>
+        canonicalGePayload(new Uint8Array(r.readBytes(33)), (cause) =>
           new SigmaBooleanParseError(
             `ProveDhTuple.${name} is not a valid curve point: ${cause}`,
             'ec-point-invalid',
@@ -274,5 +274,5 @@ export function serializeSigmaBoolean(sb: SigmaBoolean, w: ByteWriter): void {
  * Defensive copy.
  */
 export function proveDlogPublicKey(sb: SigmaBoolean): Uint8Array | null {
-  return sb.tag === 'ProveDlog' ? sb.h.slice() : null
+  return sb.tag === 'ProveDlog' ? new Uint8Array(sb.h) : null
 }

@@ -178,7 +178,9 @@ export function parseProofPackedTree(
   startingDigest: Uint8Array,
 ): ParseProofResult {
   // Pre-flight: shape checks the Rust `ensure!` macros do at lines 81-82 @568e7c3.
-  if (config.keyLength <= 0) return { ok: false, reason: 'proof-malformed' }
+  if (!Number.isSafeInteger(config.keyLength) || config.keyLength <= 0) {
+    return { ok: false, reason: 'proof-malformed' }
+  }
   if (startingDigest.length !== STARTING_DIGEST_LENGTH) {
     return { ok: false, reason: 'proof-malformed' }
   }

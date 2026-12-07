@@ -495,9 +495,11 @@ export class MerkleTree {
    */
   proofByIndices(indices: number[]): BatchMerkleProof | null {
     if (indices.length === 0 || this.leafCount === 0) return null;
+    for (const idx of indices) {
+      if (!Number.isSafeInteger(idx) || idx < 0 || idx >= this.leafCount) return null;
+    }
     const sorted = [...new Set(indices)].sort((x, y) => x - y);
     if (sorted.length !== indices.length) return null; // duplicates
-    if (sorted[0]! < 0 || sorted[sorted.length - 1]! >= this.leafCount) return null;
 
     const outIndices: BatchMerkleProofIndex[] = sorted.map(i => ({
       index: i,

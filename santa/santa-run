@@ -27,14 +27,14 @@ root="$(cd "$here/.." && pwd -P)"
 
 # A build step prints nothing when it succeeds and its whole output when it fails.
 quiet() {
-  local log
+  local log rc=0
   log="$(mktemp)"
-  if ! "$@" >"$log" 2>&1; then
+  trap 'rm -f "$log"' RETURN
+  "$@" >"$log" 2>&1 || rc=$?
+  if [ "$rc" -ne 0 ]; then
     cat "$log" >&2
-    rm -f "$log"
-    return 1
+    return "$rc"
   fi
-  rm -f "$log"
 }
 cd "$root"
 quiet npm install --no-audit --no-fund

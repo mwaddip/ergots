@@ -208,12 +208,21 @@ export async function proveWithReader(
   async function collectLevel(startId: Uint8Array, level: number, anchoringHeight: number): Promise<PoPowHeader[]> {
     const acc: PoPowHeader[] = [];
     let nextId: Uint8Array | null = startId;
+    let prevHeight = Number.POSITIVE_INFINITY;
     while (nextId !== null) {
       const ph = await requirePopowById(reader, nextId);
+      if (!Number.isFinite(ph.header.height) || !(ph.header.height < prevHeight)) {
+        throw new ProofBuildError(
+          `non-decreasing header height ${ph.header.height} after ${prevHeight} at level ${level}`,
+          'cyclic-reader',
+        );
+      }
+      prevHeight = ph.header.height;
       if (ph.header.height < anchoringHeight) break;
-      acc.unshift(ph); // prepend — ascending height, JVM newAcc = prevHeader +: acc
+      acc.push(ph);
       nextId = previousHeaderIdAtLevel(level, ph);
     }
+    acc.reverse();
     return acc;
   }
 

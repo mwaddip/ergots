@@ -327,8 +327,8 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
       // F5 batch 4: validate + normalize per the GE canonical-bytes invariant
       // (facts/ergoscript-eval.md). JVM GroupElementSerializer.parse:35-42 —
       // 0x00-lead ⇒ identity (tail discarded); else decodePoint curve-validates.
-      // Defensive copy: `readBytes` returns a subarray view; .slice() detaches.
-      const raw = r.readBytes(33).slice()
+      // Defensive copy: `readBytes` returns a subarray view; `new Uint8Array` detaches even for Node Buffers.
+      const raw = new Uint8Array(r.readBytes(33))
       return {
         kind: 'GroupElement',
         value: canonicalGePayload(
@@ -363,7 +363,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
       // SColl[SByte] is the NativeColl optimization: bytes are NOT
       // individually VLQ-encoded.
       if (t.elem.tag === 'SByte') {
-        const raw = r.readBytes(len).slice()
+        const raw = r.readBytes(len)
         const items: SValue[] = new Array(len)
         for (let i = 0; i < len; i++) {
           items[i] = { kind: 'Byte', value: (raw[i]! << 24) >> 24 }
@@ -394,9 +394,9 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
           throw new SValueParseError(error.message, 'coll-elem-type-no-rtype')
         }
       }
-      const items: SValue[] = new Array(len)
+      const items: SValue[] = []
       for (let i = 0; i < len; i++) {
-        items[i] = parseSValue(t.elem, treeVersion, r, valDefTypes)
+        items.push(parseSValue(t.elem, treeVersion, r, valDefTypes))
       }
       return fromData(t.elem, items)
     }
@@ -542,7 +542,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
       const tokenCount = r.readU8() // raw u8, NOT VLQ
       const tokens: { id: Uint8Array; amount: bigint }[] = []
       for (let i = 0; i < tokenCount; i++) {
-        const id = r.readBytes(32).slice()
+        const id = new Uint8Array(r.readBytes(32))
         const amount = r.readVlqBigInt() // VLQ u64 unsigned
         tokens.push({ id, amount })
       }
@@ -562,7 +562,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
       r.positionLimit = previousPositionLimit
 
       // --- transaction_id (32 raw bytes) ---
-      const txId = r.readBytes(32).slice()
+      const txId = new Uint8Array(r.readBytes(32))
 
       // --- index (a VLQ, NOT raw 2-byte BE: the JVM's getUShort, ErgoBox.scala:218, so the parse
       //     bound is 0xFFFF. The JVM holds the index as a Short (:224) and writes it with putUShort
@@ -583,9 +583,8 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
           creationHeight,
           txId,
           index,
-          // Detached copy — scorex `slice` returns a view over the reader's
-          // backing buffer.
-          retainedBytes: r.slice(boxStart, r.position).slice(),
+          // Detached copy: scorex `slice` returns a view over the reader's backing buffer.
+          retainedBytes: new Uint8Array(r.slice(boxStart, r.position)),
         },
       }
     }
@@ -618,7 +617,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
       //                     `0` means None. Parser is permissive (`tag != 0`)
       //                     where serializer writes only `0` or `1`; the
       //                     serializer round-trip will canonicalize to `0x01`.
-      const digest = r.readBytes(33).slice()
+      const digest = new Uint8Array(r.readBytes(33))
       const treeFlags = r.readU8()
       const keyLength = readVlqU32(r, 'SAvlTree.keyLength')
       const optTag = r.readU8()
@@ -659,7 +658,7 @@ function parseSValueBody(t: SType, treeVersion: number, r: ByteReader, valDefTyp
       // .slice() detaches the verbatim (valid-point) path; the normalize
       // path is already fresh.
       const header = parseHeader(r, {
-        validatePoint: (bytes, field) => canonicalGePayload(bytes.slice(), (cause) =>
+        validatePoint: (bytes, field) => canonicalGePayload(new Uint8Array(bytes), (cause) =>
           new SValueParseError(`SHeader ${field} is not a valid curve point: ${cause}`, 'group-element-invalid-point')),
       })
       return { kind: 'Header', value: header }

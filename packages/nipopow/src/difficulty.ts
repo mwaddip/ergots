@@ -53,6 +53,9 @@ export function resolveDifficultyParams(
 
 /** Height at which difficulty is recalculated next after `height`. */
 export function nextRecalculationHeight(height: number, epochLength: number): number {
+  if (!Number.isSafeInteger(epochLength) || epochLength < 1) {
+    throw new RangeError(`epochLength must be an integer >= 1, got ${epochLength}`);
+  }
   if (height % epochLength === 0) return height + 1;
   return (Math.floor(height / epochLength) + 1) * epochLength + 1;
 }
@@ -63,6 +66,12 @@ export function previousHeightsRequiredForRecalculation(
   epochLength: number,
   useLastEpochs: number,
 ): number[] {
+  if (!Number.isSafeInteger(epochLength) || epochLength < 1) {
+    throw new RangeError(`epochLength must be an integer >= 1, got ${epochLength}`);
+  }
+  if (!Number.isSafeInteger(useLastEpochs) || useLastEpochs < 2) {
+    throw new RangeError(`useLastEpochs must be an integer >= 2, got ${useLastEpochs}`);
+  }
   if ((height - 1) % epochLength === 0 && epochLength > 1) {
     const out: number[] = [];
     for (let i = useLastEpochs; i >= 0; i--) {

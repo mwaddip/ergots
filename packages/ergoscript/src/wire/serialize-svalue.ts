@@ -358,6 +358,12 @@ export function serializeSValue(t: SType, v: SValue, treeVersion: number, w: Byt
               'coll-item-kind-mismatch'
             )
           }
+          if (!Number.isInteger(item.value) || item.value < -128 || item.value > 127) {
+            throw new SValueSerializeError(
+              `SColl[SByte] item value ${item.value} at index ${i} out of signed i8 range [-128, 127]`,
+              'numeric-out-of-range',
+            )
+          }
           raw[i] = item.value & 0xff
         }
         w.writeBytes(raw)
@@ -575,6 +581,12 @@ export function serializeSValue(t: SType, v: SValue, treeVersion: number, w: Byt
         )
       }
       const bytes = new TextEncoder().encode(v.value)
+      if (bytes.length > 0x7fffffff) {
+        throw new SValueSerializeError(
+          `serializeSValue SString: UTF-8 byte length ${bytes.length} exceeds signed i32 max`,
+          'numeric-out-of-range',
+        )
+      }
       w.writeVlqU(bytes.length)
       w.writeBytes(bytes)
       return

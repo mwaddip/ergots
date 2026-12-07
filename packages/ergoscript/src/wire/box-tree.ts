@@ -50,7 +50,7 @@ function parseStandalone(bytes: Uint8Array): ErgoTree {
     if (header.hasSize && err instanceof ReaderError && err.code === 'truncated') {
       // The tree's own reads ran out: in its box it degraded (ErgoTreeSerializer.scala:196-203),
       // and box ingest kept its declared span. Bytes that are not that span are no box span.
-      if (isDeclaredSpan(bytes)) return { header, unparsedBytes: bytes.slice(), error: err }
+      if (isDeclaredSpan(bytes)) return { header, unparsedBytes: new Uint8Array(bytes), error: err }
       throw err
     }
     if (err instanceof ErgoTreeParseError && err.code === 'nested-tree-truncated') {
