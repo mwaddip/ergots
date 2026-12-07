@@ -6,7 +6,7 @@ Authoritative wire-format reference: sigma-rust `ergo-lib/src/chain/transaction.
 
 ## Scope
 
-**Ships in this contract (v0.1.0):**
+**Ships in this contract (v0.2.0):**
 
 1. `parseTransaction(bytes, versions)` — parse a complete `ErgoLikeTransaction` from a byte array under the JVM's `VersionContext`, a pair the caller names; ignores bytes after the transaction, as the JVM's `parseBytes` does, and rejects an output tree that parses but cannot be re-encoded.
 2. `blockVersionContext(blockVersion, headerId?)` and `unconfirmedVersionContext(blockVersion)` — the version-context pairs a node parses a block's transactions and the mempool's under.
@@ -19,7 +19,7 @@ Authoritative wire-format reference: sigma-rust `ergo-lib/src/chain/transaction.
 9. Validation entry points: `validateStateless`, `validateStateful`, `buildInputContext`, `TxValidationError`, and protocol parameter defaults (`DEFAULT_PARAMETERS`).
 10. Browser-runnable: pure TypeScript over `Uint8Array`, ESM only.
 
-## Public surface (v0.1.0)
+## Public surface (v0.2.0)
 
 ### Primary export: `@ergots/transaction`
 

@@ -38,7 +38,7 @@
  * the root proposition).
  *
  * Cross-reference:
- *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/chain/address.rs
+ *   ergotree-ir/src/chain/address.rs
  */
 
 import type { ErgoTree, ParsedErgoTree, Expr, SValue } from './mir/types'

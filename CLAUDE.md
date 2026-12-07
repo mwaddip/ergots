@@ -28,17 +28,17 @@ If `SESSION_CONTEXT.md` and `PLAN.md` disagree, `SESSION_CONTEXT.md` is more cur
 - Goal: a pure-TypeScript, browser-compatible implementation of Ergo NiPoPoW (Non-Interactive Proofs of Proof-of-Work).
 - Structure: multi-package monorepo under npm workspaces. Naming convention `@ergots/*`.
 - Published packages (five `@ergots/*` workspaces on npm):
-  - `@ergots/scorex` (`0.3.0`): Scorex wire codec (`ByteReader`, `ByteWriter`, VLQ and ZigZag-VLQ), block-header types (`Header`, `AutolykosSolution`), Autolykos v2 PoW verifier (`verifyAutolykosV2`, `decodeCompactBits`), and `activatedVersion` reader support.
-  - `@ergots/avltree` (`0.7.0`): batch AVL+ authenticated-tree verifier (`verifyAvlBatch`, `verifyAvlBatchPartial`, `verifyAvlLookup`, `BatchAVLVerifier`), prover (`BatchAVLProver`, `PersistentBatchAVLProver`, `VersionedAVLStorage`), node storage codec, and `VerifierCore` extension surface.
-  - `@ergots/nipopow` (`0.4.0`): NiPoPoW proof parser, serializer, verifier, comparator, prover (`prove`, `proveWithReader`), continuous-mode difficulty-header checks, and P2P envelope codec.
-  - `@ergots/ergoscript` (`0.5.0`): ErgoTree parser, serializer, evaluator (91 `EvalError` codes, 71 of 71 implementable `Expr` arms), and sigma-protocol verifier (`verifySignature`, 9 `VerifyError` codes). See `facts/ergoscript.md` and `facts/ergoscript-{wire,eval,sigma}.md`.
-  - `@ergots/transaction` (`0.1.0`): Ergo transaction and block-transactions wire codec (`parseTransaction`, `serializeTransaction`, `signingMessage`, `transactionId`, `blockVersionContext`, `unconfirmedVersionContext`) plus stateless and stateful validation (`validateStateless`, `validateStateful`).
+  - `@ergots/scorex` (`0.4.0`): Scorex wire codec (`ByteReader`, `ByteWriter`, VLQ and ZigZag-VLQ), block-header types (`Header`, `AutolykosSolution`), Autolykos v2 PoW verifier (`verifyAutolykosV2`, `decodeCompactBits`), and `activatedVersion` reader support.
+  - `@ergots/avltree` (`0.8.0`): batch AVL+ authenticated-tree verifier (`verifyAvlBatch`, `verifyAvlBatchPartial`, `verifyAvlLookup`, `BatchAVLVerifier`), prover (`BatchAVLProver`, `PersistentBatchAVLProver`, `VersionedAVLStorage`), node storage codec, and `VerifierCore` extension surface.
+  - `@ergots/nipopow` (`0.5.0`): NiPoPoW proof parser, serializer, verifier, comparator, prover (`prove`, `proveWithReader`), continuous-mode difficulty-header checks, and P2P envelope codec.
+  - `@ergots/ergoscript` (`0.6.0`): ErgoTree parser, serializer, evaluator (92 `EvalError` codes, 71 of 71 implementable `Expr` arms), and sigma-protocol verifier (`verifySignature`, 9 `VerifyError` codes). See `facts/ergoscript.md` and `facts/ergoscript-{wire,eval,sigma}.md`.
+  - `@ergots/transaction` (`0.2.0`): Ergo transaction and block-transactions wire codec (`parseTransaction`, `serializeTransaction`, `signingMessage`, `transactionId`, `blockVersionContext`, `unconfirmedVersionContext`) plus stateless and stateful validation (`validateStateless`, `validateStateful`).
 - Reference implementations:
   - `~/projects/ergo-node-rust/chain/src/nipopow_proof.rs` — `build_nipopow_proof`, `verify_nipopow_proof_bytes`, `compare_nipopow_proof_bytes`
   - `~/projects/ergo-node-rust/src/nipopow_serve.rs` — P2P envelope (codes 90/91) parsing
   - `~/projects/ergo-node-rust/facts/nipopow.md` — wire format contract
   - `ergo-nipopow` crate in sigma-rust (consumed by `ergo-node-rust`) — `NipopowAlgos`, `NipopowProof`, `PoPowHeader`, `NipopowProofSerializer`
-- Runtime dependency baseline: `@noble/hashes` across packages, and `@noble/curves` in `@ergots/ergoscript` for secp256k1 sigma-protocol verification. `@ergots/nipopow` uses `@noble/hashes` alone (miner public keys feed Autolykos v2 hashes as raw bytes).
+- Runtime dependency baseline: `@noble/hashes` in `@ergots/scorex`, `@ergots/avltree`, and `@ergots/ergoscript`, and `@noble/curves` in `@ergots/ergoscript` for secp256k1 sigma-protocol verification. `@ergots/nipopow` hashes via `@ergots/scorex`'s `blake2b256` export.
 - Validation strategy: a Rust `fixture-gen/` crate at repo root regenerates JSON+binary fixtures from `ergo-nipopow` directly. TS tests assert byte-for-byte equality at every layer.
 
 ## Verification commands (per OVERRIDES rule #6, always run before claiming done)

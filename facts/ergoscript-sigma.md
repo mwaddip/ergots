@@ -6,7 +6,7 @@ For cross-cutting guarantees see [`facts/ergoscript.md`](./ergoscript.md). For t
 
 ## Scope
 
-The verifier handles the full `SigmaBoolean` surface: the `TrivialProp(true|false)` constants, the `ProveDlog` and `ProveDhTuple` Schnorr-style leaves, and the `Cand` / `Cor` / `Cthreshold` conjectures. Leaf verification runs on `@noble/curves@2.2.0` (secp256k1 point ops; version-locked with `@noble/hashes@2.2.0`); the `Cthreshold` polynomial reconstruction runs on a pure-TS GF(2^192) module that adds no further runtime dependency. All 6 variants parse and serialize through the wire codec round-trip byte-equal.
+The verifier handles the full `SigmaBoolean` surface: the `TrivialProp(true|false)` constants, the `ProveDlog` and `ProveDhTuple` Schnorr-style leaves, and the `Cand` / `Cor` / `Cthreshold` conjectures. Leaf verification runs on `@noble/curves@2.5.0` (secp256k1 point ops; version-locked with `@noble/hashes@2.5.0`); the `Cthreshold` polynomial reconstruction runs on a pure-TS GF(2^192) module that adds no further runtime dependency. All 6 variants parse and serialize through the wire codec round-trip byte-equal.
 
 `verifySignature` is the public entry point. The `SValue.SigmaProp` values it consumes are produced by the eval-side `CreateProveDlog` (Fixed(10)) / `CreateProveDhTuple` (Fixed(20)) / `Atleast` / `SigmaAnd` / `SigmaOr` arms — see [`facts/ergoscript-eval.md`](./ergoscript-eval.md).
 

@@ -1,6 +1,6 @@
 {
   "name": "@ergots/ergoscript",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publishConfig": {
     "access": "public"
   },
@@ -36,10 +36,10 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@ergots/avltree": "0.7.0",
-    "@ergots/scorex": "0.3.0",
-    "@noble/curves": "2.2.0",
-    "@noble/hashes": "2.2.0"
+    "@ergots/avltree": "0.8.0",
+    "@ergots/scorex": "0.4.0",
+    "@noble/curves": "2.5.0",
+    "@noble/hashes": "2.5.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

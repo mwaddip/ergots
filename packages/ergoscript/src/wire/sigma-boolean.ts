@@ -20,10 +20,10 @@
  * `serializeSigmaBoolean(parseSigmaBoolean(r)) === original bytes`.
  *
  * Cross-reference:
- *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/serialization/sigmaboolean.rs
- *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/sigma_protocol/sigma_boolean/cand.rs
- *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/sigma_protocol/sigma_boolean/cor.rs
- *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/sigma_protocol/sigma_boolean/cthreshold.rs
+ *   ergotree-ir/src/serialization/sigmaboolean.rs
+ *   ergotree-ir/src/sigma_protocol/sigma_boolean/cand.rs
+ *   ergotree-ir/src/sigma_protocol/sigma_boolean/cor.rs
+ *   ergotree-ir/src/sigma_protocol/sigma_boolean/cthreshold.rs
  */
 
 import type { SigmaBoolean } from '../mir/types'

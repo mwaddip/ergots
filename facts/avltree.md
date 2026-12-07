@@ -12,7 +12,7 @@ checksum identically), and this chain reaches `568e7c3` (pack/unpack byte-identi
 
 ## Scope
 
-**Ships in this contract (v0.7.0):**
+**Ships in this contract (v0.8.0):**
 
 1. `verifyAvlBatch` — verify an authenticated batch of AVL+ operations against a serialized AD proof and return the resulting digest plus per-operation old values. All-or-nothing: any per-op failure collapses to `null`. Thin wrapper over `verifyAvlBatchPartial`.
 2. `verifyAvlBatchPartial` — partial-success variant. On per-op failure, returns `{ newDigest, results, opsCompleted }` reflecting state AFTER the last successful op. Backs `@ergots/ergoscript`'s V3+ `SAvlTree.insert/update` semantics (break-on-failure with state-after-last-success).
@@ -38,7 +38,7 @@ checksum identically), and this chain reaches `568e7c3` (pack/unpack byte-identi
 - `Operation` consists of the eight variants listed above, verified through `verifyAvlBatch`, `verifyAvlBatchPartial`, `verifyAvlLookup`, and `BatchAVLVerifier`.
 - This package owns the verifier-input shape `AvlTreeConfig`. The `AvlTreeData` wire-format MIR type and `SAvlTree.*` execution cost accounting live in `@ergots/ergoscript`.
 
-## Public surface (v0.6.0)
+## Public surface (v0.8.0)
 
 ### Primary export: `@ergots/avltree`
 
@@ -170,7 +170,7 @@ export type ADValue  = Uint8Array
 export type OperationResult = Uint8Array | null  // null = key was absent before op
 ```
 
-## Prover surface (v0.6.0)
+## Prover surface (v0.8.0)
 
 ```ts
 class BatchAVLProver {
@@ -439,7 +439,7 @@ materialization at `height * 2 + 10` rows.
 - **Determinism.** All functions are pure: no I/O, no clock, no PRNG, no `globalThis` reads. Same inputs always produce the same output. Byte-equality with `ergo_avltree_rust` is the load-bearing invariant; every fixture in the corpus asserts it.
 - **Synchronous.** No async surface. Verification hits blake2b-256 in tight inner loops; an async boundary would only add overhead without enabling concurrency.
 - **No throws on verification failures.** `verifyAvlBatch` / `verifyAvlLookup` return `null` on verification failure. Throws indicate programmer errors only. Until this task, one engine-level carve-out applied: a pathologically deep proof spine (tens of thousands of nodes; the threshold is engine- and stack-size-dependent, measured between 1e3 and 1e4 levels under plain Node) overflowed the JS call stack in the digest check's recursive `label()` (proof-decode.ts::parseProofPackedTree's digest-check `label(root)` call → `node.ts`'s `label()`) and escaped as a `RangeError`. That carve-out is now CLOSED: `label()`'s Internal arm labels its children iteratively via the module-private `labelSubtree` helper (an explicit heap-allocated stack, ports `Node::label_subtree`, `batch_node.rs:130-157` @568e7c3) instead of recursing directly, matching `ergo_avltree_rust`'s own fix (commit `b785d0d`, an ancestor of `568e7c3`). A deep spine now decodes cleanly and, absent a matching digest, returns `null` like any other digest mismatch (`verifier-adversarial-recursion.test.ts`; `label-deep-spine.test.ts` pins the direct `label()` case at 200,000 levels). This closes the label/digest-check path specifically, not every recursive walk in the package: `modifyHelper` / `deleteHelper`'s per-operation descent (`modify.ts` / `delete.ts`) and several prover-side walks (`containsLabel`, `packTree`, `deepCloneNode`, `lookupWalk`, `removedNodes`' walk) are each independently recursive and untouched by this task — a proof deep enough, combined with an operation that descends deep into it, could still overflow the call stack there and escape as a `RangeError`; this residual surface is a whole-branch-review candidate. The reference's own `b785d0d` fix was likewise label-only, so its `modify_helper` / `delete_helper` recursion is presumably unchanged; on the JVM, scrypto's `BatchAVLVerifier` wraps replay in `scala.util.Try`, which catches `NonFatal` only, and `StackOverflowError` is a `VirtualMachineError` that escapes it, so the JVM path still shares whatever exposure remains there. No reference-corroborated node bound exists either way — the JVM script-eval path constructs its verifier with no `maxNumOperations` (`CAvlTreeVerifier.scala:17-23`) — so a TS-side cap could reject a proof the reference accepts, an accept/reject fork worse than the crash it prevents. Callers feeding untrusted proofs can set `config.maxNumOperations` (activates the pre-reconstruction node-count bound) or catch `RangeError` at their own boundary. A caught `RangeError` is **indeterminate** — abort or propagate it; never map it to a rejection verdict, which would reintroduce exactly the fork this note exists to prevent. Documented by `verifier-adversarial-recursion.test.ts`. `BatchAVLVerifier` (v0.5.0) inherits this residual and fails stop on it: after such a `RangeError`, every later operation and `digest()` throws, while `getLastFailReason()` still answers (see its section).
-- **Browser-compat.** Runtime support: Node >= 20, evergreen browsers with native ESM. Never `Buffer`. Never `globalThis.crypto`. No `process`, `fs`, `path`, `os`, or `node:*` imports in `packages/avltree/src/`. Hashing via `@noble/hashes@2.2.0` only.
+- **Browser-compat.** Runtime support: Node >= 20, evergreen browsers with native ESM. Never `Buffer`. Never `globalThis.crypto`. No `process`, `fs`, `path`, `os`, or `node:*` imports in `packages/avltree/src/`. Hashing via `@noble/hashes@2.5.0` only.
 - **ESM-only.** Bundle deliberately omits CJS entry points.
 - **No top-level await** in published code.
 - **No WASM** direct or transitive. The all-TS approach is this project's identity.

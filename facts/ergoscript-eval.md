@@ -915,7 +915,7 @@ The `MethodCall` / `PropertyCall` dispatcher in `eval/method-call.ts` routes thr
 
 Everything else throws `'not-implemented-yet'`. Real-world ErgoTree trees from the `mainnet_boxes` corpus are filtered against this coverage by `test/corpus-eval.test.ts`; only fixtures whose body uses exclusively supported variants are exercised against the reference oracle for value + cost equality. Costs and values are validated against the full mainnet chain (genesis→tip vs `sigma-rust`) and a JVM `sigma-state`-blessed conformance suite, both with zero unresolved divergences.
 
-**`@noble/curves@2.2.0`** is version-locked with `@noble/hashes@2.2.0`; used by the secp256k1 adapter (`crypto/secp256k1.ts`) and the sigma verifier ([`facts/ergoscript-sigma.md`](./ergoscript-sigma.md)).
+**`@noble/curves@2.5.0`** is version-locked with `@noble/hashes@2.5.0`; used by the secp256k1 adapter (`crypto/secp256k1.ts`) and the sigma verifier ([`facts/ergoscript-sigma.md`](./ergoscript-sigma.md)).
 
 ## Cross-references
 

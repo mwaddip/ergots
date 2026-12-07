@@ -1,6 +1,6 @@
 {
   "name": "@ergots/avltree",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "publishConfig": { "access": "public" },
   "description": "Pure-TypeScript Ergo batch AVL+ authenticated tree — verifier (proof verification + per-operation results) and prover (in-memory tree + proof generation), plus a node storage codec and storage garbage collection.",
   "type": "module",
@@ -29,7 +29,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@noble/hashes": "2.2.0"
+    "@noble/hashes": "2.5.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

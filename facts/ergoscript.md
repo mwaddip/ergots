@@ -13,7 +13,7 @@ The wire format and the v5 language semantics are validated byte-for-byte and va
 | Concern | File |
 |---|---|
 | Wire format (`parseTree`, `serializeTree`, `ParseTreeOptions.activatedVersion`, `parseErgoTreeBytes`, `parseAdditionalRegisters(r, treeVersion)`, `isTypeWrittenAt(t, treeVersion)`, `serializeBoxAtTreeVersion(box, treeVersion)`, address helpers, `ErgoTree` / `TreeHeader` types, the box-tree helpers `boxTreeOf` / `reencodeTreeBytes` / `seedBoxTree` / `boxBytesOf` / `boxIdOf`, wire-layer error classes incl. `ErgoTreeParseError` with `'tree-version-above-activated'`, `STypeSerializeError` with `'sfunc-tree-version-too-low'`, `SigmaBooleanParseError`/`SerializeError` and `ExprTpeError`) | [`facts/ergoscript-wire.md`](./ergoscript-wire.md) |
-| Evaluator surface (`evaluate`, `evaluateWith`, `reduceWith`, `makeContext`, `EvalOpts.activatedScriptVersion`, `activatedVersionOfBlock`, `checkSoftForkCondition`, `EvalError` 91 codes including `'tree-version-above-activated'`, `'coll-length-limit-exceeded'`, and `'method-call-type-mismatch'`, `SValue` / `SType` / `Expr` discriminated unions [canonical], 71/71 implementable eval arms + 16 reserved opcodes, 148-entry method-handler registry, `EvalOpts` chain-state fields, substitute-pre-pass for Deserialize* arms; the v6 type gating is the parse's type reads) | [`facts/ergoscript-eval.md`](./ergoscript-eval.md) |
+| Evaluator surface (`evaluate`, `evaluateWith`, `reduceWith`, `makeContext`, `EvalOpts.activatedScriptVersion`, `activatedVersionOfBlock`, `checkSoftForkCondition`, `EvalError` 92 codes including `'tree-version-above-activated'`, `'coll-length-limit-exceeded'`, and `'method-call-type-mismatch'`, `SValue` / `SType` / `Expr` discriminated unions [canonical], 71/71 implementable eval arms + 16 reserved opcodes, 148-entry method-handler registry, `EvalOpts` chain-state fields, substitute-pre-pass for Deserialize* arms; the v6 type gating is the parse's type reads) | [`facts/ergoscript-eval.md`](./ergoscript-eval.md) |
 | Sigma-protocol verifier (`verifySignature`, `SigmaBoolean` 6-variant union, `VerifyError` 9 codes, internal-helper modules — GF(2^192), secp256k1 adapter, Fiat-Shamir) | [`facts/ergoscript-sigma.md`](./ergoscript-sigma.md) |
 | Authenticated AVL+ operations (`SAvlTree.*` method handlers in the evaluator, backed by `@ergots/avltree`'s `verifyAvlBatch` verifier) | [`facts/ergoscript-eval.md`](./ergoscript-eval.md) + [`facts/avltree.md`](./avltree.md) |
 | Cost-equivalence (read `ctx.jitCost` after `evaluateWith(tree, ctx)`; after `reduceWith(tree, ctx)` for a spend's cost) | per-arm cost charges in [`facts/ergoscript-eval.md`](./ergoscript-eval.md); validation status in the Coverage summary below |
@@ -43,8 +43,10 @@ One published npm package, `@ergots/ergoscript`. **Subpath exports — none init
 
 ### Runtime dependencies
 
-- `@noble/hashes@2.2.0` (blake2b, sha-256, sha-512). Same pin as the proof package.
-- `@noble/curves@2.2.0` (secp256k1 point ops + Schnorr-style verification). Version-locked pair with `@noble/hashes`.
+- `@ergots/scorex@0.4.0` (Scorex wire codec and header types).
+- `@ergots/avltree@0.8.0` (authenticated AVL+ verification).
+- `@noble/hashes@2.5.0` (blake2b, sha-256, sha-512; matches `@ergots/scorex` and `@ergots/avltree`).
+- `@noble/curves@2.5.0` (secp256k1 point ops + Schnorr-style verification; version-locked pair with `@noble/hashes`).
 
 No `Buffer`, no `node:*` outside test files, no WASM.
 
@@ -53,7 +55,7 @@ No `Buffer`, no `node:*` outside test files, no WASM.
 The package exports multiple typed error classes, one per surface, each carrying a structural `code: string` for programmatic dispatch:
 
 - **Wire layer** (see [`ergoscript-wire.md`](./ergoscript-wire.md) for full taxonomy): `ErgoTreeParseError`, `ErgoTreeSerializeError`, `ExprParseError`, `ExprSerializeError`, `STypeParseError`, `STypeSerializeError`, `SValueParseError`, `SValueSerializeError`, `SigmaBooleanParseError`, `SigmaBooleanSerializeError`, `ExprTpeError`, `ReaderError`, `AddressDecodeError`.
-- **Evaluator layer** (see [`ergoscript-eval.md`](./ergoscript-eval.md) for full taxonomy of 91 codes, including `'tree-version-above-activated'`, `'coll-length-limit-exceeded'`, and `'method-call-type-mismatch'`): `EvalError`.
+- **Evaluator layer** (see [`ergoscript-eval.md`](./ergoscript-eval.md) for full taxonomy of 92 codes, including `'tree-version-above-activated'`, `'coll-length-limit-exceeded'`, and `'method-call-type-mismatch'`): `EvalError`.
 - **Sigma-protocol verifier** (see [`ergoscript-sigma.md`](./ergoscript-sigma.md) for full taxonomy of 9 codes): `VerifyError`.
 
 Common discipline: `.message` is human-readable; `.code` matches a fixed enum of structural reason strings for programmatic handling. No other error classes are exported. Internal panics (e.g., a bug in `@noble/hashes` or `@noble/curves`) bubble up as plain `Error` — those represent contract violations *inside* the package and are bugs, not input-shape issues.
