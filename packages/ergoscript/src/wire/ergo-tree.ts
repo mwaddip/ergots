@@ -25,7 +25,7 @@
  *
  * Cross-reference:
  *   sigma-state v6.0.6 data/shared/src/main/scala/sigma/serialization/ErgoTreeSerializer.scala
- *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/ergo_tree.rs (byte layout)
+ *   ergotree-ir/src/ergo_tree.rs (byte layout)
  */
 
 import type { ErgoTree, ParsedErgoTree, TreeHeader, SType, SValue, Expr } from '../mir/types'

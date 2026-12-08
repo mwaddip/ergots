@@ -36,7 +36,7 @@ Inspect the dry-run tarball listing:
 
 ## Cross-package version coupling
 
-`@ergots/ergoscript` declares `@ergots/avltree` as a runtime dependency, pinned exactly to the workspace's avltree version (`0.7.0`). With the two equal, npm links the workspace package, and ergoscript builds, tests and is graded against it.
+`@ergots/ergoscript` declares `@ergots/avltree` as a runtime dependency, pinned exactly to the workspace's avltree version (`0.8.0`). With the two equal, npm links the workspace package, and ergoscript builds, tests and is graded against it.
 
 **When the pin and the workspace's avltree version differ**, npm installs the pinned version from the registry under `packages/ergoscript/node_modules/@ergots/avltree`, and ergoscript resolves that copy ahead of the workspace link: its tests then run against the registry's avltree, whatever `packages/avltree` holds. So bump the two together: set the pin to the new avltree version in the same commit that bumps `packages/avltree/package.json`, then `npm install` and check the resolution before running the gates:
 

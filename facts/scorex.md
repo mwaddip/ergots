@@ -12,7 +12,7 @@ Where this file is silent on implementation detail, those are canonical.
 
 ## Scope
 
-**Ships in this contract (v0.3.0):**
+**Ships in this contract (v0.4.0):**
 
 1. `ByteReader` class — cursor-based reader with VLQ + ZigZag-VLQ decoding, bool/option/array helpers, a `slice()` view, a JVM-style `positionLimit` read window, a JVM-style position setter, and an unchecked one-byte peek (`peekU8`).
 2. `ByteWriter` class — chunk-accumulating writer with VLQ + ZigZag-VLQ encoding, bool/option/array helpers, and a `toBytes()` finalizer.
@@ -36,7 +36,7 @@ Where this file is silent on implementation detail, those are canonical.
 
 - `@ergots/scorex` owns the shared Scorex codec, block-header types, and Autolykos v2 PoW primitives. Package-specific MIR/domain types (`SValue`, `SType`, `Expr`, `ErgoBox`, `NipopowProof`, `AvlTreeData`, and base58 address codecs) live in their respective `@ergots/*` packages.
 
-## Public surface (v0.3.0)
+## Public surface (v0.4.0)
 
 ### Primary export: `@ergots/scorex`
 
@@ -405,11 +405,11 @@ Callers may rely on these without re-checking after any value returned from the 
 - **Determinism.** All functions are pure: no I/O, no clock, no PRNG, no `globalThis` reads. Same inputs always produce the same output. Byte-equality with sigma-rust is the load-bearing invariant for every `Header` and `AutolykosSolution` fixture.
 - **Synchronous.** No async surface. Codec operations are tight inner loops; an async boundary would only add overhead.
 - **No throws on return-path.** `ByteReader` and the VLQ free functions throw only on malformed input (`ReaderError`) or programming errors (plain `Error`). They do not silently produce partial results.
-- **Browser-compat.** Runtime support: Node >= 20, evergreen browsers with native ESM. Never `Buffer`. Never `globalThis.crypto`. No `process`, `fs`, `path`, `os`, or `node:*` imports in `packages/scorex/src/`. Hashing via `@noble/hashes@2.2.0` only (`blake2b256` is now exported — see "blake2b-256" in the public surface).
+- **Browser-compat.** Runtime support: Node >= 20, evergreen browsers with native ESM. Never `Buffer`. Never `globalThis.crypto`. No `process`, `fs`, `path`, `os`, or `node:*` imports in `packages/scorex/src/`. Hashing via `@noble/hashes@2.5.0` only (`blake2b256` is now exported — see "blake2b-256" in the public surface).
 - **ESM-only.** Bundle deliberately omits CJS entry points.
 - **No top-level await** in published code.
 - **No WASM** direct or transitive.
-- **`@noble/hashes@2.2.0` is the only runtime dependency.**
+- **`@noble/hashes@2.5.0` is the only runtime dependency.**
 
 ## Failure model
 

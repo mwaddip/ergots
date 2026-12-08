@@ -12,10 +12,10 @@ All exports are ESM. The package targets Node ≥ 20 and evergreen browsers; no 
 
 ## Scope
 
-This package ships (as of v0.3.0, published to npm as `@ergots/ergoscript@0.2.0`):
+This package ships (v0.6.0):
 
 - **Wire format (phase 2a).** Full `parseTree` / `serializeTree` round-trip; byte-identical against sigma-rust on ~63 MIR variants.
-- **Evaluator.** `evaluate` / `evaluateWith` / `reduceWith` cover **71 of 71 implementable `Expr` arms** plus a **148-entry method-call handler registry** and **91 `EvalError` codes**. AVL+ membership-proof verification ships via `@ergots/avltree`. Cost validation is complete: the mainnet walk reached tip (h≈1,797,470) with zero unhandled halts. V3 (ErgoTree v6) methods are fully implemented, first-class functions included (lexical closures; `FunDef` as a `ValDef`; type-var-apply reject). Each entry rejects a parsed tree whose version is above the context's known activated script version with `EvalError('tree-version-above-activated')`.
+- **Evaluator.** `evaluate` / `evaluateWith` / `reduceWith` cover **71 of 71 implementable `Expr` arms** plus a **148-entry method-call handler registry** and **92 `EvalError` codes**. AVL+ membership-proof verification ships via `@ergots/avltree`. Cost validation is complete: the mainnet walk reached tip (h≈1,797,470) with zero unhandled halts. V3 (ErgoTree v6) methods are fully implemented, first-class functions included (lexical closures; `FunDef` as a `ValDef`; type-var-apply reject). Each entry rejects a parsed tree whose version is above the context's known activated script version with `EvalError('tree-version-above-activated')`.
 - **Sigma-protocol verifier (phases 2g-medium, 2g-combinators).** `verifySignature` covers the full `SigmaBoolean` 6-variant surface (`TrivialProp`, `ProveDlog`, `ProveDhTuple`, `Cand`, `Cor`, `Cthreshold`).
 - **Sigma-verification cost.** `estimateCryptoCost(sb: SigmaBoolean): number` returns the ahead-of-time sigma-protocol verification cost (JitCost units) of a reduced proposition — the cost-companion of `verifySignature`, consumed by `@ergots/transaction`'s block-cost model. Constants are JVM-faithful (`Interpreter.estimateCryptoVerifyCost`): ProveDlog 3980, ProveDhTuple 7140, Cand/Cor `15 + Σ`, Cthreshold `(10+10·nCoefs)+(3+3·nCoefs)·n + 15 + Σ` (the `+15` that the vendored sigma-rust `crypto_cost.rs` omits). See `facts/ergoscript-sigma.md`.
 
@@ -247,7 +247,7 @@ Bare `SigmaBoolean` wire round-trip (opcode + payload — the inner proposition 
 |---|---|---|
 | `MAX_TREE_SIZE` | `1_048_576` | Max input bytes for `parseTree` (1 MB; defensive cap against adversarial input) |
 | `MAX_PROPOSITION_SIZE` | `4096` | The tree's read window (JVM `SigmaConstants.MaxPropositionBytes`): a read that begins past `start + 4096` degrades a size-flagged tree and rejects an unsized one |
-| `VERSION` | `'0.5.0'` | Package version string |
+| `VERSION` | `'0.6.0'` | Package version string |
 
 ---
 

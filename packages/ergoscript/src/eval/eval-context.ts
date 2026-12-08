@@ -6,7 +6,7 @@
  * inherits them.
  *
  * Cross-reference:
- *   ~/projects/sigma-rust/sigma-rust/ergotree-ir/src/chain/context.rs:77-99
+ *   ergotree-ir/src/chain/context.rs:77-99
  */
 
 import type { Header } from '@ergots/scorex'

@@ -2,7 +2,7 @@
  * Difficulty-recalculation epoch math + continuous-mode membership check.
  *
  * Clean-room port of the JVM's DifficultyAdjustment height selectors
- * (~/projects/ergo-jvm-pr ergo-core .../mining/difficulty/DifficultyAdjustment.scala:27-55)
+ * (ergo-core .../mining/difficulty/DifficultyAdjustment.scala:27-55)
  * and NipopowProof.hasValidDifficultyHeaders (.../popow/NipopowProof.scala:82-105).
  * The difficulty *arithmetic* (bitcoinCalculate / eip37Calculate / interpolate)
  * is deliberately NOT ported — the proof layer checks header membership only.

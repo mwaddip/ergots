@@ -22,7 +22,7 @@
  * as a `GroupElement` SValue. This mirrors sigma-rust's
  * `EcPoint::scorex_serialize` at `ec_point.rs:127-137`: identity is encoded as
  * all-zero, every other point as 0x02/0x03 + 32-byte x-coordinate. The
- * `point.is0()` guard is required because `@noble/curves@2.2.0` throws
+ * `point.is0()` guard is required because `@noble/curves@2.5.0` throws
  * "bad point: ZERO" from `Point.ZERO.toBytes()` (see crypto/secp256k1.ts:17-18
  * and encodePoint at :85-92 for the established precedent).
  *

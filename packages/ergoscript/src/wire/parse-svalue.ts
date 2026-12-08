@@ -54,13 +54,13 @@
  * before any item (see the SColl arm).
  *
  * Cross-reference:
- *   - `~/projects/sigma-rust/sigma-rust/ergotree-ir/src/serialization/data.rs`
+ *   - `ergotree-ir/src/serialization/data.rs`
  *     (canonical wire encoding)
- *   - `~/projects/sigma-rust/sigma-rust/ergotree-ir/src/bigint256.rs::sigma_serialize`
+ *   - `ergotree-ir/src/bigint256.rs::sigma_serialize`
  *     (SBigInt length-prefixed BE two's-complement)
- *   - `~/projects/sigmastate-interpreter/core/.../GroupElementSerializer.scala`
+ *   - `sigmastate-interpreter/core/.../GroupElementSerializer.scala`
  *     (SGroupElement canonical parse: 0x00-lead ⇒ identity, else decodePoint)
- *   - `~/projects/sigma-rust/sigma-rust/sigma-ser/src/vlq_encode.rs::put_bits`
+ *   - `sigma-ser/src/vlq_encode.rs::put_bits`
  *     (SColl[SBoolean] bit packing)
  */
 

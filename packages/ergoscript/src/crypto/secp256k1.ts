@@ -1,7 +1,7 @@
 /**
  * secp256k1 adapter — phase 2g-medium.
  *
- * Thin wrapper over `@noble/curves@2.2.0`'s secp256k1 module. Exposes only
+ * Thin wrapper over `@noble/curves@2.5.0`'s secp256k1 module. Exposes only
  * the operations the leaf-only sigma-protocol verifier uses (Task 6).
  * Localizes the curves dependency surface so future @noble/curves upgrades
  * touch one file.
@@ -11,7 +11,7 @@
  * convention to make sigma-proof bytes round-trip cleanly. The adapter
  * handles the conversion; no caller needs to know.
  *
- * **API notes for @noble/curves@2.2.0** (verified against installed package):
+ * **API notes for @noble/curves@2.5.0** (verified against installed package):
  * - `secp256k1.CURVE` is not a direct property — group order n lives at
  *   `secp256k1.Point.Fn.ORDER` (scalar field ORDER === curve order n).
  * - `Point.ZERO.toBytes()` throws "bad point: ZERO" — use `.is0()` to detect
@@ -43,7 +43,7 @@ export const basePoint: Point = secp256k1.Point.BASE
  * The secp256k1 group order n.
  * Source: sigma-rust `dlog_group.rs:46-48`.
  *
- * API note: `@noble/curves@2.2.0` does not expose `secp256k1.CURVE.n` directly.
+ * API note: `@noble/curves@2.5.0` does not expose `secp256k1.CURVE.n` directly.
  * The scalar field `Point.Fn.ORDER` equals the group order n.
  */
 export const groupOrder: bigint = secp256k1.Point.Fn.ORDER
@@ -93,7 +93,7 @@ export function decodePoint(bytes: Uint8Array): Point {
  * Encode a Point to 33-byte SEC1 compressed. Identity → 33 zero bytes (Ergo
  * convention).
  *
- * API note: `Point.ZERO.toBytes()` throws in @noble/curves@2.2.0; use
+ * API note: `Point.ZERO.toBytes()` throws in @noble/curves@2.5.0; use
  * `.is0()` to detect identity before calling `toBytes`.
  *
  * Source: sigma-rust `ec_point.rs:130-152` (Ergo identity convention).
@@ -119,7 +119,7 @@ export function pointNegate(p: Point): Point {
 
 /**
  * Scalar multiplication. Handles k === 0n and k ≡ 0 (mod n) explicitly
- * because `@noble/curves@2.2.0` throws "invalid scalar: out of range" for
+ * because `@noble/curves@2.5.0` throws "invalid scalar: out of range" for
  * zero scalars.
  */
 export function pointMul(p: Point, k: bigint): Point {
@@ -138,7 +138,7 @@ export function pointMul(p: Point, k: bigint): Point {
  * The identity-base guard mirrors sigma-rust's explicit short-circuit
  * (`ec_point.rs:113-118`) and pins behavior noble does NOT contractually
  * document: `Point.multiply` has no `is0()` short-circuit, and while on the
- * pinned @noble/curves@2.2.0 `ZERO.multiply(k)` happens to return a clean
+ * pinned @noble/curves@2.5.0 `ZERO.multiply(k)` happens to return a clean
  * ZERO (which `encodePoint` would emit as the same 33 zero bytes), that is
  * unspecified library behavior — the guard makes the identity path explicit
  * and upgrade-proof rather than relying on it.

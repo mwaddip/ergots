@@ -4,7 +4,7 @@
  * Code 90 (`GetNipopowProof`): peer requests a proof.
  * Code 91 (`NipopowProof`): peer sends a proof.
  *
- * Wire format (authoritative: ~/projects/ergo-node-rust/facts/nipopow.md):
+ * Wire format (authoritative: ergo-node-rust `facts/nipopow.md`):
  *
  * **Code 90 body**:
  *   m: i32 (ZigZag VLQ — JVM putInt)
