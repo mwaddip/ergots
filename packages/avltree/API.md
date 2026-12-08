@@ -81,7 +81,7 @@ Reconstructs the tree from `proof`, replays each operation in `operations` order
 
 **Returns:** `VerifyAvlBatchResult | null`. Returns `null` on any verification failure: malformed proof, digest mismatch, an out-of-bounds sentinel key (all-`0x00` or all-`0xFF` of length `config.keyLength`), or an operation precondition violation. Returns a `VerifyAvlBatchResult` on success.
 
-**Throws:** `AvlVerifyError` on programmer-error input (7 of the 8 codes: invalid config key length, value length, or max-ops bounds; wrong starting digest length; key or value length mismatch; or `UpdateLongBy.delta` outside signed i64). These are bugs in calling code, not proof-data failures; the 8th code, `operation-key-out-of-bounds`, is thrown only by `BatchAVLProver.performOneOperation` (see "Error handling" below for the full code list).
+**Throws:** `AvlVerifyError` on programmer-error input (7 of the 8 codes: invalid config key length, value length, or max-ops bounds; wrong starting digest length; key or value length mismatch; or `UpdateLongBy.delta` outside signed i64). These are bugs in calling code, not proof-data failures; the 8th code, `operation-key-out-of-bounds`, is prover-only (see "Error handling" below for the full code list).
 
 **Example:**
 
@@ -350,7 +350,7 @@ export type AvlVerifyErrorCode =
 | `'operation-key-length-mismatch'` | `op.key.length !== config.keyLength` for some operation `op` |
 | `'operation-value-length-mismatch'` | `op.value.length !== config.valueLengthOpt` for some operation `op` with a `value` field, when `valueLengthOpt` is not `null` |
 | `'operation-delta-out-of-range'` | `UpdateLongBy.delta` outside signed i64 range |
-| `'operation-key-out-of-bounds'` | `op.key` is at or beyond the ±infinity sentinel (all-`0x00` / all-`0xFF` × `keyLength`) - thrown only by `BatchAVLProver.performOneOperation`, never by the verify side (`BatchAVLVerifier` fails and poisons instead) |
+| `'operation-key-out-of-bounds'` | `op.key` is at or beyond the ±infinity sentinel (all-`0x00` / all-`0xFF` × `keyLength`) - `operation-key-out-of-bounds` is prover-only, never thrown by the verify side (`BatchAVLVerifier` fails and poisons instead) |
 
 ### Tier 2 — `null` return (verification failures)
 

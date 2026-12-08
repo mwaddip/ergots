@@ -406,7 +406,7 @@ Callers may rely on these without re-checking after any value returned from the 
 - **Determinism.** All functions are pure: no I/O, no clock, no PRNG, no `globalThis` reads. Same inputs always produce the same output. Byte-equality with sigma-rust is the load-bearing invariant for every `Header` and `AutolykosSolution` fixture.
 - **Synchronous.** No async surface. Codec operations are tight inner loops; an async boundary would only add overhead.
 - **No throws on return-path.** `ByteReader` and the VLQ free functions throw only on malformed input (`ReaderError`) or programming errors (plain `Error`). They do not silently produce partial results.
-- **Browser-compat.** Runtime support: Node >= 20.19.0, evergreen browsers with native ESM. Never `Buffer`. Never `globalThis.crypto`. No `process`, `fs`, `path`, `os`, or `node:*` imports in `packages/scorex/src/`. Hashing via `@noble/hashes@2.5.0` only (`blake2b256` is exported - see "blake2b-256" in the public surface).
+- **Browser-compat.** Runtime support: Node.js >= 20.19.0, evergreen browsers with native ESM. Never `Buffer`. Never `globalThis.crypto`. No `process`, `fs`, `path`, `os`, or `node:*` imports in `packages/scorex/src/`. Hashing via `@noble/hashes@2.5.0` only (`blake2b256` is exported - see "blake2b-256" in the public surface).
 - **ESM-only.** Bundle deliberately omits CJS entry points.
 - **No top-level await** in published code.
 - **No WASM** direct or transitive.

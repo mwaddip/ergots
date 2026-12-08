@@ -326,7 +326,7 @@ export type AvlVerifyErrorCode =
   | 'operation-key-length-mismatch'      // op.key.length !== config.keyLength
   | 'operation-value-length-mismatch'    // op.value.length !== config.valueLengthOpt when fixed
   | 'operation-delta-out-of-range'       // UpdateLongBy.delta outside signed i64 range (verify.ts::validateOperationShape; same check at the prover boundary, batch-prover.ts::validateShape)
-  | 'operation-key-out-of-bounds'        // op key <= -inf sentinel (0x00×kl) or >= +inf sentinel (0xFF×kl) - thrown by BatchAVLProver.performOneOperation
+  | 'operation-key-out-of-bounds'        // op key <= -inf sentinel (0x00×kl) or >= +inf sentinel (0xFF×kl) - prover-only (BatchAVLProver / PersistentBatchAVLProver)
 ```
 
 The prover checks −inf, then +inf, then key length, in reference order
