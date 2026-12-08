@@ -101,17 +101,17 @@ It is consumed by `verifySignature` (this slice) and by the eval-side `SigmaProp
 
 ### Leaf and signature-read codes
 
-- **`'empty-signature'`** — `signature.length === 0`. Sigma-rust returns `Ok(false)` for an empty proof via the `[] => false` match arm in `verify_signature` (`verifier.rs:99-100`); the TS port surfaces this as a typed throw so callers can distinguish "no proof provided" from "cryptographically incorrect proof". (Acknowledged divergence from sigma-rust; Decision #5 in the design spec.)
+- **`'empty-signature'`** - `signature.length === 0`. Sigma-rust returns `Ok(false)` for an empty proof via the `[] => false` arm in `verify_signature` (`verifier.rs:99-100`); ergots throws so callers can distinguish an empty proof from a cryptographically invalid one (deliberate divergence from sigma-rust).
 
 - **`'truncated-signature'`** - the signature ran out of bytes during a challenge read in the tree-walk (`ProofBytesReader.readChallenge` underrun at the root or a non-last `Cor` child, where the JVM always rejects via root-length mismatch or `Helpers.xorU` bounds failure), or a `TrivialProp` leaf appeared inside a conjecture. **Scalar reads and `Cthreshold` coefficient reads are lenient:** `ProofBytesReader.readScalarBytes` left-pads up to 32 available bytes with zeros, and `ProofBytesReader.readBytesUpTo` consumes up to `(n-k)*24` available bytes so `Gf2_192Poly` uses `Math.floor(read.length / 24)` whole coefficients (`SigSerializer.scala:156-163,247-253`, `GF2_192_Poly.scala:50-58`). Short coefficient or scalar reads therefore continue verification and return `true` or `false` by the Fiat-Shamir root challenge match, unless a later `Cor` child challenge read underruns (throws `'truncated-signature'`) or an empty / oversized (`> 100,000` children) conjecture returns `false`.
 
-- **`'point-not-on-curve'`** — **reserved; not thrown** (listed as thrown until 2026-09-29). Declared for a leaf point that fails secp256k1 decompression, but the verifier calls `decodePoint` (`crypto/secp256k1.ts`) without wrapping it, so such a point in a hand-built `SigmaBoolean` throws `@noble/curves`' plain `Error` from `Point.fromBytes` (`:89`). A parsed `SigmaBoolean` cannot carry one: the wire parse validates each leaf point (`SigmaBooleanParseError('ec-point-invalid')`).
+- **`'point-not-on-curve'`** - **reserved; not thrown.** Declared for a leaf point that fails secp256k1 decompression, but the verifier calls `decodePoint` (`crypto/secp256k1.ts`) without wrapping it, so an invalid point in a hand-built `SigmaBoolean` throws `@noble/curves`' plain `Error` from `Point.fromBytes`. Parsed `SigmaBoolean` values cannot carry one because wire parsing validates every leaf point (`SigmaBooleanParseError('ec-point-invalid')`).
 
-- **`'scalar-out-of-range'`** — **reserved; currently not thrown.** `scalarFromBytes` reduces mod n silently, mirroring sigma-rust's `Scalar::reduce_bytes` at `wscalar.rs:60-67`. The code is declared in `VerifyErrorCode` for a future slice that chooses to surface raw-bytes-≥-group-order-n as a typed throw per Decision #6 in the design spec.
+- **`'scalar-out-of-range'`** - **reserved; not thrown.** `scalarFromBytes` reduces mod `n` silently, mirroring sigma-rust's `Scalar::reduce_bytes` (`wscalar.rs:60-67`). Reserved in `VerifyErrorCode` for ABI stability.
 
 ### Conjecture-walk codes
 
-- **`'conjecture-not-implemented'`** — **RESERVED; never thrown.** Was thrown when `verifySignature` encountered a `Cand`, `Cor`, or `Cthreshold` node before the conjecture walk existed. The verifier now handles the full conjecture surface; this code stays declared in `VerifyErrorCode` for ABI stability. Callers that catch this code keep compiling and running — they will simply never see it thrown.
+- **`'conjecture-not-implemented'`** - **reserved; not thrown.** Kept in `VerifyErrorCode` for ABI stability; the verifier handles all conjecture variants (`Cand`, `Cor`, `Cthreshold`).
 
 - **`'cthreshold-polynomial-bytes-mismatch'`** — thrown on the defensive `k > n` check inside the Cthreshold verifier walk (internal guard); reserved for future strict structural-validation passes. Rarely reached in practice (`parseSigmaBoolean` already rejects `k > items.length` at parse time per `'cthreshold-k-out-of-range'` — see [`facts/ergoscript-wire.md`](./ergoscript-wire.md) `SigmaBooleanParseError` codes).
 
@@ -135,20 +135,16 @@ The verifier composes from several internal modules. These are not part of the p
 - **`crypto/gf2_192.ts`** — GF(2^192) module for `Cthreshold` polynomial interpolation, pure-TS via `bigint`. `Gf2_192Element` class (add via XOR, multiply via 4-bit nibble table per `gf2_192.rs:82-153`, sqr, invert via Fermat z^(2^192 - 2), equals, isZero, isOne, fromBytes/toBytes) and `Gf2_192Poly` class (Newton-form incremental interpolation matching sigma-rust's `gf2_192poly.rs:71-115`; `interpolate`, `fromCoefficientsAndConstant`, `evaluate(x: number)` via Horner; `toBytes` serializes degree-1 through degree-N coefficients only, skipping the constant). Byte serialization is 24-byte LE-per-word. Irreducible polynomial x^192 + x^7 + x^2 + x + 1, with `IRRED_PENTANOMIAL = 0x87n`.
 - **`crypto/secp256k1.ts`** — `@noble/curves` adapter for `ProveDlog` / `ProveDhTuple` Schnorr verification. Exposes `decodePoint(bytes: Uint8Array) → Point`, point arithmetic, and scalar operations. **DecodePoint divergence note (deliberate strict-reject):** our `decodePoint` requires all 33 bytes to be zero to recognize identity; sigma-rust's `ec_point.rs:139-151` dispatches on `buf[0] != 0` alone and would silently treat malformed `[0x00, non-zero...]` inputs as identity. Production-unreachable (sigma-rust's serializer always emits identity as exactly 33 zero bytes); strict-reject chosen as a safety margin against hostile inputs. See the central docstring at `packages/ergoscript/src/crypto/secp256k1.ts:decodePoint` for full rationale. Affects 9 invocations across 4 files (verifier.ts ×5, decode-point.ts, multiply-group.ts ×2, exponentiate.ts).
 
-See `docs/specs/2026-05-16-ergoscript-phase-2g-medium-design.md` and `docs/specs/2026-05-17-ergoscript-phase-2g-combinators-design.md` for design rationale.
-
 ## Coverage
 
-Full `SigmaBoolean` verifier surface shipped:
+Full `SigmaBoolean` verifier surface:
 - **Leaf variants:** `TrivialProp(true|false)`, `ProveDlog`, `ProveDhTuple`.
 - **Conjecture variants:** `Cand` (parent challenge inherited), `Cor` (XOR-derived last challenge), `Cthreshold` (GF(2^192) polynomial Lagrange interpolation).
 
-9 `VerifyError` codes declared (5 reserved/unreachable in current code but kept for ABI stability).
+9 `VerifyError` codes declared (5 reserved for ABI stability).
 
 ## Cross-references
 
-- [`facts/ergoscript.md`](./ergoscript.md) — meta + cross-cutting guarantees
-- [`facts/ergoscript-wire.md`](./ergoscript-wire.md) — wire format (`parseSigmaBoolean` produces `SigmaBoolean`; `SigmaBooleanParseError` taxonomy lives there)
-- [`facts/ergoscript-eval.md`](./ergoscript-eval.md) — evaluator (produces `SValue.SigmaProp`; `CreateProveDlog` / `CreateProveDhTuple` / `Atleast` / `SigmaAnd` / `SigmaOr` eval arms)
-- `docs/specs/2026-05-16-ergoscript-phase-2g-medium-design.md` — leaf-verifier design
-- `docs/specs/2026-05-17-ergoscript-phase-2g-combinators-design.md` — conjecture-verifier design
+- [`facts/ergoscript.md`](./ergoscript.md) - meta and cross-cutting guarantees
+- [`facts/ergoscript-wire.md`](./ergoscript-wire.md) - wire format (`parseSigmaBoolean` produces `SigmaBoolean`; `SigmaBooleanParseError` taxonomy lives there)
+- [`facts/ergoscript-eval.md`](./ergoscript-eval.md) - evaluator (produces `SValue.SigmaProp`; `CreateProveDlog` / `CreateProveDhTuple` / `Atleast` / `SigmaAnd` / `SigmaOr` eval arms)

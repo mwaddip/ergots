@@ -1,6 +1,6 @@
 # API — `@ergots/transaction`
 
-Pure-TypeScript Ergo transaction wire codec and validator. Phase 1: parse, serialize, signing message, transaction id. Phase 2: stateless + stateful transaction validation. See `facts/transaction.md` in the repo root for the load-bearing interface contract.
+Pure-TypeScript Ergo transaction wire codec and validator: parse, serialize, signing message, transaction id, plus stateless and stateful transaction validation. See `facts/transaction.md` in the repo root for the load-bearing interface contract.
 
 All exports are ESM. The package targets Node ≥ 20 and evergreen browsers; no `Buffer`, `node:crypto`, WASM, or other Node built-ins.
 
@@ -10,7 +10,7 @@ All exports are ESM. The package targets Node ≥ 20 and evergreen browsers; no 
 
 ```ts
 import {
-  // Phase 1 — wire codec
+  // Wire codec
   parseTransaction,
   serializeTransaction,
   signingMessage,
@@ -32,7 +32,7 @@ import {
   type ArrayClass,
   type CollClass,
   type CollValue,
-  // Phase 2 — validation
+  // Validation
   validateStateless,
   validateStateful,
   TxValidationError,
@@ -96,11 +96,11 @@ Parse a complete `ErgoLikeTransaction` from sigma-serialized wire bytes under th
 
 For a block section the pair is `blockVersionContext(blockVersion, headerId)`; for a peer's or a mempool transaction it is `unconfirmedVersionContext(blockVersion)`. A hand-written pair the JVM cannot build (`ergoTree > activated >= 2`, `VersionContext.scala:20`), or a missing pair, is a `RangeError`.
 
-Bytes after the transaction are ignored, as the JVM's `parseBytes` ignores them (ergo-core `avldb/.../ErgoSerializer.scala:27-30`; sigma-state `SigmaSerializer.fromBytes:81-83`): in a block section the JVM parses the transactions back to back on one reader, so the bytes after one transaction are the next one, and a hand-written call with one trailing byte parses too. A transaction's verdict can depend on the bytes that follow it (`facts/ergoscript-wire.md`, residual 7): a tree whose last read peeks at the very end of its bytes rejects as `'truncated'`, where the same tree in a block section sees the next transaction's first byte and degrades on the window check.
+Bytes after the transaction are ignored, as the JVM's `parseBytes` ignores them (ergo-core `avldb/.../ErgoSerializer.scala:27-30`; sigma-state `SigmaSerializer.fromBytes:81-83`): in a block section the JVM parses the transactions back to back on one reader, so the bytes after one transaction are the next one, and a hand-written call with one trailing byte parses too. A transaction's verdict can depend on the bytes that follow it (`facts/ergoscript-wire.md`, "Value read order"): a tree whose last read peeks at the very end of its bytes rejects as `'truncated'`, where the same tree in a block section sees the next transaction's first byte and degrades on the window check.
 
 Each output's ergoTree is parsed under the box rules (`parseErgoTreeBytes` from `@ergots/ergoscript`), on the transaction's reader, as the JVM parses a box's tree: its declared size is used only if it degrades, and rule 1001 applies. Once every output is parsed, `parseTransaction` re-encodes each output tree, as the JVM's eager transaction id does, and rejects the transaction if one cannot be written.
 
-**Returns:** `ErgoLikeTransaction` satisfying all type invariants. `serializeTransaction(parseTransaction(b, v))` is byte-equal to `b`'s transaction prefix for every accepted input that is canonically encoded and whose register and context-extension values can all be written. Non-canonical encodings re-serialize canonically, as the JVM's do, and an output tree whose declared size differs from its body re-serializes with its true size. Two encodings keep their received bytes where the JVM would normalize them: a Tuple-expression register and an AvlTree flags byte (`facts/transaction.md`, "Round-trip invariant" and Known residual 3). Each output's `ergoTreeBytes` keeps the tree's bytes as received.
+**Returns:** `ErgoLikeTransaction` satisfying all type invariants. `serializeTransaction(parseTransaction(b, v))` is byte-equal to `b`'s transaction prefix for every accepted input that is canonically encoded and whose register and context-extension values can all be written. Non-canonical encodings re-serialize canonically, and an output tree whose declared size differs from its body re-serializes with its true size. An AvlTree flags byte keeps its received bits where the JVM keeps only bits 0-2 (`facts/transaction.md`), and a caller-built register supplying `opaqueBytes` writes those bytes verbatim. Each output's `ergoTreeBytes` keeps the tree's bytes as received.
 
 **Throws:**
 - `RangeError` — `versions` is missing, or holds non-signed-byte halves, or is a pair the JVM cannot build (`ergoTree > activated >= 2`).
@@ -453,31 +453,32 @@ export interface SpendingProof {
 
 `contextExtension.values` is an **insertion-ordered `Map`**, and serialization
 emits entries in that order with **no re-sort**. The order is
-consensus-observable: the extension is re-serialized into `bytes_to_sign` (the
-signing message), and the reference (sigma-rust `ContextExtension.values:
-IndexMap`) preserves the received wire order. `parseTransaction` therefore
-preserves the on-chain entry order so a non-ascending extension round-trips
-byte-identically (see `docs/specs/2026-06-16-context-extension-order-preservation.md`).
+consensus-observable because the extension is re-serialized into
+`bytes_to_sign` (the signing message), and sigma-rust
+(`ContextExtension.values: IndexMap`) preserves the received wire order.
+`parseTransaction` preserves the on-chain entry order so a non-ascending
+extension round-trips byte-identically.
 
 The entry count and each variable id are single bytes that the JVM reads as
 signed (`ContextExtension.scala:52-66`, sigma-state v6.0.6). `parseTransaction`
-rejects a count byte ≥ `0x80` (`count-out-of-range`) and an id byte ≥ `0x80`
+rejects a count byte >= `0x80` (`count-out-of-range`) and an id byte >= `0x80`
 (`extension-id-out-of-range`, before the value is read), so a parsed extension
 holds at most 127 entries with ids in `[0, 127]`. `serializeTransaction`
 rejects an extension with more than 127 entries; it writes ids unchecked, as
 the JVM serializer does.
 
-Each value is read as the JVM's `r.getValue()` reads it: one reader depth level
-for the value itself, so a value nested past the JVM's cap throws
-`ReaderError('max-tree-depth-exceeded')`, and rule-1019 `CheckV6Type` on its
-type, so a type containing `Option`, `Header` or `UnsignedBigInt` throws
-`extension-v6-type` even when the value holds no data of that type (an empty
-`Coll[Option[Int]]`). A repeated id keeps its first position and its last
-value, as the JVM's map does, so such an extension re-serializes without the
-repeat. Two known differences from the JVM remain: an extension with 5 or more
-distinct ids keeps its received order where the JVM re-orders it by hash, and
-values written in opcode form (e.g. a `Tuple` expression) are rejected. See
-`facts/transaction.md` § "Context-extension bounds".
+Each value is parsed through `@ergots/ergoscript`'s `parseEvaluatedValue`
+(accepting `Const`, `GroupGenerator`, `Tuple`, and `Collection` expressions and
+rejecting non-`EvaluatedValue` expressions with `'extension-unsupported-expr'`),
+with one reader depth level for the value itself (`ReaderError('max-tree-depth-exceeded')`
+past the cap) and rule-1019 `CheckV6Type` on its declared type
+(`extension-v6-type` when the type contains `Option`, `Header`, or
+`UnsignedBigInt`, even for an empty `Coll[Option[Int]]`). A repeated id keeps
+its first position and its last value, as the JVM map does, so such an
+extension re-serializes without the repeat. One known difference from the JVM
+remains: an extension with 5 or more distinct ids keeps its received order where
+the JVM re-orders it by hash. See `facts/transaction.md` § "Context-extension
+bounds".
 
 ### `DataInput`
 
@@ -496,11 +497,11 @@ export interface ErgoBoxCandidate {
                                 // included; serialization writes the tree re-encoded
   creationHeight: number;       // u32 on wire
   tokens: { id: Uint8Array; amount: bigint }[];  // id 32 bytes; amount u64
-  registers: Record<number, { tpe: SType; value: SValue; opaqueBytes?: Uint8Array }>;
+  registers: Record<number, EvaluatedValueEntry>; // { tpe: SType; value: SValue; expr?: Expr; opaqueBytes?: Uint8Array }
 }
 ```
 
-`registers` keys are R4..R9 (`4`..`9`). `opaqueBytes` is present for the rare `Tuple`-Expr register form (lead byte `0x86 = 134`) and carries the verbatim wire bytes for byte-roundtrip identity. The `SType` and `SValue` types are from `@ergots/ergoscript`.
+`registers` keys are R4..R9 (`4`..`9`). For `GroupGenerator`, `Tuple`, and `Collection` register expressions, `parseAdditionalRegisters` populates `expr` and computes `value` lazily on first access; `serializeEvaluatedValue` writes `expr` when present, or caller-supplied `opaqueBytes` when present. The `SType`, `SValue`, `Expr`, and `EvaluatedValueEntry` types come from `@ergots/ergoscript`.
 
 ---
 
@@ -508,7 +509,7 @@ export interface ErgoBoxCandidate {
 
 ### `TxParseError`
 
-Typed parse / serialize error (phase 1).
+Typed parse / serialize error.
 
 ```ts
 class TxParseError extends Error {
@@ -570,7 +571,7 @@ try {
 
 ### `TxValidationError`
 
-Typed validation error (phase 2). Only the validator's own structural verdicts are wrapped here; errors from the layers below propagate **unwrapped** (see "Unwrapped errors" below).
+Typed validation error. Only the validator's own structural verdicts are wrapped here; errors from the layers below propagate **unwrapped** (see "Unwrapped errors" below).
 
 ```ts
 class TxValidationError extends Error {
@@ -657,9 +658,8 @@ type TxValidationErrorCode =
 
 ## See also
 
-- `facts/transaction.md` (repo root) — load-bearing interface contract; count bounds, wire-format layout, full error taxonomy (phase 1 + phase 2 validation)
-- `docs/specs/2026-06-15-ergots-transaction-validation-design.md` — umbrella design spec (phases 1–4)
-- `facts/ergoscript-wire.md` — `parseErgoTreeBytes` / `parseAdditionalRegisters`; box-body grammar shared with `@ergots/ergoscript`'s SBox data parser
-- `facts/scorex.md` — `ByteReader` / `ByteWriter` / `blake2b256`; shared codec layer
-- `facts/ergoscript-eval.md` — `EvalError` codes; `SValue` / `SType` discriminated unions
-- `facts/ergoscript-sigma.md` — `VerifyError` codes; sigma-proof verifier surface
+- `facts/transaction.md` (repo root) - load-bearing interface contract: count bounds, wire-format layout, and full error taxonomy (wire codec and validation)
+- `facts/ergoscript-wire.md` - `parseErgoTreeBytes` / `parseAdditionalRegisters`; box-body grammar shared with `@ergots/ergoscript`'s SBox data parser
+- `facts/scorex.md` - `ByteReader` / `ByteWriter` / `blake2b256`; shared codec layer
+- `facts/ergoscript-eval.md` - `EvalError` codes; `SValue` / `SType` discriminated unions
+- `facts/ergoscript-sigma.md` - `VerifyError` codes; sigma-proof verifier surface

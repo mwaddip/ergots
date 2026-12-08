@@ -1,18 +1,12 @@
 # `@ergots/avltree` — Interface Contract
 
-The boundary contract for the AVL+ batch authenticated-tree verifier package. This package is independently useful to any consumer wanting AVL+ proof verification without parsing or evaluating a full ErgoTree — wallets, DEX simulators, and light clients verifying state transitions. It is also a runtime dependency of `@ergots/ergoscript`, which calls into this package from its eleven `SAvlTree.*` method handlers. The narrative rationale and validation strategy live in `docs/specs/2026-05-18-ergots-avltree-package-design.md`; this file is *only* the interface.
+The boundary contract for the AVL+ batch authenticated-tree verifier and prover package. `@ergots/ergoscript` consumes this package for its `SAvlTree.*` method handlers, and downstream wallets, DEX simulators, and light clients can use it directly for AVL+ state verification and proving.
 
-Authoritative algorithmic reference: `~/projects/ergo_avltree_rust/` at pin `568e7c3` (upstream PRs #10/#11/#13 included; see "History" under "Source mapping" for the pin's provenance). Where this file is silent on implementation detail, the Rust source is canonical.
-
-The node-pack fixtures under `test/fixtures/node-pack/` were generated against
-the prior pin `2941396`; `pack` and `unpack` are byte-identical across the
-rebase to the fork's pre-Phase-E pin (per the fork-side session's
-verification — no diff hunk touches either function; their extracted bodies
-checksum identically), and this chain reaches `568e7c3` (pack/unpack byte-identical across the rebase), so no regeneration was needed.
+Authoritative algorithmic reference: [`ergo_avltree_rust`](https://github.com/ergoplatform/ergo_avltree_rust) at pin `568e7c3` (upstream PRs #10/#11/#13 included). Where this file is silent on implementation detail, the Rust source is canonical.
 
 ## Scope
 
-**Ships in this contract (v0.8.0):**
+**Public surface overview:**
 
 1. `verifyAvlBatch` — verify an authenticated batch of AVL+ operations against a serialized AD proof and return the resulting digest plus per-operation old values. All-or-nothing: any per-op failure collapses to `null`. Thin wrapper over `verifyAvlBatchPartial`.
 2. `verifyAvlBatchPartial` — partial-success variant. On per-op failure, returns `{ newDigest, results, opsCompleted }` reflecting state AFTER the last successful op. Backs `@ergots/ergoscript`'s V3+ `SAvlTree.insert/update` semantics (break-on-failure with state-after-last-success).
@@ -26,19 +20,19 @@ checksum identically), and this chain reaches `568e7c3` (pack/unpack byte-identi
 10. Node types and constructors — `AvlNode`, `LeafNode`, `InternalNode`, `LabelNode`, `Balance`, `newLeaf`, `newInternal`, `newLabel`, `label`. Exported so `VersionedAVLStorage` implementers can walk and rebuild trees without depending on package internals.
 11. `serializeNode` / `deserializeNode` — per-node storage codec, byte-identical to `ergo_avltree_rust`'s `AVLTree::pack` / `AVLTree::unpack` for well-formed input (four decode/encode checks are intentionally stricter than the reference on malformed input — see "Storage codec" below). Consumer-owned traversal: the codec handles one node, the storage backend walks the tree.
 12. `BatchAVLProver.restoreRoot(root, height)` — installs a storage-loaded root and height, then rebases the proof cycle (clears directions and modified-node bookkeeping, resets `oldTopNode`). Required after startup resume, snapshot bootstrap, or recovery rollback.
-13. `removedNodes()` — storage-GC surface (Phase D) — old-minus-new label set difference for `VersionedAVLStorage` pruning.
+13. `removedNodes()` - storage-GC surface returning the old-minus-new label set difference for `VersionedAVLStorage` pruning.
 14. Browser-runnable: no Node built-ins, no `Buffer`, no `node:crypto`. ESM only.
-15. `BatchAVLVerifier` (v0.5.0) — the step-by-step verifier: construct over a starting digest, a proof and an `AvlTreeConfig`; perform operations one at a time; read the digest and the failure reason. The public face of the references' own `BatchAVLVerifier`, as a thin wrapper over `VerifierCore`.
-16. `AvlVerifyFailReason` (v0.5.0) — exported, reachable through `BatchAVLVerifier.getLastFailReason()`.
-17. A prover fix, and prover hardening (v0.5.0) — the fix: `newInternal` copies its key (P1). Before 0.5.0, a caller that reused a key buffer after an `Insert` silently rewrote an internal node's key; see `newInternal` under "Node types and constructors" for what 0.5.0 does not repair. The hardening: an operation never inherits `found` from a failed or thrown one (P2); a proof-cycle fail-stop after an engine throw (P3). No proof, digest or codec byte changes.
-18. Extension surface (v0.7.0) — a stable set of exports and `protected` members for a downstream verifier of its own (`@dagsocial/avltree`). `VerifierCore` is a subclassable base, `BatchAVLProver.perform` / `assertCycleUsable` / `validateKey` / `cycleIndeterminate` are `protected`, and the three validators (`validateConfig`, `validateOperationShape`, `validateStartingDigest`), the byte comparator (`compareBytes`), the sentinel-key helpers (`negInfKey(keyLength)`, `posInfKey(keyLength)`) and the callback types (`AvlTreeOpsCallbacks`, `LeafCallback`, `KeyMatchesResult`) are re-exported from the package entry point. The surface carries the lazy-node access invariant (see "Lazy-node access invariant") and is **not Ergo consensus**: a subclass is for a downstream verifier of its own, never for an Ergo validation path. The neighbor-reporting lookups that shipped in v0.5.0 and the strict step-by-step verifier that shipped in v0.6.0 live in `@dagsocial/avltree`, built on top of this surface.
+15. `BatchAVLVerifier` - step-by-step verifier over a starting digest, proof, and `AvlTreeConfig`, exposing `performOneOperation`, `digest`, and `getLastFailReason` as a thin wrapper over `VerifierCore`.
+16. `AvlVerifyFailReason` - exported failure reason union returned by `BatchAVLVerifier.getLastFailReason()`.
+17. Prover safety guarantees - `newInternal` defensively copies `key`, each operation starts with `found` cleared, and engine throws trip a proof-cycle fail-stop cleared by `restoreRoot()`.
+18. Extension surface - stable exports and `protected` members for downstream verifiers such as `@dagsocial/avltree`: subclassable `VerifierCore`, `protected` `BatchAVLProver` helpers (`perform`, `assertCycleUsable`, `validateKey`, `cycleIndeterminate`), validators (`validateConfig`, `validateOperationShape`, `validateStartingDigest`), `compareBytes`, sentinel helpers (`negInfKey`, `posInfKey`), and callback types (`AvlTreeOpsCallbacks`, `LeafCallback`, `KeyMatchesResult`). Subclasses are **not Ergo consensus** and must not be used on Ergo validation paths.
 
 **Package boundary:**
 
 - `Operation` consists of the eight variants listed above, verified through `verifyAvlBatch`, `verifyAvlBatchPartial`, `verifyAvlLookup`, and `BatchAVLVerifier`.
 - This package owns the verifier-input shape `AvlTreeConfig`. The `AvlTreeData` wire-format MIR type and `SAvlTree.*` execution cost accounting live in `@ergots/ergoscript`.
 
-## Public surface (v0.8.0)
+## Public surface
 
 ### Primary export: `@ergots/avltree`
 
@@ -88,7 +82,7 @@ verifyAvlLookup(
 - **Postcondition (failure):** Returns `null` when the proof itself failed verification.
 - **Note:** The outer `null` (proof failed) is distinct from `{ value: null }` (proof passed; key absent). Callers must check for both.
 
-#### `BatchAVLVerifier` (v0.5.0)
+#### `BatchAVLVerifier`
 
 ```ts
 class BatchAVLVerifier {
@@ -170,7 +164,7 @@ export type ADValue  = Uint8Array
 export type OperationResult = Uint8Array | null  // null = key was absent before op
 ```
 
-## Prover surface (v0.8.0)
+## Prover surface
 
 ```ts
 class BatchAVLProver {
@@ -219,11 +213,11 @@ type ProverOperationResult =
   - It writes no prover state (no directions, no visits, no proof-cycle effect) and reads only the root.
   - It validates the key with `performOneOperation`'s three gates, in the same order and with the same codes. `unauthenticatedLookup` validates nothing and returns `null` instead.
   - A label stub, or an internal node without a key, on its walk throws a plain `Error`. Either is an invariant violation, reachable only via `restoreRoot`.
-- **No inherited `found` (v0.5.0, P2).**
+- **No inherited `found`.**
   - Each operation starts its descent with the prover's `found` flag cleared. The reference clears it only inside `key_matches_leaf` (`batch_avl_prover.rs:486-493` @568e7c3).
   - Otherwise an operation that fails or throws after an equality step leaves the flag set, and the next operation descends all-left to the wrong leaf. The triggers are a label stub or a key-less internal node on its found-mode path, or a `RangeError` after the equality step.
   - A deliberate divergence, observable only on invariant-violating trees installed with `restoreRoot`.
-- **Proof-cycle fail-stop (v0.5.0, P3).**
+- **Proof-cycle fail-stop.**
   - A mark is set around each operation's engine run, after the shape gates; an `AvlVerifyError` never sets it. Both normal returns clear it, success and `{ success: false }`.
   - Any engine throw leaves it set, for example a key-less internal node, a `RangeError`, the delete-pass invariant throw, or `applyHeightDelta`'s engine-inconsistency throw. Such a throw leaves the aborted operation's direction bits (partial after a mid-descent throw) and, for a throw after the modify pass (the delete pass, or `applyHeightDelta`), its recorded visits too, that the next proof would encode.
   - While the mark is set, `performOneOperation`, `generateProof()` and `removedNodes()` throw a plain `Error`: the proof cycle is indeterminate; call `restoreRoot()` or discard the prover.
@@ -244,9 +238,9 @@ type ProverOperationResult =
   - `generateProofForOperations` clones the *current* root and bails at the first failure.
   - `generateProof()` covers everything since the last cycle boundary.
   - The step route skips a failed operation.
-- **`restoreRoot(root, height)`** — installs a storage-loaded root and height, then rebases the proof cycle: clears modified-node bookkeeping and accumulated directions, and sets `oldTopNode` to the restored root. Required after startup resume, snapshot bootstrap, or recovery rollback. Ports `restore_root` from the reference. Since v0.5.0 it also clears the proof-cycle fail-stop mark (P3).
+- **`restoreRoot(root, height)`** - installs a storage-loaded root and height, then rebases the proof cycle: clears modified-node bookkeeping, accumulated directions, and any proof-cycle fail-stop mark, and sets `oldTopNode` to the restored root. Required after startup resume, snapshot bootstrap, or recovery rollback. Ports `restore_root` from the reference.
 
-##### `removedNodes(): AvlNode[]` (v0.4.0, Phase D)
+##### `removedNodes(): AvlNode[]`
 
 Storage-GC support. Returns the nodes of the previous cycle's tree (leaves and
 internals) whose labels are no longer reachable from the current root — the
@@ -280,9 +274,9 @@ label is reachable from the current root}.
   reference's `contains_recursive` recurses left without touching the key —
   both paths are reachable only through an invariant-violating `restoreRoot`
   tree, and a uniform throw beats a panic-or-recurse lottery there.)
-- **Proof-cycle fail-stop (v0.5.0, P3):** throws a plain `Error` while the
-  proof cycle is indeterminate, that is, after an operation's engine run threw
-  and left the fail-stop mark set. `restoreRoot()` clears the mark. See the
+- **Proof-cycle fail-stop:** throws a plain `Error` while the
+  proof cycle is indeterminate (after an operation's engine run threw
+  and left the fail-stop mark set). `restoreRoot()` clears the mark. See the
   `BatchAVLProver` bullet "Proof-cycle fail-stop" above.
 
 ##### removedNodes() divergences from the reference (deliberate)
@@ -290,7 +284,7 @@ label is reachable from the current root}.
 | # | Divergence | Why safer / acceptable |
 |---|---|---|
 | 1 | Derived walk instead of collect-at-visit buffers | Output equals the true set difference; no engine callbacks; no silent-miss corruption class |
-| 2 | Remove-then-reinsert an identical leaf in one cycle: Rust's "definite" buffer deletes a label still live in the final tree; we keep it | Matches the set-diff. Rust's answer corrupted storage when consumed naively: ergo-node-rust survives this edge only via `update_internal`'s written-labels overlap guard (`state/src/storage.rs`, added after its "v0.4.x at-tip state corruption"; verified 2026-08-04). The set-diff answer needs no guard |
+| 2 | Remove-then-reinsert an identical leaf in one cycle: Rust's "definite" buffer deletes a label still live in the final tree; we keep it | Matches the set-diff directly without requiring a storage-layer overlap guard (`ergo-node-rust` `state/src/storage.rs`) |
 | 3 | Idempotent and mid-cycle-safe; Rust's repeat calls self-append, and a mid-cycle call permanently poisons the final answer (absent-at-midpoint `to_check` entries move to the definite buffer, never re-checked) | Pure derivation, snapshot semantics |
 | 4 | No `collectChangedNodes` flag; Rust with `false` returns `[]` | Nothing to opt out of; superset behavior |
 | 5 | Lookup-heavy cycles pay walk+contains cost where Rust skips Lookup visits at collection | Cost-only divergence; output identical (`[]` for lookup-only cycles) |
@@ -300,9 +294,9 @@ sentinel leaf is reported as removed by **both** implementations (Rust's
 constructor clears `is_new` on it via `tree.reset()`); storage must tolerate
 deleting absent rows.
 
-Root installation is consolidated: `PersistentBatchAVLProver.rollback` (Phase B) and the `generateProofForOperations` clone install route through `restoreRoot`; the constructor deliberately keeps direct assignment (definite-assignment proof for the non-null `root`; no overridable-method-from-constructor; matches Rust's `new()`, which does not call `restore_root`).
+Root installation is consolidated: `PersistentBatchAVLProver.rollback` and the `generateProofForOperations` clone install route through `restoreRoot`; the constructor deliberately keeps direct assignment (definite-assignment proof for the non-null `root`; no overridable-method-from-constructor; matches Rust's `new()`, which does not call `restore_root`).
 
-`performOneOperation`'s `value` and `unauthenticatedLookup`'s return are defensive copies; mutating them cannot affect the tree. The batch functions' returned buffers (`results`, `newDigest`) are also safe to mutate — they alias only the verifier's internal reconstruction, which is unreachable after return. `BatchAVLVerifier` (v0.5.0) cannot rely on that: its tree outlives each call, so it returns fresh copies of values, neighbor keys and digests (see its section). One uniform contract across every *method return* in the package: the buffer you get back from a call is yours. This does NOT extend to node *fields* (`node.key` / `node.value` / `LabelNode.label`) reached via the public `root` / `oldTopNode` — those are live buffers; see "Node immutability invariant" below.
+`performOneOperation`'s `value` and `unauthenticatedLookup`'s return are defensive copies; mutating them cannot affect the tree. The batch functions' returned buffers (`results`, `newDigest`) are also safe to mutate because they alias only the verifier's internal reconstruction, which is unreachable after return. `BatchAVLVerifier` returns fresh copies of values and digests because its tree outlives each call. One uniform contract holds across every *method return* in the package: the returned buffer belongs to the caller. This does NOT extend to node *fields* (`node.key` / `node.value` / `LabelNode.label`) reached via the public `root` / `oldTopNode`, which are live buffers; see "Node immutability invariant" below.
 
 #### `PersistentBatchAVLProver`
 
@@ -318,7 +312,7 @@ The package enforces a strict two-tier failure model for verification outcomes. 
 
 **Tier 1 — `AvlVerifyError` thrown (8 codes; programmer errors only)**
 
-Checked at the verifier's public entry points before any `VerifierCore` state is constructed (the batch functions and `BatchAVLVerifier`'s constructor), per operation on `BatchAVLVerifier`, and on `BatchAVLProver.performOneOperation` — `AvlVerifyError` is no longer wrapper-only; the prover throws it directly for the op-shape codes below. These indicate bugs in calling code, not in the proof data.
+Checked at the verifier's public entry points before any `VerifierCore` state is constructed (the batch functions and `BatchAVLVerifier`'s constructor), per operation on `BatchAVLVerifier`, and on `BatchAVLProver.performOneOperation`. These indicate bugs in calling code, not in the proof data.
 
 ```ts
 export class AvlVerifyError extends Error {
@@ -347,9 +341,9 @@ reorder. Naming: the code deliberately parallels the verifier's internal
 throws = programmer error; verifier fails-and-poisons = adversarial input,
 the references' own asymmetry).
 
-**Tier 2 — `AvlVerifyFailReason` taxonomy (11 reasons; public since v0.5.0 via `BatchAVLVerifier.getLastFailReason()`)**
+**Tier 2 - `AvlVerifyFailReason` taxonomy (11 reasons; exposed via `BatchAVLVerifier.getLastFailReason()`)**
 
-Tracked by `VerifierCore.lastFailReason` and exposed through `BatchAVLVerifier.getLastFailReason()` (v0.5.0); the type is exported. The batch functions still return a bare `null`.
+Tracked by `VerifierCore.lastFailReason` and exposed through `BatchAVLVerifier.getLastFailReason()`. The type is exported; the stateless batch functions return a bare `null`.
 
 Eight reasons are produced somewhere. Three are never produced and stay in the union for stability:
 - `'tree-poisoned'`: it is assigned only through `??=`, and every `root = null` site also sets its own reason, so the `??=` never assigns and a poisoned verifier keeps its first reason.
@@ -357,7 +351,7 @@ Eight reasons are produced somewhere. Three are never produced and stay in the u
 - `'operation-required-but-not-allowed'`: reserved.
 
 ```ts
-type AvlVerifyFailReason =               // exported since v0.5.0
+type AvlVerifyFailReason =
   | 'proof-truncated'                    // OOB read during tree decode
   | 'proof-malformed'                    // invalid token byte, stack underflow, balance byte invalid, leaf value length > 4 MiB or > remaining proof (scrypto PR #117)
   | 'digest-mismatch'                    // reconstructed root.label !== startingDigest[0..32]
@@ -365,7 +359,7 @@ type AvlVerifyFailReason =               // exported since v0.5.0
   | 'leaf-key-out-of-order'              // key below leaf.key, or above leaf.key and at or above leaf.nextLeafKey
   | 'max-nodes-exceeded'                 // node count crossed the KMZ17 DoS bound
   | 'operation-precondition-failed'      // updateFn rejected (Insert on existing, Update on absent, etc.)
-  | 'key-out-of-bounds'                  // op key not STRICTLY inside the ±inf sentinels (0x00×kl / 0xFF×kl) — 6g
+  | 'key-out-of-bounds'                  // op key not STRICTLY inside the ±inf sentinels (0x00×kl / 0xFF×kl)
   | 'tree-poisoned'                      // never produced: a poisoned verifier keeps its first reason
   | 'empty-tree'                         // never produced: no assignment site
   | 'operation-required-but-not-allowed' // reserved for ABI stability (currently unreachable)
@@ -373,18 +367,13 @@ type AvlVerifyFailReason =               // exported since v0.5.0
 
 **Invariants on the boundary:**
 
-1. Shape validation is sole and comprehensive at the public entry points (the batch functions, `BatchAVLVerifier`'s constructor, and each `BatchAVLVerifier` operation). After construction, `VerifierCore` trusts shapes and operates on bytes — with one reference-mandated exception (6g): the engine enforces the two strict ±inf bounds requires per op (`ensure!(key > -inf)`, `ensure!(key < +inf)` — `authenticated_tree_ops.rs:267-268` @568e7c3; scrypto's identical requires, bytecode-verified). An out-of-bounds key is a Tier-2 verification failure (`'key-out-of-bounds'`, fail-and-poison), NOT a thrown shape error, exactly where both references fail it. Without this gate a proof steered to the −inf sentinel leaf lets the all-zero key match it: dummy-value lookups, sentinel rewrites, and sentinel deletes producing digests no reference implementation can produce. The references' third entry check (key length) remains a Tier-1 wrapper throw — deliberately: converting the published `'operation-key-length-mismatch'` throw into a per-op failure would be a breaking change on a shipped package (observable as `opsCompleted` for `[goodOp, wrongLengthOp]`: references apply then fail at index 1; ergots throws before applying anything), and the consensus path is unaffected either way — `@ergots/ergoscript`'s `savltree` pre-scans op shapes (`keyShapeBad`/`firstShapeBadOpIndex`) and reproduces the JVM's per-op failure index and charging exactly.
-2. No throws from inside `VerifierCore` to the consumer. Verification failures set `root = null` (tree poisoned) and `performOneOperation` returns `{ failed: true }` on this and every subsequent call. One engine-level exception — stack exhaustion on a pathologically deep proof — is carved out under "No throws on verification failures" below. Either leaves a `BatchAVLVerifier` indeterminate (see "Fail-stop after an engine throw").
-3. Internal panics from `@noble/hashes` bubble as plain `Error` — those are contract violations inside a dependency, not consumer-input issues.
+1. Shape validation is comprehensive at the public entry points (the batch functions, `BatchAVLVerifier`'s constructor, and each `BatchAVLVerifier` operation). After construction, `VerifierCore` trusts shapes and operates on bytes, with one reference-mandated exception: the engine enforces the two strict ±inf bounds per op (`ensure!(key > -inf)`, `ensure!(key < +inf)` - `authenticated_tree_ops.rs:267-268` @568e7c3; scrypto's identical requires). An out-of-bounds key is a Tier-2 verification failure (`'key-out-of-bounds'`, fail-and-poison), not a thrown shape error. The third entry check (key length) remains a Tier-1 wrapper throw (`'operation-key-length-mismatch'`); on the Ergo consensus path, `@ergots/ergoscript`'s `savltree` pre-scans op shapes (`keyShapeBad`/`firstShapeBadOpIndex`) and matches the JVM per-op failure index and charging.
+2. No throws from inside `VerifierCore` to the consumer. Verification failures set `root = null` (tree poisoned) and `performOneOperation` returns `{ failed: true }` on this and every subsequent call. One engine-level exception (stack exhaustion on a pathologically deep proof) is carved out under "No throws on verification failures" below and leaves a `BatchAVLVerifier` indeterminate (see "Fail-stop after an engine throw").
+3. Internal panics from `@noble/hashes` bubble as plain `Error` - those are contract violations inside a dependency, not consumer-input issues.
 
-## Extension surface (v0.7.0)
+## Extension surface
 
-The extension surface lets a downstream verifier of its own share this
-package's engine without copying its code. The names below are **additive to
-the v0.6.0 surface**; existing users see no change. **Not Ergo consensus:** a
-subclass is for a downstream verifier of its own (e.g. `@dagsocial/avltree`,
-whose own neighbor-reporting and strict-consumption checks live outside this
-package), never for an Ergo validation path.
+The extension surface lets a downstream verifier share this package's engine without copying its code. **Not Ergo consensus:** a subclass is for a downstream verifier (such as `@dagsocial/avltree`, which implements neighbor-reporting and strict-consumption checks outside this package), never for an Ergo validation path.
 
 Exports:
 
@@ -438,7 +427,7 @@ materialization at `height * 2 + 10` rows.
 
 - **Determinism.** All functions are pure: no I/O, no clock, no PRNG, no `globalThis` reads. Same inputs always produce the same output. Byte-equality with `ergo_avltree_rust` is the load-bearing invariant; every fixture in the corpus asserts it.
 - **Synchronous.** No async surface. Verification hits blake2b-256 in tight inner loops; an async boundary would only add overhead without enabling concurrency.
-- **No throws on verification failures.** `verifyAvlBatch` / `verifyAvlLookup` return `null` on verification failure. Throws indicate programmer errors only. Until this task, one engine-level carve-out applied: a pathologically deep proof spine (tens of thousands of nodes; the threshold is engine- and stack-size-dependent, measured between 1e3 and 1e4 levels under plain Node) overflowed the JS call stack in the digest check's recursive `label()` (proof-decode.ts::parseProofPackedTree's digest-check `label(root)` call → `node.ts`'s `label()`) and escaped as a `RangeError`. That carve-out is now CLOSED: `label()`'s Internal arm labels its children iteratively via the module-private `labelSubtree` helper (an explicit heap-allocated stack, ports `Node::label_subtree`, `batch_node.rs:130-157` @568e7c3) instead of recursing directly, matching `ergo_avltree_rust`'s own fix (commit `b785d0d`, an ancestor of `568e7c3`). A deep spine now decodes cleanly and, absent a matching digest, returns `null` like any other digest mismatch (`verifier-adversarial-recursion.test.ts`; `label-deep-spine.test.ts` pins the direct `label()` case at 200,000 levels). This closes the label/digest-check path specifically, not every recursive walk in the package: `modifyHelper` / `deleteHelper`'s per-operation descent (`modify.ts` / `delete.ts`) and several prover-side walks (`containsLabel`, `packTree`, `deepCloneNode`, `lookupWalk`, `removedNodes`' walk) are each independently recursive and untouched by this task — a proof deep enough, combined with an operation that descends deep into it, could still overflow the call stack there and escape as a `RangeError`; this residual surface is a whole-branch-review candidate. The reference's own `b785d0d` fix was likewise label-only, so its `modify_helper` / `delete_helper` recursion is presumably unchanged; on the JVM, scrypto's `BatchAVLVerifier` wraps replay in `scala.util.Try`, which catches `NonFatal` only, and `StackOverflowError` is a `VirtualMachineError` that escapes it, so the JVM path still shares whatever exposure remains there. No reference-corroborated node bound exists either way — the JVM script-eval path constructs its verifier with no `maxNumOperations` (`CAvlTreeVerifier.scala:17-23`) — so a TS-side cap could reject a proof the reference accepts, an accept/reject fork worse than the crash it prevents. Callers feeding untrusted proofs can set `config.maxNumOperations` (activates the pre-reconstruction node-count bound) or catch `RangeError` at their own boundary. A caught `RangeError` is **indeterminate** — abort or propagate it; never map it to a rejection verdict, which would reintroduce exactly the fork this note exists to prevent. Documented by `verifier-adversarial-recursion.test.ts`. `BatchAVLVerifier` (v0.5.0) inherits this residual and fails stop on it: after such a `RangeError`, every later operation and `digest()` throws, while `getLastFailReason()` still answers (see its section).
+- **No throws on verification failures.** `verifyAvlBatch` / `verifyAvlLookup` return `null` on verification failure; throws indicate programmer errors only. `label()` labels internal subtrees iteratively via `labelSubtree` (an explicit heap stack mirroring `Node::label_subtree`, `batch_node.rs:130-157` @568e7c3), so deep proof spines decode and digest-check without stack overflow (`verifier-adversarial-recursion.test.ts`, `label-deep-spine.test.ts`). One engine-level carve-out exists: `modifyHelper` / `deleteHelper` per-operation descent (`modify.ts` / `delete.ts`) and prover walks (`containsLabel`, `packTree`, `deepCloneNode`, `lookupWalk`, `removedNodes`) are recursive, so a pathologically deep proof combined with a deep operation descent can still exhaust the JS call stack and escape as `RangeError`. Both references share this per-operation recursion exposure (Rust's iterative fix is label-only; JVM scrypto's `scala.util.Try` does not catch `StackOverflowError`, and script evaluation sets no `maxNumOperations`), so adding a TS-only node cap would risk an accept/reject fork. Callers processing untrusted proofs can set `config.maxNumOperations` (enforcing a pre-reconstruction node bound) or catch `RangeError` as an **indeterminate** error (abort or propagate, never treat as invalid proof). `BatchAVLVerifier` enters fail-stop after an escaping `RangeError`: subsequent operations and `digest()` throw, while `getLastFailReason()` remains readable.
 - **Browser-compat.** Runtime support: Node >= 20, evergreen browsers with native ESM. Never `Buffer`. Never `globalThis.crypto`. No `process`, `fs`, `path`, `os`, or `node:*` imports in `packages/avltree/src/`. Hashing via `@noble/hashes@2.5.0` only.
 - **ESM-only.** Bundle deliberately omits CJS entry points.
 - **No top-level await** in published code.
@@ -447,25 +436,14 @@ materialization at `height * 2 + 10` rows.
 
 ## Test corpus
 
-Four test layers plus cross-runtime, mirroring the proof and ergoscript packages, then the suites added in v0.5.0:
+Test suites run under both `node` and `jsdom` via Vitest:
 
 1. **Per-component fixture tests** (`verify-batch.test.ts`, `verify-lookup.test.ts`, `operations.test.ts`, `proof-decode.test.ts`): per-Operation-variant coverage with byte-equality on `newDigest` and per-op `results[]`.
-2. **Bulk corpus** (`corpus.test.ts`): 50 fixtures across 8 Operation variants; asserts byte-equality between TS verifier output and `ergo_avltree_rust` verifier output on every fixture. Corpus categories: per-Operation-variant fixtures (8 variants × varied pre-state: empty, single-leaf, balanced-10, balanced-100, balanced-1000, all-left-spine, all-right-spine), multi-op batches (sizes 0, 1, 2, 16, 256, stress-mixed-100), edge cases (all-deletes, boundary keys, single-leaf), config-variance (keyLength 1/8/32, fixed vs variable valueLengthOpt, maxNumOperations bounds), and adverse cases (truncated proof, swapped digest, mismatched config — all must return `null`).
-3. **Mutation testing** (`mutation.test.ts`): single-byte flips at varied offsets. Target: **≥90% kill rate per Operation variant per fixture**. Each mutation either causes a `null` return (verification failure) or returns byte-identical result (tolerated padding — explicitly enumerated).
-4. **Adversarial rejection** (`verifier-adversarial-rotation.test.ts`, `verifier-adversarial-recursion.test.ts`, `verifier-adversarial-i64-overflow.test.ts`): hard-coded crafted proofs. The rotation file asserts `verifyAvlBatch` returns `null` **and does not throw** at the four double-rotation call sites where the reference implementation panics. The recursion file documents the label-path stack-overflow exposure CLOSED by this task (iterative `labelSubtree`, matching `b785d0d`) — a 100,000-level deep-spine proof that used to escape as `RangeError` now decodes cleanly and returns a clean digest-mismatch `null`, with a sub-threshold control confirming the shape itself was always accepted. `modifyHelper` / `deleteHelper`'s per-operation descent remains independently recursive and untouched by this task (see the Cross-cutting Guarantees carve-out above). The i64-overflow file pins rejection of a captured pre-fix proof whose `UpdateLongBy` sum exceeds `i64::MAX` (JVM `Math.addExact` semantics; both overflow directions unit-covered in `operation.test.ts`).
-5. **Cross-runtime**: Vitest configured for both `node` and `jsdom`. Every test runs in both.
-6. **v0.5.0 suites.**
-   - `node-key-ownership.test.ts` (P1).
-   - `prover-failure-state.test.ts` (P2, P3).
-   - `batch-avl-verifier.test.ts`: the step-by-step contract, plus Rust byte-equality over the corpus and the partial fixture.
-   - `proof-routes.test.ts`: step-by-step against one-go proofs.
-   - `serialize-keylength-65.test.ts`.
-   - `public-surface-0.5.test.ts`.
-7. **v0.7.0 suites.**
-   - `public-surface-0.7.test.ts`: pins the current exact export set, the extension surface, and the subclassability of `VerifierCore`.
-   - `lazy-node-access.test.ts`: a 2 000-leaf tree whose nodes have getters for `left` / `right` and preset `labelCache`; four workloads (one present-key Lookup, one absent-key Lookup, a 513-Lookup page, and an insert + remove pair) each produce byte-identical proofs and digests to a fully loaded reference prover, with the single-key materialization bounded at `height * 2 + 10` rows.
-
-`removed-nodes/` — 7 Rust-emitted removedNodes() label-set vectors (emitter source preserved as EMITTER.rs in the same directory; regenerate via worktree off ergo_avltree_rust 568e7c3, ERGOTS_FIXTURE_DIR env).
+2. **Bulk corpus** (`corpus.test.ts`): 50 fixtures across all 8 Operation variants asserting byte-equality against `ergo_avltree_rust` across varied tree shapes, multi-op batches, edge cases, config variations, and malformed inputs.
+3. **Mutation testing** (`mutation.test.ts`): single-byte flips at varied offsets (>= 90% kill rate per Operation variant per fixture); each mutation either fails verification (`null`) or falls in an explicitly documented padding region.
+4. **Adversarial rejection** (`verifier-adversarial-rotation.test.ts`, `verifier-adversarial-recursion.test.ts`, `verifier-adversarial-i64-overflow.test.ts`): crafted proofs covering double-rotation non-internal grandchildren (clean `null`, no throw), 100,000-level deep spines (iterative `labelSubtree` returns clean `null`), and `UpdateLongBy` i64 overflow (`Math.addExact` semantics).
+5. **Prover, verifier, and surface suites**: `node-key-ownership.test.ts`, `prover-failure-state.test.ts`, `batch-avl-verifier.test.ts`, `proof-routes.test.ts`, `serialize-keylength-65.test.ts`, `public-surface-0.5.test.ts`, `public-surface-0.7.test.ts`, and `lazy-node-access.test.ts` (2,000-leaf lazy-getter tree bounding single-key materialization at `height * 2 + 10` rows).
+6. **Removed-nodes corpus** (`removed-nodes/`): 7 Rust-emitted `removedNodes()` label-set vectors (emitter source in `EMITTER.rs`, generated against `ergo_avltree_rust` `568e7c3`).
 
 ## Coverage
 
@@ -482,64 +460,57 @@ All 8 `Operation` variants are implemented and covered by fixtures:
 | `Remove` | signal `needsDelete`; delete pass | fail (`key-not-found`) |
 | `RemoveIfExists` | signal `needsDelete`; delete pass | no-op (absent key; no change) |
 
-**Documented JVM divergence — `UnknownModification` (ruling 2026-08-03, task 6f).**
-scrypto 3.0.0 models this op as a case *object* (bytecode-verified: `key()` returns a
-static zero-length array; `updateFn` is `old => Success(old)`), so on the JVM the
-caller's key never reaches it, the zero-length key fails the strict `key > -inf`
-require, and the op is a guaranteed failure that poisons the verifier. ergots keeps
-the `ergo_avltree_rust` model instead: keyed, Lookup-equivalent (table above). The
-JVM behavior is dead code — nothing in scrypto 3.0.0 constructs the object, it has
-no wire encoding, and sigmastate never references it, so no JVM execution path can
-reach it and the divergence is not script-consensus-reachable. SANTA's authds tier
-pins the resulting 4 verify-vector reds as a known divergence (their
-`docs/findings/authds-unknownmodification-jvm-vs-rust.md`; no ask attached).
+**Documented JVM divergence - `UnknownModification`.**
+scrypto 3.0.0 models this op as a case *object* (`key()` returns a static
+zero-length array; `updateFn` is `old => Success(old)`), so on the JVM the
+caller's key never reaches it, the zero-length key fails `key > -inf`, and the
+op always poisons the verifier. ergots follows the `ergo_avltree_rust` model
+instead: keyed and Lookup-equivalent (table above). Nothing in scrypto 3.0.0
+constructs the object, it has no wire encoding, and sigmastate never references
+it, so the divergence is not script-consensus-reachable. SANTA's `authds` tier
+tracks this known divergence in `docs/findings/authds-unknownmodification-jvm-vs-rust.md`.
 
-Prover support: `BatchAVLProver` and `PersistentBatchAVLProver` are now ported to TS (v0.3.0). The verifier and prover share the same mutation engine (`modify.ts` / `delete.ts`) through the `AvlTreeOpsCallbacks` interface. This package's prover and `removedNodes()` corpora are generated by two preserved fork-worktree emitters — `test/fixtures/prover/EMITTER.rs` and `test/fixtures/removed-nodes/EMITTER.rs` — each run against a detached `ergo_avltree_rust` worktree at pin `568e7c3` (regeneration recipe in each file's header); the monorepo's `fixture-gen/` crate is not involved.
+Prover support: `BatchAVLProver` and `PersistentBatchAVLProver` share the same mutation engine (`modify.ts` / `delete.ts`) with the verifier through `AvlTreeOpsCallbacks`. Prover and `removedNodes()` corpora are generated by `test/fixtures/prover/EMITTER.rs` and `test/fixtures/removed-nodes/EMITTER.rs` against `ergo_avltree_rust` at pin `568e7c3`.
 
 ## Source mapping to `ergo_avltree_rust`
 
-Pinned at `~/projects/ergo_avltree_rust/` commit `568e7c3` (upstream PRs #10/#11/#13 included).
-
-**History.** The fork's `main` was rebased 2026-08-03; pre-Phase-E citations
-used pin `191052c` (readable via `backup/pre-rebase-main-20260803`). Phase E
-(2026-08-04) re-verified every citation at canonical `568e7c3` — the only pin
-in use since.
+Pinned at [`ergo_avltree_rust`](https://github.com/ergoplatform/ergo_avltree_rust) commit `568e7c3` (upstream PRs #10/#11/#13 included).
 
 | Rust function (file:lines) | TS function(s) (file) | Note |
 |---|---|---|
 | `batch_avl_verifier.rs::BatchAVLVerifier::new` (59-77 @568e7c3) | `VerifierCore` constructor (`batch-verifier.ts`) | 1:1 port; proof-decode delegated to `parseProofPackedTree` |
 | `batch_avl_verifier.rs::reconstruct_tree` (80-181 @568e7c3) | `parseProofPackedTree` (`proof-decode.ts`) | 1:1 port; bounds-checks added (TS OOB returns undefined, not panic); token constants from `batch_node.rs:14-16` @568e7c3; max-nodes DoS formula from `batch_avl_verifier.rs:86-109` @568e7c3 |
-| `batch_avl_verifier.rs::perform_one_operation` (195-210 @568e7c3) | `VerifierCore.performOneOperation` → protected `perform` (`batch-verifier.ts`) | 1:1 port plus orchestration from `authenticated_tree_ops.rs::return_result_of_one_operation` (261-288 @568e7c3); needsDelete two-phase dispatch; height bookkeeping; 6g ports the entry's two strict ±inf bounds `ensure!`s (`:267-268` @568e7c3) as fail-and-poison (`'key-out-of-bounds'`) — the third `ensure!` (key length, `:269` @568e7c3) stays a wrapper throw by documented contract |
+| `batch_avl_verifier.rs::perform_one_operation` (195-210 @568e7c3) | `VerifierCore.performOneOperation` -> protected `perform` (`batch-verifier.ts`) | 1:1 port plus orchestration from `authenticated_tree_ops.rs::return_result_of_one_operation` (261-288 @568e7c3); `needsDelete` two-phase dispatch; height bookkeeping; strict ±inf bounds `ensure!`s (`:267-268`) fail and poison (`'key-out-of-bounds'`), while key-length mismatch (`:269`) remains a wrapper throw |
 | `batch_avl_verifier.rs::next_direction_is_left` (230-241 @568e7c3) | `nextDirectionIsLeft` (`tree-traversal.ts`) | 1:1 port; LSB-first bit indexing (`1 << (i & 7)`) confirmed |
 | `batch_avl_verifier.rs::key_matches_leaf` (251-265 @568e7c3) | `keyMatchesLeaf` (`tree-traversal.ts`) | 1:1 port; returns discriminated-union result instead of throwing on out-of-order |
 | `batch_avl_verifier.rs::replay_comparison` (277-289 @568e7c3) | `replayComparison` (`tree-traversal.ts`) | 1:1 port; three-way return (-1/0/1); advances `state.replayIndex` |
 | `authenticated_tree_ops.rs::double_left_rotate` (156-198 @568e7c3) | `doubleLeftRotate` (`rotation.ts`) | 1:1 port; fresh `newInternal` allocations instead of Rc<RefCell> in-place update (labelCache invariant). Its two `TypeError` preconditions (`node.right`, `node.right.left`) are a PROVER-side programmer-error backstop only: both verifier call sites (`delete.ts::rebalanceShrinkLeft`, `modify.ts::rotateRightDescent`) guard both operands ahead of the call, so neither throw is reachable from `verifyAvlBatch` |
 | `authenticated_tree_ops.rs::double_right_rotate` (205-240 @568e7c3) | `doubleRightRotate` (`rotation.ts`) | 1:1 port (mirror); same allocation policy; same backstop-only status for its `node.left` / `node.left.right` preconditions (guarded by `delete.ts::rebalanceShrinkRight` and `modify.ts::rotateLeftDescent`) |
-| `authenticated_tree_ops.rs::modify_helper` (302-431 @568e7c3) | `modifyHelper` + `handleLeafNode` + `handleLeafMatch` + `handleLeafGap` + `handleInternalNode` + `addNode` + `rebalanceLeftDescent` + `rebalanceRightDescent` + `rotateLeftDescent` + `rotateRightDescent` (`modify.ts`) | Decomposed into 10 helpers; `needsDelete` signal added per two-phase dispatch design; handles Lookup/UnknownModification/Insert/Update/InsertOrUpdate/UpdateLongBy (Remove/RemoveIfExists live in delete.ts). `rotateLeftDescent` / `rotateRightDescent` guard the PROMOTED GRANDCHILD (`newLeftm.right` / `newRightm.left`) and return `proof-malformed` — reachable with a crafted balance byte (`addNode`'s split node has two LEAF children, and the balance the verifier reads comes straight out of the proof). Formerly a deliberate divergence: pre-`568e7c3` the reference panicked there (`Node::balance`, `batch_node.rs:174-180` @568e7c3, reached from `double_*_rotate`'s unguarded `.balance()` call). Fixed upstream (`ergo_avltree_rust` commit `c459191`, prompted by this port's own adversarial-rotation tests): `double_left_rotate` / `double_right_rotate` (`authenticated_tree_ops.rs:156-198` / `205-240` @568e7c3) now `ensure!` the promoted grandchild is internal (`:171-174` / `:215-218` @568e7c3) before calling `.balance()` (`:175` / `:219` @568e7c3) and return `Err` — this guard now mirrors the reference instead of diverging from it |
+| `authenticated_tree_ops.rs::modify_helper` (302-431 @568e7c3) | `modifyHelper` + `handleLeafNode` + `handleLeafMatch` + `handleLeafGap` + `handleInternalNode` + `addNode` + `rebalanceLeftDescent` + `rebalanceRightDescent` + `rotateLeftDescent` + `rotateRightDescent` (`modify.ts`) | Decomposed into 10 helpers; `needsDelete` signal for two-phase dispatch; handles Lookup/UnknownModification/Insert/Update/InsertOrUpdate/UpdateLongBy (`Remove`/`RemoveIfExists` live in `delete.ts`). `rotateLeftDescent` / `rotateRightDescent` guard the promoted grandchild (`newLeftm.right` / `newRightm.left`) and return `proof-malformed`, matching `double_left_rotate` / `double_right_rotate` (`authenticated_tree_ops.rs:171-175,215-219` @568e7c3) |
 | `authenticated_tree_ops.rs::add_node` (245-259 @568e7c3) | `addNode` (`modify.ts`) | 1:1 port; splits the leaf-gap into (modifiedOriginal, newLeaf) under a new InternalNode with balance=0 |
-| `authenticated_tree_ops.rs::delete_helper` (492-699 @568e7c3) | `deleteHelper` + `deleteInner` + `tryEasyDeleteRightLeaf` + `tryEasyDeleteLeftLeaf` + `hardDeleteLeftDescent` + `hardDeleteRightDescent` + `rebalanceShrinkLeft` + `rebalanceShrinkRight` (`delete.ts`) | Decomposed into 8 helpers; `saved_node` out-param emulated via `SavedNodeRef` wrapper (`{ node: LeafNode \| null }`); second-pass deletion using `replayComparison`. `rebalanceShrinkLeft` / `rebalanceShrinkRight` guard the PROMOTED GRANDCHILD (`rootRight.left` / `rootLeft.right`) as well as the child, and return `proof-malformed` — reachable with a bare LABEL token in that slot, exactly what a pre-0.4.0 prover emitted for a double-rotation `Remove`. Formerly a deliberate divergence (same accessor chain as the `modify_helper` row, fixed by the same upstream commit `c459191`): the reference now `ensure!`s the promoted grandchild is internal before rotating and returns `Err` instead of panicking |
+| `authenticated_tree_ops.rs::delete_helper` (492-699 @568e7c3) | `deleteHelper` + `deleteInner` + `tryEasyDeleteRightLeaf` + `tryEasyDeleteLeftLeaf` + `hardDeleteLeftDescent` + `hardDeleteRightDescent` + `rebalanceShrinkLeft` + `rebalanceShrinkRight` (`delete.ts`) | Decomposed into 8 helpers; `saved_node` out-param emulated via `SavedNodeRef` (`{ node: LeafNode \| null }`); second-pass deletion via `replayComparison`. `rebalanceShrinkLeft` / `rebalanceShrinkRight` guard both child and promoted grandchild (`rootRight.left` / `rootLeft.right`) and return `proof-malformed`, matching `ergo_avltree_rust` `@568e7c3` |
 | `authenticated_tree_ops.rs::change_next_leaf_key_of_max_node` (446-461 @568e7c3) | `changeNextLeafKeyOfMaxNode` (`delete.ts`) | 1:1 port; traverses rightmost path to update `nextLeafKey` of the max node |
 | `authenticated_tree_ops.rs::change_key_and_value_of_min_node` (463-479 @568e7c3) | `changeKeyAndValueOfMinNode` (`delete.ts`) | 1:1 port; traverses leftmost path to promote in-order successor |
 | `authenticated_tree_ops.rs::digest` (133-149 @568e7c3) | `VerifierCore.digest()` (`batch-verifier.ts`) | 1:1 port; returns 32-byte root label `||` 1-byte height; height clamped to u8 via `& 0xff` |
-| `batch_node.rs::Node::label` (83-121, across LeafNode/InternalNode/LabelOnly branches @568e7c3) + `Node::get_label` / `Node::label_subtree` (79-81, 130-157 @568e7c3) | `label` + `cachedLabel` + `labelSubtree` (`node.ts`) | Dispatch on `node.kind`; CRITICAL byte layout: LeafNode = `0x00 \|\| key \|\| value \|\| nextLeafKey`; InternalNode = `0x01 \|\| balance \|\| leftLabel \|\| rightLabel` (balance precedes child labels per `batch_node.rs:111-114` @568e7c3); LabelNode returns stored label directly. Internal-node children are labelled via an iterative walk (module-private `labelSubtree`, ports `Node::label_subtree` — called at `:108-109`, defined at `:130-157` @568e7c3) before the parent reads them back via module-private `cachedLabel` (ports the panicking `Node::get_label`, `:79-81` @568e7c3) — not direct recursion. Matches the reference's own `b785d0d` fix as of this task; see "No throws on verification failures" |
+| `batch_node.rs::Node::label` (83-121 @568e7c3) + `Node::get_label` / `Node::label_subtree` (79-81, 130-157 @568e7c3) | `label` + `cachedLabel` + `labelSubtree` (`node.ts`) | Dispatch on `node.kind`: `LeafNode` = `0x00 \|\| key \|\| value \|\| nextLeafKey`; `InternalNode` = `0x01 \|\| balance \|\| leftLabel \|\| rightLabel` (balance precedes child labels per `batch_node.rs:111-114`); `LabelNode` returns stored label directly. Internal children are labeled iteratively via `labelSubtree` before reading via `cachedLabel` |
 | `batch_node.rs::LeafNode::new` (347-353 @568e7c3) | `newLeaf` (`node.ts`) | 1:1 port; defensive copies on all byte args |
-| `batch_node.rs::InternalNode::new` (277-284 @568e7c3) | `newInternal` (`node.ts`) | 1:1 port; no defensive copy on children (object references; GC handles lifecycle); the key is defensively copied (v0.5.0, P1) |
+| `batch_node.rs::InternalNode::new` (277-284 @568e7c3) | `newInternal` (`node.ts`) | 1:1 port; children kept by reference; `key` defensively copied |
 | `batch_node.rs::Node::new_label` (211-216 @568e7c3) | `newLabel` (`node.ts`) | 1:1 port; defensive copy; RangeError if label !== 32 bytes |
 | `batch_node.rs::AVLTree::pack` (655-680 @568e7c3) | `serializeNode` (`serialize.ts`) | 1:1 port dispatch on leaf/internal; throws `RangeError` instead of Rust's panic on a `LabelOnly` node; adds key-length, child-label-length, and balance checks the reference does not perform (deliberate divergence — see "Storage codec" below) |
 | `batch_node.rs::AVLTree::unpack` (682-715 @568e7c3) | `deserializeNode` (`serialize.ts`) | 1:1 port dispatch on `INTERNAL_NODE_PREFIX`/`LEAF_NODE_PREFIX`; children decode as `LabelNode` stubs via `newLabel`, mirroring Rust's `new_label_persisted`; adds a balance-range check the reference does not perform (deliberate divergence) |
 | `operation.rs::Operation` enum (13-22 @568e7c3) | `Operation` discriminated union (`operation.ts`) | Rust `KeyValue { key, value }` and `KeyDelta { key, delta }` structs flattened inline on variants — TS-idiomatic; intentional structural divergence |
-| `operation.rs::Operation::update_fn` (64-115 @568e7c3) | `updateFn` (`operation.ts`) | 1:1 port; WARNING: `Lookup` branch exists as a defensive stub but must never be called — `modifyHelper` short-circuits before `updateFn` for Lookup. The `UpdateLongBy` arm's TS range-check before the sign checks (`'result-out-of-i64-range'`) was originally a deliberate divergence: pre-`568e7c3` the reference's plain release-mode `+` wrapped and sign-checked the WRAPPED value — storing a wrapped-positive, or removing the key at exactly MIN+MIN, on negative overflows the JVM rejects. Fixed upstream in `ergo_avltree_rust` ahead of `568e7c3`: the sum is now `checked_add` (`operation.rs:103` @568e7c3), matching JVM scrypto's `Math.addExact` (bytecode-verified) and this port's own guard — no live Rust-vs-TS divergence remains |
-| `operation.rs::ADKey / ADValue / ADDigest` type aliases (7-9 @568e7c3) | `ADKey / ADValue` type aliases (`types.ts`); no `ADDigest` alias — the 33-byte digest flows as the plain `Uint8Array` returned as `newDigest` | Documentation-only aliases on `Uint8Array`; the digest is exactly 33 bytes |
-| (TS-only) | `verifyAvlBatch` + `verifyAvlLookup` (`verify.ts`) | Public functional wrappers — Rust has no equivalent; Rust consumers call `BatchAVLVerifier` directly (public in ergots too since v0.5.0); these wrappers add shape validation (7 of the 8 `AvlVerifyError` codes — `operation-key-out-of-bounds` is thrown only by `BatchAVLProver`'s operations and neighbor lookups) and a clean null-on-failure return. `verifyAvlBatch` is a thin wrapper over `verifyAvlBatchPartial` (v0.2.0). |
-| (TS-only) | `verifyAvlBatchPartial` (`verify.ts`) | v0.2.0 partial-success variant. Wraps the per-op `VerifierCore.performOneOperation` loop with mid-loop break + pre-op `digest()` snapshot to surface the AFTER-last-successful-op digest. The snapshot is necessary because `ergo_avltree_rust` poisons `root = null` on per-op failure (line 206 of `batch_avl_verifier.rs` @568e7c3), after which `digest()` returns `None`. Backs `@ergots/ergoscript`'s V3+ `SAvlTree.insert/update` handlers, which honor sigma-rust's break-on-failure-with-state-after-last-success semantics. |
-| (TS-only) | `AvlVerifyError` class + `AvlVerifyErrorCode` type (`errors.ts`) | Programmer-error throws (8 codes); Rust uses `anyhow::Result` throughout with no separate error class |
-| (TS-only) | `AvlVerifyFailReason` type (`errors.ts`) | Verification-failure taxonomy (11 reasons, three never produced); tracked on `VerifierCore.lastFailReason`; exported since v0.5.0 via `BatchAVLVerifier.getLastFailReason()` |
-| `batch_avl_prover.rs::BatchAVLProver::removed_nodes` (146-153 @568e7c3) | `removedNodes()` (`batch-prover.ts`) | Output-contract port (derived walk over the immutable old tree; the reference's visit-time buffers rest on per-node `visited`/`is_new` flags our engine lacks). Same output, safer on the remove-reinsert edge — see divergence table. |
-| `batch_node.rs::AVLTree::contains` + `contains_recursive` (519-525, 535-607 @568e7c3) | `containsLabel` (module-level, `batch-prover.ts`) | Behavioral port: descend current tree by candidate key, label-compare each node, LabelOnly → fail-safe present. Key-less candidate → invariant throw (reference panics on the same input). |
-| `batch_avl_verifier.rs::BatchAVLVerifier`, public face (`new` 59-77, `perform_one_operation` 195-210; trait `digest`, `authenticated_tree_ops.rs:133-149` @568e7c3) | `BatchAVLVerifier` (`verify.ts`) | Thin wrapper over `VerifierCore`: validation, input copies, copies of returned values (digests come from the core already fresh), and the engine-throw fail-stop. A proof that fails to decode or anchor poisons from birth instead of throwing, as in scrypto 3.0.0, not Rust's `Result`; shape errors still throw |
-| `batch_avl_prover.rs::perform_one_operation` (120-141 @568e7c3) | `BatchAVLProver.performOneOperation` → protected `perform` + `validateShape` / `validateKey` + `runOperation` (`batch-prover.ts`) | Decomposed. Deliberate divergences (v0.5.0): `found` is cleared at each operation's entry (P2), and a proof-cycle fail-stop follows an engine throw (P3). Older, documented in v0.5.0: the descent throws on a key-less internal node in found mode too, where the reference reads the key only in search mode (`:441-444`) |
+| `operation.rs::Operation::update_fn` (64-115 @568e7c3) | `updateFn` (`operation.ts`) | 1:1 port (`modifyHelper` short-circuits `Lookup` before calling `updateFn`). `UpdateLongBy` checks signed i64 overflow (`'result-out-of-i64-range'`), matching `checked_add` (`operation.rs:103` @568e7c3) and JVM scrypto `Math.addExact` |
+| `operation.rs::ADKey / ADValue / ADDigest` type aliases (7-9 @568e7c3) | `ADKey / ADValue` type aliases (`types.ts`); 33-byte digests flow as `Uint8Array` | Documentation-only aliases on `Uint8Array` |
+| (TS-only) | `verifyAvlBatch` + `verifyAvlLookup` (`verify.ts`) | Public functional wrappers over `verifyAvlBatchPartial` adding shape validation (7 of 8 `AvlVerifyError` codes; `operation-key-out-of-bounds` is prover-only) and clean `null`-on-failure returns |
+| (TS-only) | `verifyAvlBatchPartial` (`verify.ts`) | Partial-success variant wrapping `VerifierCore.performOneOperation` with pre-op `digest()` snapshots to return state after the last successful op; backs `@ergots/ergoscript`'s V3+ `SAvlTree.insert`/`update` handlers |
+| (TS-only) | `AvlVerifyError` class + `AvlVerifyErrorCode` type (`errors.ts`) | Programmer-error throws (8 codes); Rust uses `anyhow::Result` throughout |
+| (TS-only) | `AvlVerifyFailReason` type (`errors.ts`) | Verification-failure taxonomy (11 reasons, three never produced); tracked on `VerifierCore.lastFailReason` and exposed via `BatchAVLVerifier.getLastFailReason()` |
+| `batch_avl_prover.rs::BatchAVLProver::removed_nodes` (146-153 @568e7c3) | `removedNodes()` (`batch-prover.ts`) | Output-contract port (derived walk over the immutable old tree). Same output, safer on remove-then-reinsert (see divergence table) |
+| `batch_node.rs::AVLTree::contains` + `contains_recursive` (519-525, 535-607 @568e7c3) | `containsLabel` (module-level, `batch-prover.ts`) | Behavioral port: descend current tree by candidate key, label-compare each node, `LabelNode` -> fail-safe present; key-less candidate throws |
+| `batch_avl_verifier.rs::BatchAVLVerifier`, public face (`new` 59-77, `perform_one_operation` 195-210; trait `digest`, `authenticated_tree_ops.rs:133-149` @568e7c3) | `BatchAVLVerifier` (`verify.ts`) | Thin wrapper over `VerifierCore`: validation, defensive copies, and engine-throw fail-stop. Bad proofs poison from construction (as in scrypto 3.0.0) while shape errors throw |
+| `batch_avl_prover.rs::perform_one_operation` (120-141 @568e7c3) | `BatchAVLProver.performOneOperation` -> protected `perform` + `validateShape` / `validateKey` + `runOperation` (`batch-prover.ts`) | Deliberate safety hardenings: `found` cleared at each operation entry, proof-cycle fail-stop after engine throws, and key-less internal node throws in found mode too |
 
-## Node types and constructors (v0.5.0)
+## Node types and constructors
 
 ```ts
 export type AvlNode = LeafNode | InternalNode | LabelNode
@@ -599,17 +570,9 @@ Ported from `ergo_avltree_rust`'s `batch_node.rs::Node` enum plus the
 - **`newLeaf(key, value, nextLeafKey)`** — constructs a `LeafNode`. Defensively
   copies all three byte arguments so caller-side mutation can't corrupt the
   node or invalidate an already-computed label.
-- **`newInternal(left, right, balance, key?)`** — constructs an `InternalNode`.
-  `key` is optional (see above). When given, it is defensively copied with
-  `new Uint8Array(key)` (v0.5.0, P1). Before 0.5.0, a prover's tree retained
-  the caller's `Insert` key buffer, and a `deserializeNode`d internal node could
-  alias a `Buffer` record. `left`/`right` are stored by reference, not
-  defensively copied.
-  - **Upgrade note (P1).** Before 0.5.0, a caller that reused a key buffer
-    after an `Insert` silently rewrote an internal node's key. Internal keys
-    are not hashed, so digests cannot show it. Trees persisted through
-    `serializeNode` from such a prover keep the wrong keys, and 0.5.0 does not
-    repair them.
+- **`newInternal(left, right, balance, key?)`** - constructs an `InternalNode`.
+  `key` is optional (see above) and defensively copied with `new Uint8Array(key)`
+  when given. `left` and `right` are stored by reference.
 - **`newLabel(label)`** — constructs a `LabelNode`. Defensively copies `label`.
   **Throws `RangeError`** if `label.length !== 32`.
 - **`label(node)`** — returns the node's 32-byte blake2b-256 digest.
@@ -628,7 +591,7 @@ otherwise-immutable fields. Consumers must not mutate a node obtained from this
 package; doing so invalidates cached labels on every ancestor and silently
 corrupts subsequent digests and proofs.
 
-## Storage codec (v0.4.0)
+## Storage codec
 
 ```ts
 serializeNode(node: AvlNode, config: AvlTreeConfig): Uint8Array
@@ -710,15 +673,12 @@ leaf:     0x01 || key(keyLength) || [valueLen(u32) iff valueLengthOpt === null] 
   child labels into `labelCache` as a side effect, matching Rust's
   `borrow_mut().label()`.
 - **Not self-describing.** Key and value lengths come from `config`, so a
-  writer/reader config mismatch is not generally detectable. Rust has the same
-  property. The fixed-value-length check catches the common case. Records
-  written by the retired 0.3.x format are NOT reliably rejected: its leaf tag was
-  also `0x01`, so its u16 key-length prefix is silently consumed as key bytes.
+  writer/reader config mismatch is not generally detectable (same as Rust). The
+  fixed-value-length check catches the common case.
 
 ## Cross-references
 
-- `docs/specs/2026-05-18-ergots-avltree-package-design.md` — design rationale, architecture, validation strategy, error model detail
-- `facts/ergoscript-eval.md` — upstream consumer; `SAvlTree.*` method handlers call into this package
-- `CLAUDE.md` — TDD discipline, browser-first rules, confidence-escalation list
-- `~/projects/ergo_avltree_rust/src/` — Rust reference implementation at pin `568e7c3` (verifier + prover; see "History" in "Source mapping")
-- KMZ16 paper: <https://eprint.iacr.org/2016/994> — AVL+ authenticated dictionary; KMZ17 Appendix B documents leaf matching and absent-key successor bounds (`keyMatchesLeaf`)
+- [`facts/ergoscript-eval.md`](./ergoscript-eval.md) - upstream consumer (`SAvlTree.*` method handlers)
+- [`CLAUDE.md`](../CLAUDE.md) - workspace conventions and rules
+- [`ergo_avltree_rust`](https://github.com/ergoplatform/ergo_avltree_rust) - Rust reference implementation at pin `568e7c3` (verifier and prover)
+- KMZ16 paper: <https://eprint.iacr.org/2016/994> - AVL+ authenticated dictionary; KMZ17 Appendix B documents leaf matching and absent-key successor bounds (`keyMatchesLeaf`)

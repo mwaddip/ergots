@@ -102,4 +102,4 @@ The primary entry point exports `ProofParseError` and `ProofVerificationError`. 
 
 The package fixtures cover canonical binary round-trips, mainnet interlinks and PoW, a JVM difficulty-height truth table, and continuous proof membership checks. SANTA `889e518` contributes two JVM-generated chains for interlink updates and non-continuous proof construction. The capture tool records JVM JSON index digests verbatim and writes the binary zero sentinel for empty sibling digests (`PoPowHeader.scala:81-118`). The package's public proof codec consumes binary proofs.
 
-The 2026-08-19 capture against an Ergo v6.0.4 mainnet node at height 1,854,246 records exact continuous-proof bytes for `(m, k) = (6, 6)` and `(2, 10)`, with PoW verification passing on both responses. The comparison tool is `tools/nipopow-capture/live-walk.mjs --expect-full-identity`.
+The capture against an Ergo v6.0.4 mainnet node at height 1,854,246 records exact continuous-proof bytes for `(m, k) = (6, 6)` and `(2, 10)`, with PoW verification passing on both responses. The comparison tool is `tools/nipopow-capture/live-walk.mjs --expect-full-identity`.

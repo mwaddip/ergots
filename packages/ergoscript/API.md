@@ -1,30 +1,29 @@
-# API — `@ergots/ergoscript`
+# API - `@ergots/ergoscript`
 
-Public surface for the ErgoTree wire-format package. The wire format and serialization semantics this implements come from `ergotree-ir` (sigma-rust, branch `integration/ergots`); see [`facts/ergoscript.md`](../../facts/ergoscript.md) in the repo root for the load-bearing interface contract.
+Public surface for the ErgoTree wire codec, evaluator, and sigma-protocol verifier. See [`facts/ergoscript.md`](../../facts/ergoscript.md) in the repo root for the load-bearing interface contract.
 
 ## Entry points
 
 | Import path | Purpose |
 |---|---|
-| `@ergots/ergoscript` | Parse + serialize ErgoTree; address ↔ ErgoTree conversion |
+| `@ergots/ergoscript` | Parse and serialize ErgoTree, convert addresses, evaluate/reduce scripts, verify sigma proofs |
 
-All exports are ESM. The package targets Node ≥ 20 and evergreen browsers; no `Buffer`, `node:crypto`, or other Node built-ins. No WASM.
+All exports are ESM. The package targets Node >= 20 and evergreen browsers, with no `Buffer`, `node:crypto`, other Node built-ins, or WASM.
 
 ## Scope
 
-This package ships (v0.6.0):
+This package provides:
 
-- **Wire format (phase 2a).** Full `parseTree` / `serializeTree` round-trip; byte-identical against sigma-rust on ~63 MIR variants.
-- **Evaluator.** `evaluate` / `evaluateWith` / `reduceWith` cover **71 of 71 implementable `Expr` arms** plus a **148-entry method-call handler registry** and **92 `EvalError` codes**. AVL+ membership-proof verification ships via `@ergots/avltree`. Cost validation is complete: the mainnet walk reached tip (h≈1,797,470) with zero unhandled halts. V3 (ErgoTree v6) methods are fully implemented, first-class functions included (lexical closures; `FunDef` as a `ValDef`; type-var-apply reject). Each entry rejects a parsed tree whose version is above the context's known activated script version with `EvalError('tree-version-above-activated')`.
-- **Sigma-protocol verifier (phases 2g-medium, 2g-combinators).** `verifySignature` covers the full `SigmaBoolean` 6-variant surface (`TrivialProp`, `ProveDlog`, `ProveDhTuple`, `Cand`, `Cor`, `Cthreshold`).
-- **Sigma-verification cost.** `estimateCryptoCost(sb: SigmaBoolean): number` returns the ahead-of-time sigma-protocol verification cost (JitCost units) of a reduced proposition — the cost-companion of `verifySignature`, consumed by `@ergots/transaction`'s block-cost model. Constants are JVM-faithful (`Interpreter.estimateCryptoVerifyCost`): ProveDlog 3980, ProveDhTuple 7140, Cand/Cor `15 + Σ`, Cthreshold `(10+10·nCoefs)+(3+3·nCoefs)·n + 15 + Σ` (the `+15` that the vendored sigma-rust `crypto_cost.rs` omits). See `facts/ergoscript-sigma.md`.
+- **Wire format.** Full `parseTree` / `serializeTree` round-trip plus `SType`, `SValue`, `EvaluatedValueEntry`, `SigmaBoolean`, box sub-structure, and base58 address codecs.
+- **Evaluator.** `evaluate`, `evaluateWith`, and `reduceWith` cover all **71 implementable `Expr` arms**, a **148-entry method-call handler registry**, and **92 `EvalError` codes**, including ErgoTree v3 (v6) methods, `SUnsignedBigInt`, first-class functions, lexical closures, and AVL+ proof verification via `@ergots/avltree`. Each entry point rejects a parsed tree whose version exceeds the context's known activated script version (from activated version 2 onwards) with `EvalError('tree-version-above-activated')`.
+- **Sigma-protocol verifier.** `verifySignature` covers all 6 `SigmaBoolean` variants (`TrivialProp`, `ProveDlog`, `ProveDhTuple`, `Cand`, `Cor`, `Cthreshold`).
+- **Sigma-verification cost.** `estimateCryptoCost(sb: SigmaBoolean): number` returns the ahead-of-time sigma-protocol verification cost in JitCost units (`Interpreter.estimateCryptoVerifyCost`), consumed by `@ergots/transaction`'s block-cost model. Constants: `ProveDlog` 3980, `ProveDhTuple` 7140, `Cand`/`Cor` `15 + sum`, `Cthreshold` `(10 + 10*nCoefs) + (3 + 3*nCoefs)*n + 15 + sum`. See `facts/ergoscript-sigma.md`.
 
-What this package is NOT:
+Out of scope and caveats:
 
-- **NOT a substitute for sigma-rust or a JVM node** on any binding decision. Use this package for tooling (parse / address derivation / simulators / dev frontends) and for unsigned-side prep / preview of script evaluation. For consensus-grade acceptance, combine with sigma-rust.
-- **NOT fully free of `'not-implemented-yet'` paths.** 2 defensive `EvalError` sites remain (`eval.ts:240`, `global-vars.ts:136`) — see the `evaluate` coverage caveat below. (The third, the raw BitOp shifts in `bin-op/bit.ts`, left on 2026-09-30: every raw BitOp now rejects with `'unsupported-eval-node'`, as the JVM gives the node no eval.) The wire layer no longer emits `'not-implemented-yet'`: 16 reserved opcodes parse-reject (`ExprParseError 'opcode-reserved'`, mirroring the JVM `CheckValidOpCode` reject), including `FlatMap`/`TrivialPropFalse`/`TrivialPropTrue`. The six opcodes the JVM parses — `TaggedVariable` (`71`), `TrueLeaf` (`7f`), `FalseLeaf` (`80`), `ModQ` (`e7`), `PlusModQ` (`e8`), `MinusModQ` (`e9`) — parse in ergots too: `7f` and `80` as the Boolean constants, and `ModQ` / `ModQArith` / `TaggedVariable` as three `Expr` variants that reject at eval (see the coverage caveat below).
-
-A `evaluate(tree)` success means: the tree parses, the implemented arms hit by execution all returned the documented SValue, and `jitCost` stayed within `jitCostLimit` (if set). It does NOT mean "the script would be accepted by an Ergo full node."
+- **No compiler or prover.** This package does not compile ErgoScript source text or generate sigma proofs.
+- **Defensive `'not-implemented-yet'` sites.** Two defensive `EvalError('not-implemented-yet')` sites exist in `eval.ts` and `global-vars.ts` (see `evaluate` below). In the wire layer, 16 reserved opcodes parse-reject with `ExprParseError('opcode-reserved')` (mirroring JVM `CheckValidOpCode`), including `FlatMap`, `TrivialPropFalse`, and `TrivialPropTrue`. Six opcodes that the JVM parses (`TaggedVariable` `0x71`, `TrueLeaf` `0x7f`, `FalseLeaf` `0x80`, `ModQ` `0xe7`, `PlusModQ` `0xe8`, `MinusModQ` `0xe9`) also parse here: `0x7f` and `0x80` become Boolean constants, while `ModQ`, `ModQArith`, and `TaggedVariable` reject at evaluation with `EvalError('unsupported-eval-node')`.
+- **Evaluation vs full transaction validity.** `evaluate(tree)` only evaluates the tree body under the supplied context and cost limit; full spend validation requires `@ergots/transaction`'s `validateStateless` and `validateStateful`.
 
 ---
 
@@ -37,10 +36,11 @@ import {
   addressFromErgoTree, ergoTreeFromAddress,
   base58Encode, base58Decode,
   parseSValue, serializeSValue,
+  parseEvaluatedValue, serializeEvaluatedValue,
   parseSType, serializeSType, isTypeWrittenAt, serializeBoxAtTreeVersion,
   parseErgoTreeBytes, parseAdditionalRegisters,
   boxTreeOf, reencodeTreeBytes, seedBoxTree, boxBytesOf, boxIdOf,
-  violatesCheckV6Type, sValueStructuralEq,
+  violatesCheckV6Type, violatesEvaluatedValueCheckV6Type, sValueStructuralEq,
   parseSigmaBoolean, serializeSigmaBoolean,
   tupleColl,
   isUnparsedTree,
@@ -50,7 +50,7 @@ import {
   MAX_TREE_SIZE, MAX_PROPOSITION_SIZE, VERSION,
   type ErgoTree, type ParsedErgoTree, type UnparsedErgoTree, type TreeHeader,
   type ParseTreeOptions, type SType, type SValue, type Expr, type ErgoBox,
-  type PreHeader, type ContextExtension, type AdditionalRegisters,
+  type PreHeader, type ContextExtension, type EvaluatedValueEntry, type AdditionalRegisters,
   type ArrayClass, type CollClass, type CollValue,
   type Network, type AddressType,
   type EvalOpts, type EvalContext, type SigmaBoolean, type VerifyErrorCode,
@@ -80,10 +80,17 @@ interface ParseTreeOptions {
 
 Parse the ErgoTree wire format — header byte, optional VLQ-u32 body size, optional segregated constants section, body Expr — into an `ErgoTree`. It mirrors the JVM's `deserializeErgoTree`: the tree is read under a 4096-byte window (`MAX_PROPOSITION_SIZE`), and a size-flagged tree's declared size is used only if the tree degrades.
 
-- **Precondition:** `1 ≤ bytes.length ≤ MAX_TREE_SIZE` (1 MB).
-- **Options:** `checkType` applies rule 1001 (the JVM's `CheckDeserializedScriptIsSigmaProp`). It is off by default, as in the JVM's lenient parse, which reads arbitrary-root trees; `{ checkType: true }` is the JVM's `ErgoTree.fromBytes`. Box ingest and address decoding set it. `activatedVersion` is the JVM's `VersionContext.activatedVersion` (sigma-state 6.0.7 `VersionContext.scala:17`): `parseTree` sets it on the fresh reader it parses with, so the tree-version check runs between the size and the constants read (`ErgoTreeSerializer.scala:150-154`), and a nested tree (a Box constant's tree) inherits it. A tree alone has no block, so the option is optional. `@ergots/transaction`'s `parseTransaction` sets this value on its reader before every output tree is parsed. `allowTrailingBytes` (default `false`) skips the envelope `'trailing-bytes'` rejection, matching JVM `ErgoTreeSerializer.deserializeErgoTree` on a reader (`ErgoTreeSerializer.scala:141-214`); use `treeByteLength(tree)` to read the exact byte length consumed by the parse.
-- **Returns:** A `ParsedErgoTree`, or, for a size-flagged tree whose constants, body or root check fails soft-forkably (the JVM's `ValidationException`, for example a reserved or unknown opcode, an Option in a pre-v3 tree, a read past the window, rule 1001 with `checkType`, or a method or a type the JVM does not know at the tree's version, rules 1010, 1016, 1017 and 1018, or SFunc data, rule 1009), an `UnparsedErgoTree` holding the tree's declared span as received. Narrow with `isUnparsedTree`. For a canonically encoded tree, `serializeTree` gives the input back (see "Round-trip invariant" below). A tree whose declared size differs from its body parses its whole body and re-serializes with its true size. With default `allowTrailingBytes: false`, bytes after the parse end are tolerated only within a size-flagged tree's declared span (and any trailing byte after an unsized tree rejects); with `allowTrailingBytes: true`, trailing bytes after the consumed span are ignored. The tree-version check is NOT in the degrade set: a size-flagged tree above the activated version throws `'tree-version-above-activated'` and nothing in an enclosing tree degrades on it.
-- **Throws:** `ErgoTreeParseError` for the envelope (`'empty'`, `'oversized'`, `'trailing-bytes'`) and the tree parse (`'tree-version-above-activated'`, `'header-version-requires-size'`, `'body-size-overflow'`, `'too-many-constants'`, `'soft-fork-without-size-bit'`, `'nested-tree-truncated'`). Two of those wrap an earlier error, kept as `cause`: a soft-forkable failure in a tree without the size flag throws `'soft-fork-without-size-bit'` (whose `cause` is the inner code, for example `ExprParseError('opcode-reserved')`), and a nested tree (a Box constant's tree) that runs out of input while reading its constants or body, or whose degrade span runs past the end, throws `'nested-tree-truncated'`. A nested tree reads its header and size before that, so a run-out there counts as a run-out of the enclosing tree, not of the nested one. Every other failure surfaces unwrapped from the layer that rejected the bytes: `ExprParseError`, `STypeParseError`, `SValueParseError`, `SigmaBooleanParseError`, `ExprTpeError`, or scorex's `ReaderError` (`'truncated'`, `'vlq-overflow'`, `'max-tree-depth-exceeded'`). **Node construction (2026-09-30):** every node is built as the JVM builds it, with its constructor's, its builder's and its serializer's checks, as soon as its own bytes are read. A failure is an `ExprParseError` construction code (see "`ExprParseError` codes" below) or the `ExprTpeError` of a type read the JVM makes there (a class cast, or `SelectField`'s index out of range), and it is a hard reject, in a size-flagged tree too, with or without `checkType`. Before, an `ExprTpeError` escaped only a root type read under `checkType`. A read past the 4096-byte window, or past a Box constant's candidate window (rule 1014, `'position-limit-exceeded'`), degrades a sized tree and is wrapped for an unsized one, so it never surfaces on its own. Full taxonomy: `facts/ergoscript-wire.md`.
+- **Precondition:** `1 <= bytes.length <= MAX_TREE_SIZE` (1 MB).
+- **Options:**
+  - `checkType` applies rule 1001 (JVM `CheckDeserializedScriptIsSigmaProp`). Default `false` matches the lenient parse for arbitrary-root trees; `{ checkType: true }` matches `ErgoTree.fromBytes` (used by box ingest and address decoding).
+  - `activatedVersion` matches JVM `VersionContext.activatedVersion` (sigma-state 6.0.7 `VersionContext.scala:17`). `parseTree` sets it on its reader so the tree-version check runs between reading the size and reading constants (`ErgoTreeSerializer.scala:150-154`), and nested Box constant trees inherit it. `@ergots/transaction`'s `parseTransaction` sets it on its reader before parsing each output tree.
+  - `allowTrailingBytes` (default `false`) skips the envelope `'trailing-bytes'` rejection, matching JVM `ErgoTreeSerializer.deserializeErgoTree` (`ErgoTreeSerializer.scala:141-214`). Call `treeByteLength(tree)` to read the exact consumed byte length.
+- **Returns:** A `ParsedErgoTree`, or an `UnparsedErgoTree` holding the declared span when a size-flagged tree fails a soft-forkable check (JVM `ValidationException`: reserved/unknown opcode, `Option` in a pre-v3 tree, read past the 4096-byte window, rule 1001 with `checkType`, unknown type/method at the tree's version under rules 1010/1016/1017/1018, or `SFunc` data under rule 1009). Narrow with `isUnparsedTree`. A tree whose declared size differs from its body parses its full body and re-serializes with its true size. With `allowTrailingBytes: false`, trailing bytes are accepted only inside a size-flagged tree's declared span. The tree-version check is not soft-forkable: a size-flagged tree above `activatedVersion` throws `'tree-version-above-activated'` and does not degrade.
+- **Throws:**
+  - `ErgoTreeParseError` for envelope and header/framing failures (`'empty'`, `'oversized'`, `'trailing-bytes'`, `'tree-version-above-activated'`, `'header-version-requires-size'`, `'body-size-overflow'`, `'too-many-constants'`, `'soft-fork-without-size-bit'`, `'nested-tree-truncated'`). Two wrap an inner error in `cause`: `'soft-fork-without-size-bit'` (a soft-forkable failure on an unsized tree) and `'nested-tree-truncated'` (a Box constant's nested tree running out of input while reading constants/body or degrading past the end; header/size run-outs belong to the enclosing tree).
+  - Unwrapped layer errors: `ExprParseError`, `STypeParseError`, `SValueParseError`, `SigmaBooleanParseError`, `ExprTpeError`, or scorex `ReaderError` (`'truncated'`, `'vlq-overflow'`, `'max-tree-depth-exceeded'`).
+  - **Node construction:** Each node runs its JVM constructor, builder, and serializer checks as soon as its bytes are read. Construction failures throw an `ExprParseError` construction code or `ExprTpeError` (class cast or out-of-range `SelectField` index) as a hard reject, even inside a size-flagged tree or without `checkType`.
+  - A read past the 4096-byte tree window or a Box constant's candidate window (rule 1014, `'position-limit-exceeded'`) degrades a sized tree and wraps as `'soft-fork-without-size-bit'` on an unsized tree. Full taxonomy: `facts/ergoscript-wire.md`.
 
 ```ts
 const tree = parseTree(treeBytes);
@@ -168,11 +175,16 @@ function parseSType(r: ByteReader, treeVersion: number): SType;
 function serializeSType(tpe: SType, w: ByteWriter): void;
 ```
 
-**Breaking (2026-09-30): `parseSType` takes a required `treeVersion`,** the tree version in force at the read, as the JVM's `TypeSerializer` reads a type under it (`docs/specs/2026-09-30-jvm-node-construction-design.md` §4a): a tree's header version for its own constants and body, the enclosing tree's for a nested box's registers, and 3 at the top level (the ergo node reads a transaction's registers and context extension at (3, 3) since 6.0). Below 3, type code 9 (UnsignedBigInt, as a primitive id anywhere in a type) fails the JVM's rule 1017 and code 112 (SFunc) rule 1018; primitive ids 10 and 11, and codes 107–111 and 113–255, fail at every version. These are `STypeParseError` `'type-code-primitive-unknown'` (1017) and `'type-code-unknown'` (1018), soft: a size-flagged tree degrades on them. Code 0 is `'type-prefix-invalid'` (the JVM's `InvalidTypePrefix`), hard. `'invalid-type-code'`, which covered all of these, is retired. `parseSValue`'s `treeVersion` is, in the same way, the version the data and a Box value's registers are read at, types included. Two data rules came with it: SFunc data throws the soft `SValueParseError('data-type-not-serializable')` (rule 1009), and a `Coll` whose element type the JVM's `stypeToRType` refuses (an `STypeVar`, or an SFunc of other than one argument or with type parameters, anywhere in it; a tuple element of other than two items is not checked) throws the hard `'coll-elem-type-no-rtype'` before any item, an empty `Coll` included.
+Wire-layer `SValue` and `SType` codecs for reading and writing canonical box, register, and extension bytes outside the `ErgoTree` envelope (`ByteReader` and `ByteWriter` come from `@ergots/scorex`).
 
-Wire-layer SValue and SType codecs. Exposed for downstream consumers that need to parse canonical box / register bytes outside the `ErgoTree` envelope (e.g. the mainnet-validate harness reading per-output `ErgoBox::sigma_serialize` bytes and per-input `ContextExtension` constant blobs). `ByteReader` / `ByteWriter` are from `@ergots/scorex`. Throws `SValueParseError` / `SValueSerializeError` / `STypeParseError` / `STypeSerializeError` on failure. Notably, `SValueParseError 'group-element-invalid-point'` (F5 batch 4): a `GroupElement` payload whose lead byte is non-`0x00` must curve-decode (SEC1 compressed secp256k1) or the parse throws — applies wherever GE data parses (body/segregated constants, box registers, `deserializeTo[GroupElement]`, and the `deserializeTo[Header]` hydration leg's minerPk/powOnetimePk); `0x00`-lead payloads normalize to the canonical 33-zero identity instead. Notably also (F5 batch 5): `SBox` payloads parse under a **4096-byte lazy candidate window** — the candidate span (value → registers; `txId`/`index` outside) arms `positionLimit = position + 4096` (JVM `ErgoBox.MaxBoxSize`; `ErgoBoxCandidate.scala:191-192`/`:235`; rule 1014 `CheckPositionLimit`), and a read beginning past the window surfaces as scorex `ReaderError('position-limit-exceeded')` from `parseSValue`; inside a tree (a Box constant) that is rule 1014, which degrades a sized tree and is wrapped as `'soft-fork-without-size-bit'` by an unsized one. An `SBox`'s tree is parsed under the box rules and its registers in the JVM's order (see `parseErgoTreeBytes` / `parseAdditionalRegisters` below), so their errors surface too, unwrapped: `ErgoTreeParseError`, `ExprParseError`, `ExprTpeError` and scorex `ReaderError` among them. A register whose data is malformed rejects with its data's error (for example `ReaderError('truncated')`), before rule 1019 (`'register-v6-type'`) runs on the complete value. There is NO token-count parse rule — the raw-u8 count's natural ceiling (255) is the only count bound (the former >122 gate, mirroring sigma-rust's `BoundedVec` cap, is removed); serialize-side, `SValueSerializeError 'sbox-tokens-out-of-range'` is re-scoped to >255 (the u8 wire ceiling; JVM `putUByte`). Full taxonomy in `facts/ergoscript-wire.md`.
-
-`serializeSValue` writes the length of a `Coll[Byte]` or `Coll[Boolean]` slot before requiring the matching primitive backing array. An array of a different class, even one of length zero, raises `SValueSerializeError('type-value-mismatch')` (`CoreDataSerializer.scala:57-62`, sigma-state 6.0.7).
+- **`treeVersion` parameter.** `parseSType` and `parseSValue` require the active `treeVersion`: a tree's header version for its constants and body, the enclosing tree's version for a nested box's registers, and `3` for top-level v6 transaction registers and context extensions.
+- **Type-code rules.** Below v3, type code 9 (`SUnsignedBigInt`, as a primitive id anywhere in a type) fails rule 1017 with soft `STypeParseError('type-code-primitive-unknown')`, and code 112 (`SFunc`) fails rule 1018 with soft `STypeParseError('type-code-unknown')`. Primitive ids 10 and 11, and codes 107-111 and 113-255, fail at every version. Code 0 throws hard `STypeParseError('type-prefix-invalid')` (JVM `InvalidTypePrefix`).
+- **Data rules.**
+  - `SFunc` data throws soft `SValueParseError('data-type-not-serializable')` (rule 1009).
+  - A `Coll` whose element type JVM `stypeToRType` refuses (`STypeVar`, or an `SFunc` with arity != 1 or type parameters, anywhere in it; non-pair tuples are not checked) throws hard `SValueParseError('coll-elem-type-no-rtype')` before reading any item, even for empty collections.
+  - `GroupElement` payloads with a non-`0x00` lead byte must curve-decode (SEC1 compressed secp256k1) or throw `SValueParseError('group-element-invalid-point')`; `0x00`-lead payloads normalize to the 33-zero identity. This applies to constants, registers, `deserializeTo[GroupElement]`, and `deserializeTo[Header]` (`minerPk`/`powOnetimePk`).
+  - `SBox` payloads parse under a **4096-byte lazy candidate window** (value through registers; `txId`/`index` sit outside), arming `positionLimit = position + 4096` (JVM `ErgoBox.MaxBoxSize`, `ErgoBoxCandidate.scala:191-192,235`, rule 1014). Exceeding it throws scorex `ReaderError('position-limit-exceeded')`, which degrades a sized tree or wraps as `'soft-fork-without-size-bit'` in an unsized tree. An `SBox` parses its tree under box rules and registers in JVM order; malformed register data rejects before rule 1019 (`'register-v6-type'`) checks the parsed node. Token count has no parser cap beyond the raw `u8` ceiling (255); `serializeSValue` throws `'sbox-tokens-out-of-range'` above 255.
+- **Serialize check.** `serializeSValue` writes the length of a `Coll[Byte]` or `Coll[Boolean]` slot before requiring the matching primitive backing array. An array of a different class, even of length zero, raises `SValueSerializeError('type-value-mismatch')` (`CoreDataSerializer.scala:57-62`, sigma-state 6.0.7). Full taxonomy in `facts/ergoscript-wire.md`.
 
 ### `isTypeWrittenAt` / `serializeBoxAtTreeVersion`
 
@@ -239,7 +251,7 @@ function parseSigmaBoolean(r: ByteReader): SigmaBoolean;
 function serializeSigmaBoolean(sb: SigmaBoolean, w: ByteWriter): void;
 ```
 
-Bare `SigmaBoolean` wire round-trip (opcode + payload — the inner proposition tree, NOT an `SSigmaProp` SValue). Exposed for wire-conformance consumers that round-trip canonical `SigmaBoolean` bytes directly. Throws `SigmaBooleanParseError` / `SigmaBooleanSerializeError` on failure. Notably, `SigmaBooleanParseError 'ec-point-invalid'` (F5 batch 4): `ProveDlog.h` and `ProveDhTuple` `g`/`h`/`u`/`v` leaf points get the same validate+normalize as the SValue GE arm — `0x00`-lead → canonical identity, non-`0x00`-lead must curve-decode or the parse throws (the serializer checks the 33-byte length, `SigmaBooleanSerializeError('ec-point-length')`). A CTHRESHOLD's `k` and child count are checked where the JVM checks them: each above 0xFFFF as it is read, and `k` against the count, and the count against 255, after the children.
+Bare `SigmaBoolean` wire round-trip (opcode + payload for the inner proposition tree, not an `SSigmaProp` SValue). Throws `SigmaBooleanParseError` / `SigmaBooleanSerializeError` on failure. `ProveDlog.h` and `ProveDhTuple` `g`/`h`/`u`/`v` leaf points validate and normalize identically to `GroupElement` SValues: `0x00`-lead normalizes to the canonical identity, non-`0x00`-lead must curve-decode or throw `SigmaBooleanParseError('ec-point-invalid')`, and serialization checks 33-byte length (`SigmaBooleanSerializeError('ec-point-length')`). A `CTHRESHOLD` checks `k` and child count above `0xFFFF` as read, then checks `k <= count` and `count <= 255` after reading the children.
 
 ### Constants
 
@@ -262,8 +274,9 @@ serializeTree(parseTree(b)) === b   (byte-equal)
 This holds for every ErgoTree variant the package ships. The corpus test asserts this on 255 passing fixtures plus 1 mainnet-fixture stub plus 6 fixtures flagged `known_unstable` (sigma-rust itself does not round-trip them; tracked inline in the fixture JSON).
 
 The exceptions, all adversarial-only, are in `facts/ergoscript-wire.md` § "Round-trip invariant":
-- **Non-canonical encodings** re-serialize canonically, as the JVM's writer does: an Option tag above `0x01`, an identity GroupElement with a non-zero tail, a declared size that differs from the body, and a node read under another opcode than the one its JVM companion writes (a Boolean-constant collection read as `0x83` is written `0x85`, a method call without arguments read as `0xdc` is written `0xdb`). The JVM's pre-v3 builder also rewrites arithmetic operands (inserting and dropping `Upcast`s), which ergots does not model (residual 11). One does not: an AvlTree value's flags byte is written as received, where the JVM keeps only bits 0–2 (`facts/transaction.md` Known residual 3). The declared size does not bound the parse: a tree declaring more ("over") or fewer ("under") bytes than its body parses the whole body and re-serializes with its true size, so `09 03 08 d3` and `09 01 08 d3` both give `09 02 08 d3`. `parseTree` tolerates bytes after the parse end that lie within a size-flagged tree's declared span; a byte beyond it throws `'trailing-bytes'`.
-- **Trees that parse but cannot be written** throw from `serializeTree`, as the JVM's writer does (see `serializeTree` above).
+
+- **Non-canonical encodings** re-serialize canonically: an `Option` tag above `0x01`, an identity `GroupElement` with a non-zero tail, a declared size that differs from the body, and nodes whose wire opcode differs from the JVM companion writer (a Boolean-constant collection read as `0x83` writes as `0x85`; a 0-arg method call read as `0xdc` writes as `0xdb`). The JVM pre-v3 builder also rewrites arithmetic operands by inserting or dropping `Upcast`s, which ergots does not model (`facts/ergoscript-wire.md`). One field preserves its received bits: an `AvlTree` flags byte writes back as received, whereas the JVM masks to bits 0-2 (`facts/transaction.md`). The declared size does not bound the parse: a tree declaring more or fewer bytes than its body parses its full body and re-serializes with its true size (`09 03 08 d3` and `09 01 08 d3` both write `09 02 08 d3`). `parseTree` accepts bytes after the parse end only inside a size-flagged tree's declared span; bytes beyond it throw `'trailing-bytes'`.
+- **Trees that parse but cannot be written** throw from `serializeTree`, as the JVM writer does (see `serializeTree` above).
 
 A box keeps its tree's bytes as received on `ErgoBox.ergoTreeBytes`, and every box re-serialization writes the tree re-encoded (see `boxTreeOf` / `reencodeTreeBytes` above).
 
@@ -311,7 +324,7 @@ interface TreeHeader {
 type SType =
   | { tag: 'SBoolean' } | { tag: 'SByte' } | { tag: 'SShort' }
   | { tag: 'SInt' }     | { tag: 'SLong' } | { tag: 'SBigInt' }
-  | { tag: 'SUnsignedBigInt' }                     // v6 P2a — type code 9; read from tree v3 (rule 1017 below it)
+  | { tag: 'SUnsignedBigInt' }                     // type code 9; read from tree v3 (rule 1017 below v3)
   | { tag: 'SGroupElement' } | { tag: 'SSigmaProp' } | { tag: 'SBox' }
   | { tag: 'SAvlTree' } | { tag: 'SUnit' } | { tag: 'SAny' }
   | { tag: 'SHeader' }  | { tag: 'SPreHeader' } | { tag: 'SContext' }
@@ -323,7 +336,7 @@ type SType =
   | { tag: 'STypeVar';  name: string };
 ```
 
-Closed discriminated union over the ErgoScript type system. Mirrors sigma-rust's `ergotree-ir/src/types/stype.rs`. `SUnsignedBigInt` (v6 P2a, type code 9) and `SFunc` (type code 112) are first-class variants, which the wire parser reads only at tree version 3 or later, as the JVM's type deserialization does (see `parseSType` above).
+Closed discriminated union over the ErgoScript type system. `SUnsignedBigInt` (type code 9) and `SFunc` (type code 112) are first-class variants parsed at tree version 3 and above (see `parseSType` above).
 
 ### `SValue`
 
@@ -335,7 +348,7 @@ type SValue =
   | { kind: 'Int';          value: number }    // i32 range
   | { kind: 'Long';         value: bigint }    // i64 range
   | { kind: 'BigInt';       value: bigint }    // signed-256 constants. Evaluation below tree v3 can produce wider values.
-  | { kind: 'UnsignedBigInt'; value: bigint }  // v6 P2a — unsigned-256 range [0, 2^256-1]; distinct codec from BigInt
+  | { kind: 'UnsignedBigInt'; value: bigint }  // unsigned-256 range [0, 2^256-1]; distinct codec from BigInt
   | { kind: 'GroupElement'; value: Uint8Array }    // 33-byte compressed secp256k1
   | { kind: 'SigmaProp';    value: SigmaBoolean }  // structural 6-variant union
   | { kind: 'Box';          value: ErgoBox }
@@ -345,17 +358,19 @@ type SValue =
   | { kind: 'Tuple';        items: SValue[] }    // holds exactly two items; a tuple value of any other arity is a Coll[Any], per facts/ergoscript-eval.md "Tuples and non-pair tuple values"
   | { kind: 'Option';       elem: SType; value: SValue | null }
   | { kind: 'Lambda';       closure: Closure }
-  | { kind: 'Context' }                        // phase 2g.5 — Context Expr arm sentinel
-  | { kind: 'Global' }                         // phase 2g.6 — Global Expr arm sentinel
-  | { kind: 'PreHeader'; value: PreHeader }    // phase 2g.6 — chain-state PreHeader value carrier
-  | { kind: 'Header'; value: Header };         // phase 2h-c.1 — chain-state Header value carrier
+  | { kind: 'Context' }                        // Context Expr arm sentinel
+  | { kind: 'Global' }                         // Global Expr arm sentinel
+  | { kind: 'PreHeader'; value: PreHeader }    // chain-state PreHeader value carrier
+  | { kind: 'Header'; value: Header };         // chain-state Header value carrier
 ```
 
 Runtime-value discriminated union. Composite kinds (`Coll`, `Option`) carry their element type explicitly because the wire format does not always encode it unambiguously (empty `Coll`, `None` for `SOption`). `Context`/`Global`/`PreHeader`/`Header` are evaluator-internal sentinels never produced at the top level by honest trees; they appear as intermediate values when evaluating context-access methods.
 
-A `Coll` value carries an optional `cls: CollClass` — the class of the JVM's `Coll[A]` object the value stands for (`core/shared/src/main/scala/sigma/data/CollsOverArrays.scala`): array shape over a primitive or reference array, or a pair of two sides. Every value built inside this package has `cls` set, and the evaluator reads it where the JVM reads the class (`getOrElse` on a specialised or pair receiver, `patch` / `updated` / `updateMany` / `append` stores, `startsWith` / `endsWith` casts, `map` / `flatMap` through the result's array). A `Coll` handed in without `cls` reads as the data reader's class for its `elem` (`CoreDataSerializer.deserializeColl`, `:166-191`): `Coll[Boolean]` and `Coll[Byte]` specialised over the primitive array, a pair-item type as `PairOfCols` with plain sides, every other item type as the plain class over its item's class tag. A consumer building a `Coll` by hand for a context (a register value, a context-extension value) may leave `cls` out: the evaluator reads the data reader's class, as the JVM does for a value that reaches an evaluation through its data codec. The two error codes a class decision raises, `'coll-class-cast'` (a value or array cast to another class) and `'coll-array-store'` (an array refuses a store), live in `facts/ergoscript-eval.md`.
+A `Coll` value carries an optional `cls: CollClass` matching the JVM `Coll[A]` runtime class (`CollsOverArrays.scala`): an array shape over a primitive or reference array, or a pair of two sides (`PairOfCols`). Every value built inside this package sets `cls`, and the evaluator checks it everywhere the JVM checks the runtime class (`getOrElse`, `patch`, `updated`, `updateMany`, `append`, `startsWith`, `endsWith`, `map`, `flatMap`). A hand-built `Coll` without `cls` defaults to the data reader's class (`CoreDataSerializer.deserializeColl:166-191`): specialised primitive arrays for `Coll[Boolean]` and `Coll[Byte]`, `PairOfCols` with plain sides for pair elements, and plain array classes otherwise. The two runtime class errors, `'coll-class-cast'` and `'coll-array-store'`, are documented in `facts/ergoscript-eval.md`.
 
-A `Tuple` value holds exactly two items, as the JVM's `Tuple2` does. A tuple value of any other arity is a `Coll` with `elem` the JVM's `SAny` (`SANY_JVM`) and `cls: { shape: 'array', specialised: false, array: 'Object' }` — the plain class over `Object[]` that the JVM's `Colls.fromArray(arr)(sigma.AnyType)` gives (`CoreDataSerializer.scala:139-144`, `Evaluation.toDslTuple` `core/shared/src/main/scala/sigma/Evaluation.scala:99-102`). A collection of non-pair tuples takes `elem: SColl(SAny)` (`CoreDataSerializer.scala:179-180`). A `Tuple` expression in a register gives this `Coll[Any]` at every arity, two included, when the value is read (`values.scala:818-822`); the context-extension reader (`@ergots/transaction`'s `parseContextExtension`) reads a Constant only, so an extension value that is a `Tuple` expression is refused at the read. The two routes that give a script such a value — a data constant and a `Tuple` expression in a register — are the inputs to the readers that cast a collection's array (`AtLeast`, the hashes, `ByteArrayToBigInt`, the AvlTree key and proof arguments, `Global.powHit`'s byte arguments, and `Append` against a primitive-backed operand); each refuses a `Coll[Any]` with `'coll-class-cast'`. `AvlTree.updateDigest` stores the collection unread (`CAvlTree.scala:31-34`), so `'coll-class-cast'` surfaces at the first byte consumer — verifier creation (`CAvlTreeVerifier.scala:55-59`) or serialization (`AvlTreeData.scala:73-79`). `SelectField` answers on a `kind: 'Tuple'` value only; a `Coll[Any]` is a type error (`'select-field-non-pair'`). At each JVM `checkType` site, a value whose runtime class disagrees with the node's concrete static type (`SType.scala:187-213`, including a `Coll[Any]` under a pair type or an erased primitive read from a non-byte `SAvlTree.digest`) is `'checked-value-class'`; a declared type of the JVM's `SAny` or `NoType`, a non-pair `STuple`, a non-unary `SFunc`, `SString`, or `SUnsignedBigInt` in a tree below version 3 (`SType.scala:194`, `:200-205`, `:212`) at those sites is `'unsupported-value-type'`. See `facts/ergoscript-eval.md`, "Tuples and non-pair tuple values", for the full rule and the writer's `fromDslTuple` behaviour.
+A `Tuple` value holds exactly two items (JVM `Tuple2`). A tuple of any other arity is represented as a `Coll` with `elem: SANY_JVM` and `cls: { shape: 'array', specialised: false, array: 'Object' }` (`CoreDataSerializer.scala:139-144`, `Evaluation.toDslTuple`). A collection of non-pair tuples takes `elem: SColl(SAny)`. A `Tuple` expression in a register or context extension yields this `Coll[Any]` at every arity, two included, when its lazy value is read (`values.scala:818-822`).
+
+Consumers that cast a collection's backing array (`AtLeast`, hashes, `ByteArrayToBigInt`, `AvlTree` key/proof arguments, `Global.powHit`, and `Append` against a primitive-backed operand) reject `Coll[Any]` with `'coll-class-cast'`. `AvlTree.updateDigest` stores the collection unread (`CAvlTree.scala:31-34`), so `'coll-class-cast'` surfaces at the first byte consumer (verifier creation or serialization). `SelectField` accepts only `kind: 'Tuple'` values and throws `'select-field-non-pair'` on `Coll[Any]`. At every JVM `checkType` site, a runtime class mismatch throws `'checked-value-class'`, and an unsupported declared type (JVM `SAny`, `NoType`, non-pair `STuple`, non-unary `SFunc`, `SString`, or `SUnsignedBigInt` below tree v3) throws `'unsupported-value-type'`. See `facts/ergoscript-eval.md` ("Tuples and non-pair tuple values").
 
 `SigmaProp.value` is a structural `SigmaBoolean` (6-variant discriminated union — see `facts/ergoscript-sigma.md`). Wire parse + serialize is byte-identical against sigma-rust; structural access is consumed by `verifySignature` and by the `SigmaPropBytes` evaluator arm.
 
@@ -430,7 +445,7 @@ class AddressDecodeError        extends Error { readonly code: string }
 class ExprTpeError              extends Error { readonly code: string }
 ```
 
-These surface from `parseTree` / `serializeTree` (and the `parseSType` / `serializeSType` / `parseSValue` / `serializeSValue` / `parseSigmaBoolean` / `serializeSigmaBoolean` codecs) UNWRAPPED — callers see the innermost typed failure and can classify it by `instanceof`. The tree parse wraps two failures in an `ErgoTreeParseError` whose `cause` is the original error: a soft-forkable failure in a tree without the size flag (`'soft-fork-without-size-bit'`) and a nested tree that runs out of input while reading its constants or body, or whose degrade span runs past the end (`'nested-tree-truncated'`). The mir-layer type-inference error `ExprTpeError` is root-exported since 2026-09-28: rule 1001 lets it escape a box-rules parse (`parseErgoTreeBytes`, `parseTree(bytes, { checkType: true })`) as a hard reject. Since 2026-09-30 it also escapes any parse, from a type read made while a node is built, and `evaluate` / `evaluateWith` / `reduceWith`, from a type read at one of the JVM's eval-time `checkType` sites (see `evaluate`). One typed error that can escape is NOT root-exported: scorex's `ReaderError` (imported from `@ergots/scorex`). The full wire-layer error taxonomy with every emitted code is documented in `facts/ergoscript-wire.md` § "Error taxonomy (wire-layer error classes)" (runtime/evaluator codes live in `facts/ergoscript-eval.md`).
+These surface unwrapped from `parseTree` / `serializeTree` and the inner codecs so callers can classify failures with `instanceof`. Two failures are wrapped in `ErgoTreeParseError` with `cause` set: a soft-forkable failure on an unsized tree (`'soft-fork-without-size-bit'`) and a nested Box-constant tree running out of input while reading constants/body or degrading past the end (`'nested-tree-truncated'`). `ExprTpeError` escapes box-rules parses (rule 1001), node construction during parsing, and eval-time `checkType` sites. Scorex's `ReaderError` is imported from `@ergots/scorex` rather than re-exported here. The full wire-layer error taxonomy lives in `facts/ergoscript-wire.md` § "Error taxonomy (wire-layer error classes)"; evaluator codes live in `facts/ergoscript-eval.md`.
 
 ### `ErgoTreeParseError` codes
 
@@ -458,54 +473,50 @@ These surface from `parseTree` / `serializeTree` (and the `parseSType` / `serial
 | `'oversized'` | The serialized tree would exceed `MAX_TREE_SIZE` |
 | `'too-many-constants'` | More than 100000 constants, the parse bound |
 
-### `ExprParseError` codes: node construction and method lookups (2026-09-30)
+### `ExprParseError` codes: node construction and method lookups
 
-The full list is in `facts/ergoscript-wire.md` § "Error taxonomy"; these are the codes the JVM's node construction and method lookup added (`docs/specs/2026-09-30-jvm-node-construction-design.md` §§3, 4a). Each construction code is a hard reject, a size-flagged tree included, and stands for the JVM exception in parentheses; the two lookup codes are soft, so a size-flagged tree degrades on them.
+The full list is in `facts/ergoscript-wire.md` § "Error taxonomy". Construction codes are hard rejects (even inside a size-flagged tree) and correspond to the JVM exceptions noted in parentheses; the two method-lookup codes are soft and degrade a size-flagged tree.
 
 | Code | When thrown |
 |---|---|
-| `'numeric-cast-target-not-numeric'` | An `Upcast` or `Downcast` whose target type is not numeric (`asNumType`, a `ClassCastException`) |
-| `'numeric-cast-input-not-numeric'` | An `Upcast` or `Downcast` whose input is not numeric, the JVM's `NoType` included (`IllegalArgumentException`) |
-| `'negation-input-not-numeric'`, `'bit-inversion-input-not-numeric'` | A `Negation` or `BitInversion` input that is neither numeric nor the JVM's `NoType` (`IllegalArgumentException`) |
-| `'bit-op-operand-not-numeric'` | A `BitOp` operand that is neither numeric nor the JVM's `NoType`; the right operand's type is read even when the left fails (`IllegalArgumentException`) |
-| `'relation-operand-not-numeric'` | An `LT`, `LE`, `GT` or `GE` operand that is not numeric (`check2`, `ConstraintFailed`) |
-| `'relation-operand-type-mismatch'` | Relation operands of different types; before tree v3 two numeric types pass, as the builder upcasts them (`check2`, `ConstraintFailed`) |
-| `'collection-item-type-mismatch'` | A collection item whose type is not the element type, checked right after the item is read (`AssertionError`) |
+| `'numeric-cast-target-not-numeric'` | An `Upcast` or `Downcast` whose target type is not numeric (`asNumType`, `ClassCastException`) |
+| `'numeric-cast-input-not-numeric'` | An `Upcast` or `Downcast` whose input is not numeric, including JVM `NoType` (`IllegalArgumentException`) |
+| `'negation-input-not-numeric'`, `'bit-inversion-input-not-numeric'` | A `Negation` or `BitInversion` input that is neither numeric nor JVM `NoType` (`IllegalArgumentException`) |
+| `'bit-op-operand-not-numeric'` | A `BitOp` operand that is neither numeric nor JVM `NoType`; the right operand's type is read even when the left fails (`IllegalArgumentException`) |
+| `'relation-operand-not-numeric'` | An `LT`, `LE`, `GT`, or `GE` operand that is not numeric (`check2`, `ConstraintFailed`) |
+| `'relation-operand-type-mismatch'` | Relation operands of different types; below tree v3, two numeric types pass because the builder upcasts them (`check2`, `ConstraintFailed`) |
+| `'collection-item-type-mismatch'` | A collection item whose type disagrees with the element type, checked immediately after the item is read (`AssertionError`) |
 | `'block-value-item-not-val-def'` | A `BlockValue` item that is not a `ValDef` (`ClassCastException`) |
-| `'method-call-empty-args'` | A `MethodCall` without arguments in a tree of version 3 or later (`AssertionError`). An `EvalError` code, from a pre-eval pass, until 2026-09-30 |
-| `'by-index-index-not-int'` | Before tree v3, a `ByIndex` index whose type is not Byte, Short or Int (`AssertionError`) |
-| `'extract-register-as-id-out-of-range'` | An `ExtractRegisterAs` register id outside 0..9, checked before its type (`NoSuchElementException`) |
-| `'method-type-no-methods'` | Soft, rule 1010: a `MethodCall` or `PropertyCall` whose type id has no methods at the tree's version (UnsignedBigInt's, 9, below v3) |
-| `'method-unknown'` | Soft, rule 1016: a method id its type does not have at the tree's version (a v6-only method below v3, for one) |
+| `'method-call-empty-args'` | A `MethodCall` without arguments at tree version 3 or later (`AssertionError`) |
+| `'by-index-index-not-int'` | Below tree v3, a `ByIndex` index whose type is not `Byte`, `Short`, or `Int` (`AssertionError`) |
+| `'extract-register-as-id-out-of-range'` | An `ExtractRegisterAs` register id outside `0..9`, checked before its type (`NoSuchElementException`) |
+| `'method-type-no-methods'` | Soft, rule 1010: a `MethodCall` or `PropertyCall` whose type id has no methods at the tree's version (for example `SUnsignedBigInt`, id 9, below v3) |
+| `'method-unknown'` | Soft, rule 1016: a method id its type does not define at the tree's version (for example a v6-only method below v3) |
 
-Retired on 2026-09-30: `'val-def-rhs-tpe'` (a ValDef right-hand side's type read now throws its own error, often an `ExprTpeError`) and `'select-field-index-out-of-range'` (the constructor's cast, then its index, decide: see `ExprTpeError`). Three `ExprParseError` codes are class casts (`'numeric-cast-target-not-numeric'`, `'block-value-item-not-val-def'` and `'fun-def-tpe-arg-not-type-var'`): inside a script decoded at spend, each leaves the Deserialize node in place, as the JVM's substitution swallows a `ClassCastException`, and so does every `ExprTpeError` code below except `'select-field-out-of-range'`, `'type-subst-invalid-tpe-param'`, and the two defensive ones.
+Three `ExprParseError` codes correspond to JVM `ClassCastException`s (`'numeric-cast-target-not-numeric'`, `'block-value-item-not-val-def'`, and `'fun-def-tpe-arg-not-type-var'`): inside a script decoded during Deserialize substitution, each leaves the Deserialize node in place (mirroring JVM substitution swallowing `ClassCastException`), as does every `ExprTpeError` code below except `'select-field-out-of-range'`, `'type-subst-invalid-tpe-param'`, and the two defensive codes.
 
 ### `ExprTpeError` codes
 
-`ExprTpeError` is the JVM's exception while it reads a node's type: a `ClassCastException` where the node casts its input's type, or `SelectField`'s index error.
+`ExprTpeError` mirrors JVM exceptions thrown while computing a node's type (a `ClassCastException` on an input cast, or `SelectField`'s index error).
 
 | Code | When thrown |
 |---|---|
-| `'by-index-input-class-cast'`, `'option-get-input-class-cast'`, `'option-get-or-else-input-class-cast'`, `'select-field-input-class-cast'`, `'map-mapper-class-cast'`, `'filter-input-class-cast'`, `'slice-input-class-cast'`, `'append-input-class-cast'` | The node's input (for `Map`, its mapper) types as the JVM's `SAny` or `NoType`, which the JVM's cast refuses |
-| `'by-index-input-not-scoll'`, `'option-get-input-not-soption'`, `'option-get-or-else-input-not-soption'`, `'select-field-input-not-stuple'`, `'map-mapper-not-sfunc'` | The input has another type that is not the class the node casts to |
-| `'filter-input-not-scoll'`, `'slice-input-not-scoll'`, `'append-input-not-scoll'` | New on 2026-09-30: a `Filter`, `Slice` or `Append` input that is no collection or tuple (these passed any concrete type through before) |
-| `'select-field-out-of-range'` | A `SelectField` index of 0, of 128 or more, or past the tuple's arity (`IndexOutOfBoundsException`) |
-| `'type-subst-invalid-tpe-param'` | `applySubst`'s non-`SFunc` Kiama rewrite attempted to replace a nested `SFunc`'s `STypeParam` identifier with a non-`STypeVar` type (`Rewriter.scala:258-264` `RuntimeException`, not a `ClassCastException`) |
+| `'by-index-input-class-cast'`, `'option-get-input-class-cast'`, `'option-get-or-else-input-class-cast'`, `'select-field-input-class-cast'`, `'map-mapper-class-cast'`, `'filter-input-class-cast'`, `'slice-input-class-cast'`, `'append-input-class-cast'` | The node's input (or mapper for `Map`) types as JVM `SAny` or `NoType` |
+| `'by-index-input-not-scoll'`, `'option-get-input-not-soption'`, `'option-get-or-else-input-not-soption'`, `'select-field-input-not-stuple'`, `'map-mapper-not-sfunc'` | The input has a concrete type other than the class the node casts to |
+| `'filter-input-not-scoll'`, `'slice-input-not-scoll'`, `'append-input-not-scoll'` | A `Filter`, `Slice`, or `Append` input that is neither a collection nor a tuple |
+| `'select-field-out-of-range'` | A `SelectField` index of 0, >= 128, or past the tuple's arity (`IndexOutOfBoundsException`) |
+| `'type-subst-invalid-tpe-param'` | `applySubst` non-`SFunc` rewrite attempted to replace a nested `SFunc`'s `STypeParam` with a non-`STypeVar` (`Rewriter.scala:258-264`, `RuntimeException`, not a `ClassCastException`) |
 | `'bin-op-kind-unhandled'`, `'tpe-not-implemented'` | Defensive; unreachable for a parsed node |
 
-Retired on 2026-09-30: `'apply-func-no-type'` (an `Apply` of a function that is neither an `SFunc` nor a collection types as the JVM's `NoType`, as in the JVM) and `'negation-input-jvm-sany'`, `'bit-inversion-input-jvm-sany'`, `'bit-op-operand-jvm-sany'` (the constructor's `require`s are construction checks now, the `ExprParseError` codes above).
-
-### `STypeParseError` and `SValueParseError`: the 2026-09-30 codes
+### `STypeParseError` and `SValueParseError` codes
 
 | Class, code | When thrown |
 |---|---|
-| `STypeParseError('type-code-primitive-unknown')` | Soft, rule 1017: a primitive type id the tree version's table lacks (10 and 11 always; 9, UnsignedBigInt, below v3) |
-| `STypeParseError('type-code-unknown')` | Soft, rule 1018: a type code no version knows (107–111, 113–255), or 112 (SFunc) below v3 |
-| `STypeParseError('type-prefix-invalid')` | Hard: type code 0 (the JVM's `InvalidTypePrefix`) |
-| `SValueParseError('data-type-not-serializable')` | Soft, rule 1009: data of an SFunc type |
-| `SValueParseError('coll-elem-type-no-rtype')` | Hard: a `Coll` whose element type the JVM's `stypeToRType` refuses, before any item |
-
-Retired: `STypeParseError('invalid-type-code')`, which covered codes 0, 10, 11 and every unknown code as one hard reject. See `parseSType` above.
+| `STypeParseError('type-code-primitive-unknown')` | Soft, rule 1017: a primitive type id absent from the tree version's table (10 and 11 always; 9, `UnsignedBigInt`, below v3) |
+| `STypeParseError('type-code-unknown')` | Soft, rule 1018: an unknown type code (107-111, 113-255), or 112 (`SFunc`) below v3 |
+| `STypeParseError('type-prefix-invalid')` | Hard: type code 0 (JVM `InvalidTypePrefix`) |
+| `SValueParseError('data-type-not-serializable')` | Soft, rule 1009: data of an `SFunc` type |
+| `SValueParseError('coll-elem-type-no-rtype')` | Hard: a `Coll` whose element type JVM `stypeToRType` refuses, checked before reading any item |
 
 ### `AddressDecodeError` codes
 
@@ -542,15 +553,15 @@ Evaluate an `ErgoTree` under a freshly constructed `EvalContext`. `opts.constant
 
 - **Precondition:** `tree` is a valid `ErgoTree` (typically returned by `parseTree`).
 - **Postcondition (success):** Returns the `SValue` produced by evaluating `tree.body`. `jitCost` is available on the internally constructed `EvalContext` only via `evaluateWith`; use that overload to inspect cost after the call.
-- **Postcondition (failure):** Throws `EvalError` with one of the 91 codes enumerated in `facts/ergoscript-eval.md`. An `UnparsedErgoTree` throws `'unparsed-ergotree'` before any work; a parsed tree above the context's known activated script version throws `'tree-version-above-activated'` before anything else. Errors raised in the recursive evaluator bubble up unwrapped: that includes an `ExprTpeError` from a node's type read at one of the JVM's eval-time `checkType` sites (below).
-- **Behaviour changes (2026-09-30; `docs/specs/2026-09-30-jvm-node-construction-design.md`):**
-  - **No pre-eval pass.** `evaluate` no longer runs `validateBinOpTypes`, `validateMethodCallArity` or `validateV6Types` over the tree before evaluating it. The JVM makes those checks only at parse, and so does `parseTree` now (see "`ExprParseError` codes"): a relation's operand types (`'relation-operand-not-numeric'`, `'relation-operand-type-mismatch'`, which were `EvalError`s `'bin-op-not-numeric'` and `'bin-op-kind-mismatch'` from the pass), a v3 `MethodCall` without arguments (`'method-call-empty-args'`, retired as an `EvalError` code) and a v6 type below v3 (see `parseSType`). So a relation rebuilt around a substituted script is not checked by `check2` again, as in the JVM. `evaluate` no longer rejects a v6 type (`SUnsignedBigInt`, `SFunc`) in a tree of version 0–2, and `EvalError('v6-type-in-pre-v3-tree')` is retired: a parsed tree below v3 cannot carry one (a size-flagged tree degrades, and its spend fails `'unparsed-ergotree'`; an unsized one rejects). Only MIR a caller builds by hand still can, and `evaluate` evaluates it as written, as it evaluates a relation or a method call it builds.
-  - **Nodes the JVM does not evaluate.** Every raw `BitOp` (`BitOr`, `BitAnd`, `BitXor` and the three shifts) and `BitInversion` rejects when evaluated, with `'unsupported-eval-node'`, charging nothing and evaluating no operand, as `TreeLookup` and `CreateAvlTree` already did. Before, `BitOr`, `BitAnd`, `BitXor` and `BitInversion` evaluated and the shifts threw `'not-implemented-yet'`. A tree that holds one only in a branch never evaluated still evaluates. The v6 methods (`bitwiseOr`, `shiftLeft` and the rest) are unchanged. `ModQ` (`0xe7`), `ModQArith` (`0xe8` `PlusModQ`, `0xe9` `MinusModQ`) and `TaggedVariable` (`0x71`) reject the same way: `'unsupported-eval-node'`, nothing charged, no operand evaluated.
-  - **`Apply` takes exactly one argument, and a lambda exactly one parameter.** An `Apply` with none, or with two or more, rejects with `'apply-arity-mismatch'` after its 30 is charged, before the function or any argument is evaluated, as the JVM's `Apply.eval` does. Before, a lambda of the same arity was applied (a two-argument lambda to two arguments, a zero-argument one to none). A `FuncValue` with other than one parameter rejects with the same code wherever it is evaluated, after its 5 is charged and before any closure is built, as the JVM's `FuncValue.eval` does: passed to `map`, `exists`, `forall` or `filter`, compared with `==`, or bound. Before, it evaluated to a closure (and such a lambda passed to `map` or `exists`, say, was accepted). Either node in a branch never evaluated still evaluates.
-  - **The Deserialize substitution follows the JVM's.** A class cast while a script decoded at spend is parsed or typed leaves the node in place, as does a `DeserializeRegister` whose register is not a `Coll[Byte]`, so a dead branch holding one accepts and a live one rejects `'deserialize-not-substituted'`. R0–R3 are always present. A node the rewrite rebuilds passes its constructor's checks, else `'deserialize-rebuild-failed'`. They include, before tree v3, the check of the `Upcast` the JVM's parse puts over a relation's narrower numeric operand or a Byte or Short `ByIndex` index, which reads the rebuilt operand's type: the parse records where that `Upcast` is. A decoded script typed as the JVM's `NoType` does not match a declared `SAny`. A missing register substitutes its `default` expression untyped (`ErgoLikeInterpreter.scala:37`), and `reduceWith` runs `toValidScriptTypeJITC` on the substituted root (`Interpreter.scala:155, 598-602`).
-  - **The eval-time type reads.** At each JVM `checkType` site (`EQ`/`NEQ` operands, the taken `If` branch, `Tuple` and collection items, `BlockValue` right-hand sides and result, a lambda's body at each application, `Fold`'s zero, `ByIndex`'s and `OptionGetOrElse`'s defaults), the node's type is read, and a read that throws rejects with its `ExprTpeError`, as the JVM's `ClassCastException` does.
-  - **The pre-v3 `ByIndex` index.** Before tree v3, an index whose static type is Byte or Short evaluates through the `Upcast` the JVM's parse inserts, charged 10, where it threw `'coll-by-index-index-not-int'`; a statically Int index still takes an Int value only. The decision is made at parse, from the index's static type, and kept through a substitution rebuild.
-- **Coverage caveat:** 71 of 71 implementable `Expr` variants have implemented arms. 16 reserved opcodes (`UnitConstant`, `Select1`–`Select5`, `CollShiftLeft` / `CollShiftRight` / `CollShiftRightZeroed`, `CollRotateLeft` / `CollRotateRight`, `SomeValue`, `NoneValue`, `FlatMap`, `TrivialPropFalse`, `TrivialPropTrue`) sit in sigma-rust's `OpCode` enum and unconditionally parse-reject — `ExprParseError 'opcode-reserved'`, mirroring the JVM `CheckValidOpCode` reject (no registered serializer). The six opcodes the JVM parses — `TaggedVariable` (`71`), `TrueLeaf` (`7f`), `FalseLeaf` (`80`), `ModQ` (`e7`), `PlusModQ` (`e8`), `MinusModQ` (`e9`) — parse in ergots too (`facts/ergoscript-wire.md`, `The six opcodes the JVM parses`): `7f` and `80` as the Boolean constants `true` / `false`, written back in the constant form (a non-identity wire round-trip); and `ModQ`, `ModQArith` and `TaggedVariable` as `Expr` variants that reject at eval with `'unsupported-eval-node'` ("Nodes the JVM does not evaluate" below). The bare `FlatMap`/`TrivialProp` opcodes' non-bare forms reach us elsewhere (`flatMap` as a method-call; the `TrivialProp` pair as a SigmaBoolean leaf inside a SigmaProp constant). Trees whose body reaches a not-yet-implemented method-call handler or one of 2 defensive `EvalError 'not-implemented-yet'` sites (`eval.ts:240`, `global-vars.ts:136`) still throw at runtime.
+- **Postcondition (failure):** Throws `EvalError` with one of the 92 codes enumerated in `facts/ergoscript-eval.md`. An `UnparsedErgoTree` throws `'unparsed-ergotree'` before any work; a parsed tree above the context's known activated script version (from activated version 2 onwards) throws `'tree-version-above-activated'` before anything else. Errors raised inside evaluation bubble up unwrapped, including `ExprTpeError` from eval-time `checkType` sites.
+- **Evaluation semantics:**
+  - **Parse-time vs eval-time checks.** Relation operand checks, v3 empty-arg `MethodCall` checks, and v6 type gates run at parse time (see `parseTree` and `parseSType`), not as a pre-eval pass. Hand-built MIR is evaluated directly without re-running parse-only checks.
+  - **Nodes without evaluation targets.** Raw `BitOp` (`BitOr`, `BitAnd`, `BitXor`, and shifts), `BitInversion`, `TreeLookup`, `CreateAvlTree`, `ModQ`, `ModQArith`, and `TaggedVariable` reject with `EvalError('unsupported-eval-node')` when reached, charging nothing and evaluating no operands. Dead branches containing these nodes do not fail. (V3 bitwise/shift methods on numeric types evaluate normally.)
+  - **Unary `Apply` and `FuncValue`.** `Apply` requires exactly one argument (charging 30 JitCost before rejecting with `'apply-arity-mismatch'`), and `FuncValue` requires exactly one parameter (charging 5 JitCost before rejecting with `'apply-arity-mismatch'`), mirroring JVM `Apply.eval` and `FuncValue.eval`. Dead branches do not fail.
+  - **Deserialize substitution.** A `ClassCastException`-equivalent parse/type error on a decoded script, or a `DeserializeRegister` whose register is not `Coll[Byte]`, leaves the Deserialize node in place (dead branches pass; live evaluation throws `'deserialize-not-substituted'`). R0-R3 are always present. Rebuilt parent nodes re-run their constructor checks (including pre-v3 `Upcast` wrappers over relation operands and `Byte`/`Short` `ByIndex` indices), throwing `'deserialize-rebuild-failed'` on failure. A decoded script typed as JVM `NoType` does not match declared `SAny`. A missing register substitutes its `default` expression untyped (`ErgoLikeInterpreter.scala:37`), and `reduceWith` runs `toValidScriptTypeJITC` on the substituted root (`Interpreter.scala:155, 598-602`).
+  - **Eval-time type checks.** At every JVM `checkType` site (`EQ`/`NEQ` operands, taken `If` branch, `Tuple`/collection items, `BlockValue` right-hand sides and result, lambda body per application, `Fold` zero, `ByIndex` and `OptionGetOrElse` defaults), reading the node's type propagates `ExprTpeError` on failure (mirroring JVM `ClassCastException`).
+  - **Pre-v3 `ByIndex` index.** Below tree v3, an index statically typed as `Byte` or `Short` evaluates through its parse-inserted `Upcast` (+10 JitCost); a statically `Int` index requires an `Int` runtime value.
+- **Coverage:** All 71 implementable `Expr` variants have evaluator arms. 16 reserved opcodes (`UnitConstant`, `Select1`-`Select5`, `CollShiftLeft`/`CollShiftRight`/`CollShiftRightZeroed`, `CollRotateLeft`/`CollRotateRight`, `SomeValue`, `NoneValue`, `FlatMap`, `TrivialPropFalse`, `TrivialPropTrue`) parse-reject with `ExprParseError('opcode-reserved')`. The 6 JVM-parsed special opcodes (`TaggedVariable` `0x71`, `TrueLeaf` `0x7f`, `FalseLeaf` `0x80`, `ModQ` `0xe7`, `PlusModQ` `0xe8`, `MinusModQ` `0xe9`) parse to Boolean constants (`0x7f`/`0x80`, non-identity wire round-trip) or to `Expr` variants that reject at eval with `'unsupported-eval-node'`. Two defensive `EvalError('not-implemented-yet')` guards exist (`eval.ts`, `global-vars.ts`).
 
 ### `evaluateWith(tree, ctx)`
 
@@ -558,7 +569,7 @@ Evaluate an `ErgoTree` under a freshly constructed `EvalContext`. `opts.constant
 function evaluateWith(tree: ErgoTree, ctx: EvalContext): SValue;
 ```
 
-Same evaluation pipeline as `evaluate` using a caller-supplied `EvalContext`. The context is mutated in-place — inspect `ctx.jitCost` after the call to read total cost charged. When `ctx.treeVersion` is unset, it is set to `tree.header.version` before any substitution or eval (2026-09-30), as the JVM runs a tree under its own version; before, the arms read an unset version as 0. A version the caller set is kept. Partial costs are NOT rolled back on failure; `ctx.jitCost` reflects cost up to and including the point of any throw.
+Same evaluation pipeline as `evaluate` using a caller-supplied `EvalContext`. The context is mutated in place; inspect `ctx.jitCost` after the call to read total cost charged. When `ctx.treeVersion` is unset, it is initialized to `tree.header.version` before substitution or evaluation; a caller-provided version is preserved. Partial costs are not rolled back on failure.
 
 `ctx.jitCost` after `evaluateWith` is the evaluator's cost (`CErgoTreeEvaluator.eval`, `CErgoTreeEvaluator.scala:556-590`): the operations it evaluated directly (`Const(SSigmaProp)` charges 5 JitCost; a non-deserialize segregated `ConstPlaceholder(SSigmaProp)` root charges 1 JitCost). To learn what a spend costs, call `reduceWith`.
 
@@ -634,7 +645,7 @@ interface EvalOpts {
   outputs?: ErgoBox[]            // transaction outputs
   preHeader?: PreHeader          // pre-header of current block
   extension?: ContextExtensionInput   // SELF context-extension; a ContextExtension (values: Map) OR a plain-object/Record (normalized to a Map by makeContext)
-  inputExtensions?: ContextExtensionInput[]  // per-input extensions (v6 P7a), indexed by spending-transaction input position; same Map-or-Record input
+  inputExtensions?: ContextExtensionInput[]  // per-input extensions, indexed by spending-transaction input position; same Map-or-Record input
   dataInputs?: ErgoBox[]         // transaction data-inputs
   headers?: Header[]             // block headers (up to 10; sigma-rust [Header; 10]); Header type from @ergots/scorex
   lastBlockUtxoRootHash?: AvlTreeData  // SContext.lastBlockUtxoRootHash (101:9) source — JVM ErgoLikeContext.lastBlockUtxoRoot; absent ⇒ 101:9 throws 'context-field-missing'
@@ -652,53 +663,53 @@ interface EvalContext extends EvalOpts {
 - `addCost` — saturating add; throws `EvalError 'cost-limit-exceeded'` if `jitCostLimit` is set and exceeded.
 - `addPerItemCost` — composite charge: `addCost(base + chunks * perChunk)`, `chunks = trunc((nItems − 1) / chunkSize) + 1` (for no item: one chunk when `chunkSize` is 2 or more, none when it is 1).
 - **`extension` / `inputExtensions` input shape** — both accept either a `ContextExtension` (`values` a `Map`) or the plain-object/`Record` form `{ values: { <varId>: { tpe, value } } }` that node-API JSON ingestion produces (the `ContextExtensionInput` type); `makeContext` normalizes a `Record` to a `Map`. Eval reads vars by key, so a `Record`'s lost key-order is irrelevant here; on-chain wire order matters only for the `@ergots/transaction` signing-message codec, which passes a `Map`.
-- **`inputExtensions`** — per-input context extensions for `Context.getVarFromInput` (101:12, v6 P7a). Indexed by spending-transaction input position (mirrors JVM `spendingTransaction.inputs(i).extension`). May legitimately differ in length from `inputs` — the JVM's own blessed `getVarFromInput` vector has `tx.inputs.length = 0` while `ctx.inputs.length = 1`; never validate length equality. Absent field ⟹ every `getVarFromInput` lookup → `None`. Key domain is unsigned 0–255 (ContextExtension byte keys); JVM JSON ingestion normalizes signed `-1` to `255` — supply `255`, not `-1`, when constructing extensions from JVM JSON output.
+- **`inputExtensions`** - per-input context extensions for `Context.getVarFromInput` (101:12), indexed by spending-transaction input position (mirroring JVM `spendingTransaction.inputs(i).extension`). Length may legitimately differ from `inputs`; absent field causes every `getVarFromInput` lookup to return `None`. Key domain is unsigned 0-255; JVM JSON ingestion normalizes signed `-1` to `255` (supply `255`, not `-1`, when constructing extensions from JVM JSON output).
 
 ### `EvalError`
 
 ```ts
 class EvalError extends Error {
-  readonly code: string;  // one of the 91 codes in facts/ergoscript-eval.md
-  cause?: unknown;        // the standard Error.cause, where an arm wraps an error
-                          // (e.g. 'global-serialize-failed' wraps the write's error)
+  readonly code: string;  // one of the 92 codes in facts/ergoscript-eval.md
+  cause?: unknown;        // standard Error.cause when an arm wraps an error
+                          // (e.g. 'global-serialize-failed' wraps the write error)
 }
 ```
 
-All 91 `EvalError` codes and their semantics are documented in `facts/ergoscript-eval.md` § "EvalError taxonomy". Notable codes:
+All 92 `EvalError` codes and their semantics are documented in `facts/ergoscript-eval.md` § "EvalError taxonomy". Notable codes:
 
 | Code | When thrown |
 |---|---|
 | `'not-implemented-yet'` | An `Expr` variant with no arm, or a defensive site in an arm |
 | `'cost-limit-exceeded'` | `ctx.jitCost` exceeded `jitCostLimit` after a charge |
-| `'unparsed-ergotree'` | The tree is an `UnparsedErgoTree` (a size-flagged tree that degraded, for example a box tree whose root failed rule 1001). Thrown before any work; nothing charged |
+| `'unparsed-ergotree'` | The tree is an `UnparsedErgoTree` (a size-flagged tree that degraded, such as a box tree failing rule 1001). Thrown before any work; nothing charged |
 | `'arith-overflow'` | `BinOp.Arith` result outside signed range |
 | `'arith-divide-by-zero'` | `BinOp.Arith` divide or modulo by zero |
 | `'method-not-implemented'` | `MethodCall`/`PropertyCall` hit a `(typeId, methodId)` that is neither registered nor in the JVM-unbound set |
 | `'method-call-type-mismatch'` | `MethodCall`/`PropertyCall` receiver, arity, or argument cannot convert to the reflected JVM parameter type |
 | `'coll-length-limit-exceeded'` | Array-backed collection construction or `SigmaPropBytes` exceeded `MAX_ARRAY_LENGTH` (100,000 items) |
-| `'tree-version-too-low'` | A V3-gated method handler reached in a `treeVersion < 3` evaluation, or a BigInt → BigInt `Upcast` or a BigInt-source `Downcast` below v3. The method gate is defensive since 2026-09-30: a parsed tree below v3 fails the method lookup at parse first (rule 1016 or 1010) |
-| `'avl-tree-proof-failed'` | AvlTree proof verification failed where the JVM throws: `get`/`getMany` (≥1 key) on any failure, `insert` at treeVersion<3 with ≥1 op. `contains`→false, `update`/`remove`/`insertOrUpdate`→None instead (F4 JVM-canonical surface) |
+| `'tree-version-too-low'` | A V3-gated method handler reached in a `treeVersion < 3` evaluation, or a `BigInt -> BigInt` `Upcast` or `BigInt`-source `Downcast` below v3 (defensive for parsed trees, which fail parse-time method lookup first) |
+| `'avl-tree-proof-failed'` | AvlTree proof verification failed where the JVM throws: `get`/`getMany` (>= 1 key) on any failure, and `insert` at `treeVersion < 3` with >= 1 op (`contains` returns `false`; `update`/`remove`/`insertOrUpdate` return `None`) |
 | `'pow-hit-invalid-params'` | `Global.powHit` parameter guards: `k < 2`, `k > 32`, or `N < 16` |
-| `'apply-unresolved-type-var'` | Applying a lambda whose arg type is an unresolved `STypeVar` (v6 P6; adversarial-only; mirrors JVM `stypeToRType(STypeVar)` failure) |
-| `'unsupported-eval-node'` | Evaluating a node or method call the JVM gives no eval target: `TreeLookup`, `CreateAvlTree`, raw `BitOp`/`BitInversion`, `ModQ`/`ModQArith`/`TaggedVariable`, or catalogued methods with no JVM evaluator binding (`SCollection` 12:4–9, `SOption.getOrElse` 36:4, `SBox.getRegV5` 99:7 and `SBox.R0..R9` 99:9–18, `SContext.getVar` 101:11, numeric `toByte`..`toBigInt` 1–5, `SSigmaProp.propBytes` 8:1 and `SSigmaProp.isProven` 8:2) |
-| `'coll-class-cast'` | A cast of a value or an array to another class. Thrown by: `getOrElse` on a specialised `CollOverArray` with a default of another class (in range and out), and on `PairOfCols` with a non-pair default at the method call (in range and out, through the bridge method's cast of `default: Object` to `Tuple2`); `startsWith` / `endsWith` on a specialised receiver whose argument's array is of another class (even empty), and on `PairOfCols` whose fallback casts a primitive-array non-pair argument to `Tuple2[]`; `patch` on a specialised receiver with a patch over another array; `updated` / `updateMany` on a specialised receiver with an item of another class, on `PairOfCols` with a non-pair item, and through a specialised pair side's own unbox; `append` on a specialised receiver with an operand of another array (even empty), and on `PairOfCols` through the `unzip` fallback whose component store on a primitive side casts (a left component of another class into a primitive left side, and the same for the right); `map` through the result array's per-item unbox on a primitive class, and the `ArrayBuilder.ofUnit.+=` call-site cast on a non-Unit; `flatMap` through the result array's per-item unbox on a primitive class; the pair-builder's component store on a specialised pair side with a component of another class (every producer that routes a pair-item type through `fromArray`); and the `Xor` arm's per-pair unbox on a non-byte item in the min-length range. Mirrors the JVM's `ClassCastException` |
-| `'coll-array-store'` | A store a reference array refuses. Thrown by: `append` on a plain primitive receiver with an operand of another array (even empty), on a plain reference receiver with a primitive operand (even empty), and per-item on a plain reference receiver with a non-empty operand of another reference class; `updated`, `updateMany` and `patch` on a plain reference receiver whose array refuses the stored value (`Coll[Unit]` on direct aastore, `Coll[Coll[_]]` with a non-Coll item, a named reference class with an item of another class); `map` through the result array's per-item aastore (the `PairOfCols.map` direct store into `new Array[V]`, including `Array[BoxedUnit]`); `flatMap` through the result array's per-item aastore on a reference class; and the pair-builder's `storeComponent` on a plain reference pair side with a component of another class, and the pair-build itself on an item that is not a Tuple-of-2. Mirrors the JVM's `ArrayStoreException` |
-| `'deserialize-rebuild-failed'` | New on 2026-09-30: a node the Deserialize substitution rebuilds, around a substituted script or default, fails its constructor's checks, as Kiama's `dup` runs them in the JVM (a class cast included); the check's error is the `cause` |
-| `'unsupported-value-type'` | At a `checkType` site (`EQ`/`NEQ` operands, taken `If` branch, Tuple item, ConcreteCollection item, BlockValue, ValUse, ConstantPlaceholder, `Fold`/`ByIndex`/`OptionGetOrElse`/`Coll.getOrElse` default), the node's declared type has no value in JVM `isValueOfType` (a non-pair `STuple`, a non-unary `SFunc`, an unresolved `STypeVar`, the JVM's `SAny` or `NoType`, `SString`, or `SUnsignedBigInt` below tree version 3; `SType.scala:194`, `:200-205`, `:212`); or `Evaluation.stypeToRType` cannot resolve a requested runtime descriptor (refusing `NoType`, type variables, and functions with arity other than one or with type parameters, including in nested descriptors; JVM `SAny` converts to `AnyType`). See [runtime type conversion](../../facts/ergoscript-eval.md#runtime-type-conversion). |
-| `'checked-value-class'` | At a checkType site under any concrete static type (`SType.scala:187-213`: primitives, object types, `Coll`, `Option`, pair `STuple`, unary `SFunc`), the evaluated value's runtime class does not match (`Value.typeError` at `values.scala:251-255`); adversarial-only |
-| `'select-field-non-pair'` | `SelectField` input is a value of kind other than `'Tuple'` under a `STuple` type, or a `'Tuple'` value whose arity is not 2 — JVM `SelectField.eval` matches only `Tuple2` (`transformers.scala:297-308`, `Value.typeError`); adversarial-only |
-| `'atleast-too-many-children'` | `Atleast` input collection holds >255 SigmaProps — JVM `CSigmaDslBuilder.atLeast` cap (`MaxChildrenCountForAtLeastOp = 255`); thrown after the per-item charge, before the degenerate-bound reductions (F5 batch 4; adversarial-only) |
-| `'context-extension-key-out-of-range'` | SELF context-extension key outside `[0,127]` — the JVM keys the extension by signed `Byte`, so a wire key ≥0x80 is negative and crashes `toSigmaContext` before reduction (v6 batch-6; adversarial-only; per-input extensions unaffected) |
+| `'apply-unresolved-type-var'` | Applying a lambda whose argument type is an unresolved `STypeVar` (mirrors JVM `stypeToRType(STypeVar)` failure) |
+| `'unsupported-eval-node'` | Evaluating a node or method call with no JVM eval target: `TreeLookup`, `CreateAvlTree`, raw `BitOp`/`BitInversion`, `ModQ`/`ModQArith`/`TaggedVariable`, or catalogued methods without JVM bindings (`SCollection` 12:4-9, `SOption.getOrElse` 36:4, `SBox.getRegV5` 99:7 and `SBox.R0..R9` 99:9-18, `SContext.getVar` 101:11, numeric `toByte`..`toBigInt` 1-5, `SSigmaProp.propBytes` 8:1, `SSigmaProp.isProven` 8:2) |
+| `'coll-class-cast'` | Runtime value or array class cast failure mirroring JVM `ClassCastException` (see `facts/ergoscript-eval.md` for per-operation rules across `getOrElse`, `startsWith`/`endsWith`, `patch`, `updated`/`updateMany`, `append`, `map`/`flatMap`, pair builders, and `Xor`) |
+| `'coll-array-store'` | Reference-array store failure mirroring JVM `ArrayStoreException` (see `facts/ergoscript-eval.md` for `append`, `updated`/`updateMany`, `patch`, `map`/`flatMap`, and pair builders) |
+| `'deserialize-rebuild-failed'` | A node rebuilt during Deserialize substitution fails its constructor checks (mirroring Kiama `dup`); the underlying error is set as `cause` |
+| `'unsupported-value-type'` | At a `checkType` site, the node's declared type has no JVM value (`isValueOfType` rejects non-pair `STuple`, non-unary `SFunc`, unresolved `STypeVar`, JVM `SAny`/`NoType`, `SString`, or `SUnsignedBigInt` below v3); or `Evaluation.stypeToRType` cannot resolve a runtime descriptor (`NoType`, type variables, non-unary/polymorphic `SFunc`). See [runtime type conversion](../../facts/ergoscript-eval.md#runtime-type-conversion). |
+| `'checked-value-class'` | At a `checkType` site under a concrete static type, the evaluated value's runtime class does not match (`Value.typeError`, `values.scala:251-255`) |
+| `'select-field-non-pair'` | `SelectField` input is not a 2-item `Tuple` (`transformers.scala:297-308`) |
+| `'atleast-too-many-children'` | `Atleast` input collection holds > 255 SigmaProps (`MaxChildrenCountForAtLeastOp = 255`), thrown after the per-item charge |
+| `'context-extension-key-out-of-range'` | SELF context-extension key outside `[0, 127]` (JVM keys extensions by signed `Byte`, so >= `0x80` crashes `toSigmaContext` before reduction; per-input extensions are unaffected) |
 
 ---
 
 ## V3 (ErgoTree v6) surface
 
-The following method handlers and types are **V3-only** (they need `tree.header.version >= 3`). The parse decides it, as the JVM's does: below v3 such a method fails the method lookup (rule 1016, or 1010 for UnsignedBigInt's type, which has no methods there) and such a type fails its type read (rule 1017 or 1018), so a size-flagged tree degrades and an unsized one rejects. The handlers' own gate, `EvalError 'tree-version-too-low'` before the handler runs, stays as a defensive check on MIR a caller builds, or an evaluation version set below the tree's. All 148 registry entries are documented in full in `facts/ergoscript-eval.md`.
+The following method handlers and types require `tree.header.version >= 3`. Below v3, parsing fails method lookup (rule 1016, or 1010 for `SUnsignedBigInt`) or type decoding (rule 1017 or 1018), degrading size-flagged trees and rejecting unsized trees. The evaluator's `EvalError('tree-version-too-low')` check guards hand-built MIR or contexts evaluated below the tree version. All 148 registry entries are documented in `facts/ergoscript-eval.md`.
 
-### Numeric methods (v6 P1) — 40 handlers
+### Numeric methods - 40 handlers
 
-`Byte/Short/Int/Long/BigInt` gain 8 methods each (typeIds 2–6, methodIds 6–13), all `FixedCost(5)`:
+`Byte`, `Short`, `Int`, `Long`, and `BigInt` define 8 methods each (typeIds 2-6, methodIds 6-13), all `FixedCost(5)`:
 
 | Method | Returns | Notes |
 |---|---|---|
@@ -706,27 +717,27 @@ The following method handlers and types are **V3-only** (they need `tree.header.
 | `X.toBits` | `Coll[Boolean]` | MSB-first bit expansion; 8/16/32/64/256 bits |
 | `X.bitwiseInverse` | `X` | Bitwise NOT; signed-narrowed back to receiver kind |
 | `X.bitwiseOr / .bitwiseAnd / .bitwiseXor` | `X` | Signed bitwise ops |
-| `X.shiftLeft / .shiftRight` | `X` | Arithmetic shifts; `bits` outside `[0, width)` → `'numeric-shift-out-of-range'` |
+| `X.shiftLeft / .shiftRight` | `X` | Arithmetic shifts; `bits` outside `[0, width)` -> `'numeric-shift-out-of-range'` |
 
-### `SUnsignedBigInt` type and methods (v6 P2)
+### `SUnsignedBigInt` type and methods
 
-New `SType { tag: 'SUnsignedBigInt' }` and `SValue { kind: 'UnsignedBigInt'; value: bigint }` (unsigned magnitude, range `[0, 2^256-1]`). Methods (typeId 9):
+`SType { tag: 'SUnsignedBigInt' }` and `SValue { kind: 'UnsignedBigInt'; value: bigint }` (unsigned magnitude in `[0, 2^256 - 1]`). Methods (typeId 9):
 
-- **8 bitwise/shift methods** (methodIds 6–13, `FixedCost(5)`): same names as P1 but unsigned-codec variants for `toBytes`/`toBits`; unsigned-overflow guard on `shiftLeft` → `'unsigned-bigint-out-of-range'`.
-- **Modular arithmetic** (methodIds 14–18): `modInverse` (9:14, cost 150), `plusMod` (9:15, cost 30), `subtractMod` (9:16, cost 30), `multiplyMod` (9:17, cost 40), `mod` (9:18, cost 20), plus `BigInt.toUnsignedMod` (6:15, cost 15). Euclidean semantics.
-- **Bridge methods**: `BigInt.toUnsigned` (6:14, cost 5) — throws `'unsigned-bigint-out-of-range'` if receiver `< 0`; `UnsignedBigInt.toSigned` (9:19, cost 10) — throws `'bigint-result-out-of-range'` if `value >= 2^255`.
-- **BinOps** (v6 P2c): UBI operands supported in Arith (`Plus`/`Minus`/`Multiply`/`Divide`/`Modulo`/`Min`/`Max`), ordering (`Lt`/`Le`/`Gt`/`Ge`), and equality (`Eq`/`NEq`). UBI arith costs use the non-BigInt tier (lower than signed BigInt). Mixed UBI/signed operands in a V3 tree: arithmetic → `'bin-op-kind-mismatch'` at eval; ordering and equality → `ExprParseError('relation-operand-type-mismatch')` at parse, as the JVM's `check2` rejects them (since 2026-09-30; before, the pre-eval `validateBinOpTypes` pass threw `'bin-op-kind-mismatch'`).
+- **8 bitwise/shift methods** (methodIds 6-13, `FixedCost(5)`): unsigned variants for `toBytes`/`toBits`; `shiftLeft` overflow throws `'unsigned-bigint-out-of-range'`.
+- **Modular arithmetic** (methodIds 14-18): `modInverse` (9:14, cost 150), `plusMod` (9:15, cost 30), `subtractMod` (9:16, cost 30), `multiplyMod` (9:17, cost 40), `mod` (9:18, cost 20), plus `BigInt.toUnsignedMod` (6:15, cost 15). Euclidean semantics.
+- **Bridge methods**: `BigInt.toUnsigned` (6:14, cost 5) throws `'unsigned-bigint-out-of-range'` if receiver `< 0`; `UnsignedBigInt.toSigned` (9:19, cost 10) throws `'bigint-result-out-of-range'` if `value >= 2^255`.
+- **BinOps**: `UnsignedBigInt` operands work in arithmetic (`Plus`, `Minus`, `Multiply`, `Divide`, `Modulo`, `Min`, `Max`), ordering (`Lt`, `Le`, `Gt`, `Ge`), and equality (`Eq`, `NEq`). Arithmetic uses the non-BigInt cost tier. Mixed `UnsignedBigInt`/signed operands reject with `'bin-op-kind-mismatch'` in arithmetic at eval, and `ExprParseError('relation-operand-type-mismatch')` in ordering/equality at parse.
 
-### Coll v6 methods (v6 P3) — 4 handlers, typeId 12
+### Coll v6 methods - 4 handlers, typeId 12
 
 | Method | typeId:methodId | Cost | Returns |
 |---|---|---|---|
-| `Coll.reverse` | 12:30 | `addPerItemCost(20, 2, 100, n)` | `Coll[T]` (generic via P0 engine) |
+| `Coll.reverse` | 12:30 | `addPerItemCost(20, 2, 100, n)` | `Coll[T]` |
 | `Coll.startsWith` | 12:31 | `addPerItemCost(10, 1, 10, n)` | `Boolean` |
 | `Coll.endsWith` | 12:32 | `addPerItemCost(10, 1, 10, n)` | `Boolean` |
-| `Coll.get` | 12:33 | `FixedCost(30)` | `Option[T]` (None on OOB/negative; never throws) |
+| `Coll.get` | 12:33 | `FixedCost(30)` | `Option[T]` (`None` on OOB/negative; never throws) |
 
-### Global methods (v6 P4–P5c) — 8 handlers, typeId 106
+### Global methods - 8 handlers, typeId 106
 
 | Method | typeId:methodId | Cost | Returns | Notes |
 |---|---|---|---|---|
@@ -739,23 +750,21 @@ New `SType { tag: 'SUnsignedBigInt' }` and `SValue { kind: 'UnsignedBigInt'; val
 | `Global.decodeNbits` | 106:7 | 50 | `BigInt` | Bitcoin-compact `Long` → signed `BigInt`; → `'global-decode-nbits-failed'` on signed-256 overflow |
 | `Global.powHit` | 106:8 | PowHitCostKind | `UnsignedBigInt` | Autolykos-2 PoW hit computation; → `'pow-hit-invalid-params'` for invalid k/N |
 
-### Per-type v6 methods (v6 P7a) — 3 handlers
+### Per-type v6 methods - 3 handlers
 
 | Method | typeId:methodId | Cost | Returns | Notes |
 |---|---|---|---|---|
-| `Box.getReg[T]` | 99:19 | `FixedCost(50)` | `Option[T]` | Dynamic-index register read. Index out of `[0,9]` → `None`; absent register → `None`; defined + wrong type → throws `'register-type-mismatch'`. Carries explicit type arg `T` on wire. `minVersion: 3`. |
-| `Context.getVarFromInput[T]` | 101:12 | `FixedCost(10)` | `Option[T]` | Read a context-extension variable from a specified input. OOB input idx, missing var, or type mismatch → `None` (never throws). Reads `inputExtensions[inputIdx]`. `minVersion: 3`. |
-| `GroupElement.expUnsigned` | 7:6 | `FixedCost(900)` | `GroupElement` | Scalar exponentiation with an `UnsignedBigInt` scalar. `g^0 = g^order = identity` (33 zero bytes); `g^1 = g`. Monomorphic — no explicit type args. `minVersion: 3`. |
+| `Box.getReg[T]` | 99:19 | `FixedCost(50)` | `Option[T]` | Dynamic-index register read. Index out of `[0,9]` -> `None`; absent register -> `None`; defined + wrong type -> throws `'register-type-mismatch'`. Carries explicit type arg `T` on wire. `minVersion: 3`. |
+| `Context.getVarFromInput[T]` | 101:12 | `FixedCost(10)` | `Option[T]` | Read a context-extension variable from a specified input. OOB input idx, missing var, or type mismatch -> `None` (never throws). Reads `inputExtensions[inputIdx]`. `minVersion: 3`. |
+| `GroupElement.expUnsigned` | 7:6 | `FixedCost(900)` | `GroupElement` | Scalar exponentiation with an `UnsignedBigInt` scalar. `g^0 = g^order = identity` (33 zero bytes); `g^1 = g`. Monomorphic (no explicit type args). `minVersion: 3`. |
 
-### First-class functions (v6 P6)
+### First-class functions
 
-`FunDef` (`0xd7`) is now parsed, serialized, and evaluated as a `ValDef` carrying a non-empty `tpeArgs: STypeVar[]` (a polymorphic `let f[T] = rhs`). Eval is unchanged from a plain `ValDef`; `tpeArgs` are ignored at runtime (the JVM `BlockValue.eval` also ignores them). All-version (not V3-gated).
+`FunDef` (`0xd7`) parses, serializes, and evaluates as a `ValDef` carrying non-empty `tpeArgs: STypeVar[]` (a polymorphic `let f[T] = rhs`). Evaluation matches a plain `ValDef`, ignoring `tpeArgs` at runtime as JVM `BlockValue.eval` does. Available at all tree versions.
 
-**Lexical closures.** `Lambda` SValues now carry `capturedEnv` (the definition-site environment). `Apply` and all 7 lambda HOF arms (`MapColl`, `Fold`, `Filter`, `Exists`, `ForAll`, `SColl.flatMap`, `SOption.map`) evaluate the body in `capturedEnv` extended with per-call arg bindings — not the caller's env. This enables currying: `{ val add = (a:Int)=>(b:Int)=>a+b; add(3)(1) }` → `Int 4`.
-
-**Type-var-apply reject.** Applying a lambda whose arg type is or contains an unresolved `STypeVar` throws `EvalError('apply-unresolved-type-var')` (mirrors JVM `stypeToRType(STypeVar)` → `RuntimeException`). A lambda that is bound but never applied evaluates fine; the reject fires only at apply-time. This is an adversarial-only guard (honest trees monomorphize at the call site).
-
-**Functions in composites.** Functions stored in `Coll`/`Tuple` SValues and accessed via `ByIndex`/`SelectField` already worked; P6 validates them against the JVM-blessed `higher_order_lambdas` conformance vector (value `Coll[Int][2,3]`, cost 408).
+- **Lexical closures.** `Lambda` SValues carry `capturedEnv` (the definition-site environment). `Apply` and all 7 lambda HOF arms (`MapColl`, `Fold`, `Filter`, `Exists`, `ForAll`, `SColl.flatMap`, `SOption.map`) evaluate the body in `capturedEnv` extended with per-call argument bindings, supporting currying (`{ val add = (a:Int)=>(b:Int)=>a+b; add(3)(1) }` -> `Int 4`).
+- **Type-var-apply reject.** Applying a lambda whose argument type contains an unresolved `STypeVar` throws `EvalError('apply-unresolved-type-var')`, mirroring JVM `stypeToRType(STypeVar)`. Binding such a lambda without applying it succeeds.
+- **Functions in composites.** Functions stored in `Coll` or `Tuple` values can be accessed via `ByIndex` and `SelectField` and applied with `Apply`.
 
 ---
 
@@ -798,7 +807,9 @@ Verify a Schnorr/DH-tuple sigma-protocol proof against `message` and the proposi
 
 ## See also
 
-- `facts/ergoscript.md` (repo root) — load-bearing interface contract referenced by downstream packages
-- `docs/specs/2026-05-13-ergoscript-interpreter-design.md` — design rationale, phase plan, validation strategy, risks
-- [sigma-rust `ergotree-ir`](https://github.com/ergoplatform/sigma-rust/tree/develop/ergotree-ir) — reference Rust implementation (this package targets branch `integration/ergots`)
-- `~/projects/sigmastate-interpreter/docs/LangSpec.md` — canonical ErgoScript language specification
+- [`facts/ergoscript.md`](../../facts/ergoscript.md) - load-bearing interface contract referenced by downstream packages
+- [`facts/ergoscript-wire.md`](../../facts/ergoscript-wire.md) - wire-layer codec rules and error taxonomy
+- [`facts/ergoscript-eval.md`](../../facts/ergoscript-eval.md) - evaluator semantics, method registry, and `EvalError` taxonomy
+- [`facts/ergoscript-sigma.md`](../../facts/ergoscript-sigma.md) - sigma-protocol verifier and cost constants
+- [sigma-state `LangSpec.md`](https://github.com/ScorexFoundation/sigmastate-interpreter/blob/develop/docs/LangSpec.md) - canonical ErgoScript language specification
+- [sigma-rust `ergotree-ir`](https://github.com/ergoplatform/sigma-rust/tree/develop/ergotree-ir) - reference Rust wire implementation

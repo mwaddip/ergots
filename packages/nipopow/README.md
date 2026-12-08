@@ -21,7 +21,7 @@ verifyProof(proofBytesB);
 const aIsBetter = compareProofs(proofBytesA, proofBytesB);
 ```
 
-`parseProof` decodes the miner key in every header and the one-time key in version 1 headers. It accepts a compressed secp256k1 point or a 33-byte field beginning with zero, which it stores as canonical infinity. A malformed point raises `ProofParseError('invalid-header-point')`.
+`parseProof` decodes the miner key in every header and the one-time key in version 1 headers. It accepts a compressed secp256k1 point or a 33-byte field beginning with zero, which it stores as canonical infinity. A malformed point raises `ProofParseError('invalid-header-point')`. For standalone node headers, use `parseNodeHeader` or `parseNodeHeaderFromReader`.
 
 `verifyProof` checks linkage, interlink proofs and increasing heights. By default it checks Autolykos v2 against each header's declared `nBits` target. It accepts version 1 headers structurally below the configured v2 activation height. Continuous proofs must contain the headers needed for difficulty recalculation. Apply your network's difficulty, version and trusted-anchor rules before relying on a verification result as consensus evidence.
 

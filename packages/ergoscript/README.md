@@ -1,6 +1,8 @@
 # @ergots/ergoscript
 
-Pure-TypeScript ErgoTree parser, serializer, partial evaluator, and sigma-protocol verifier. Part of [`ergots`](https://github.com/mwaddip/ergots). Browser-compatible. The wire layer (parse/serialize) and the v5 eval/cost surface are validated byte-for-byte against `ergotree-ir` + `ergotree-interpreter` (sigma-rust); the v6 (ErgoTree V3) eval/cost surface and adversarial faithfulness are validated against JVM-blessed conformance vectors (`sigma-state`, the canonical reference) — see the conformance run below.
+Pure-TypeScript ErgoTree parser, serializer, evaluator, and sigma-protocol verifier. Runs in evergreen browsers and Node.js 20+ with no WASM and no `Buffer`. ESM only.
+
+Part of [`ergots`](https://github.com/mwaddip/ergots), validated against the JVM `sigma-state` reference through [SANTA](https://github.com/mwaddip/santa).
 
 ## Install
 
@@ -8,7 +10,9 @@ Pure-TypeScript ErgoTree parser, serializer, partial evaluator, and sigma-protoc
 npm install @ergots/ergoscript
 ```
 
-## Usage
+## Quick start
+
+### Parse, serialize, and convert addresses
 
 ```ts
 import {
@@ -18,110 +22,86 @@ import {
   isP2PK,
   p2pkPublicKey,
   addressFromErgoTree,
-  ergoTreeFromAddress
+  ergoTreeFromAddress,
 } from '@ergots/ergoscript';
 
-// Parse a serialized ErgoTree (lenient: any root type). Pass { checkType: true } to
-// parse it as the JVM parses a box's tree (rule 1001: the root must be a SigmaProp).
-const treeBytes: Uint8Array = /* on-wire ErgoTree bytes (e.g. from a box.ergoTree field) */;
+// Parse on-wire ErgoTree bytes.
+// Pass { checkType: true } to enforce box-script rules (root must be SigmaProp).
 const tree = parseTree(treeBytes);
-if (!isUnparsedTree(tree)) console.log(tree.header.version, tree.constants.length, tree.body.tag);
 
-// Re-serialize — byte-identical to a canonically encoded input:
-const roundTripped = serializeTree(tree);
-// roundTripped equals treeBytes (a tree whose declared size is wrong is written with its true size)
-
-// Recognize a P2PK guarding script and extract its public key:
-if (isP2PK(tree)) {
-  const pk = p2pkPublicKey(tree); // 33-byte compressed secp256k1 point
+if (!isUnparsedTree(tree)) {
+  console.log(tree.header.version, tree.constants.length, tree.body.tag);
 }
 
-// Derive a base58 Ergo address from a tree:
-const address = addressFromErgoTree(tree, 'mainnet');
+// Re-serialize to canonical wire bytes.
+const encoded = serializeTree(tree);
 
-// And back:
-const reconstructed = ergoTreeFromAddress(address);
+// Extract a P2PK public key (33-byte compressed secp256k1 point).
+if (isP2PK(tree)) {
+  const pk = p2pkPublicKey(tree);
+}
+
+// Convert between ErgoTree and base58 Ergo address.
+const address = addressFromErgoTree(tree, 'mainnet');
+const fromAddress = ergoTreeFromAddress(address);
 ```
 
-### Evaluator
+### Evaluate and reduce scripts
 
 ```ts
-import { evaluate, evaluateWith, makeContext } from '@ergots/ergoscript';
+import { evaluate, evaluateWith, reduceWith, makeContext } from '@ergots/ergoscript';
 
-// Evaluate a tree with default context (no box, no block, no transaction):
-const result = evaluate(tree);
+// Evaluate a closed tree with default context.
+const value = evaluate(tree);
 
-// Or supply context explicitly:
-const ctx = makeContext({ /* EvalOpts */ });
-const result2 = evaluateWith(tree, ctx);
+// Evaluate with explicit blockchain and transaction context.
+const ctx = makeContext({
+  height: 1_000_000,
+  activatedScriptVersion: 3,
+});
+const evaluated = evaluateWith(tree, ctx);
+console.log(evaluated.kind, ctx.jitCost);
+
+// Run full spend reduction (Deserialize substitution, script typing, and SigmaProp check).
+const prop = reduceWith(tree, ctx);
 ```
 
-`reduceWith(tree, ctx)` is the reduction a spend is charged for, the JVM's `Interpreter.fullReduction`: for a tree with a `DeserializeContext` or `DeserializeRegister` node it makes the interpreter's charges for the tree's bytes and each decoded script, runs `toValidScriptTypeJITC` (wrapping an `SBoolean` root in `BoolToSigmaProp` at +15, passing `SSigmaProp`, and rejecting other concrete root types with `'deserialize-tpe-mismatch'`), evaluates the body, and requires a `SigmaProp` result. `@ergots/transaction` validates through it. See [API.md](./API.md).
+`evaluate` and `evaluateWith` return an `SValue` discriminated union keyed on `.kind` and record the raw JIT execution cost on `ctx.jitCost`.
 
-`evaluate` returns an `SValue` (discriminated union keyed on `.kind`). 71 of 71 implementable `Expr` arms are wired, `LastBlockUtxoRootHash` among them (a JVM-only case object for the bare `0xa6` op-form); 16 reserved opcodes parse-reject via `'opcode-reserved'`, mirroring the JVM's `CheckValidOpCode` path (no registered serializer), `FlatMap`/`TrivialPropFalse`/`TrivialPropTrue` included (their non-bare forms reach us elsewhere: `flatMap` as a method-call, the `TrivialProp` pair as a SigmaBoolean leaf in a SigmaProp constant). The six opcodes the JVM parses — `TaggedVariable` (`71`), `TrueLeaf` (`7f`), `FalseLeaf` (`80`), `ModQ` (`e7`), `PlusModQ` (`e8`), `MinusModQ` (`e9`) — parse in ergots too (see `facts/ergoscript-wire.md`): `7f` and `80` as the Boolean constants `true` / `false`, written back in the constant form (a non-identity wire round-trip); and `ModQ`, `ModQArith` and `TaggedVariable` as three `Expr` variants that reject at eval with `'unsupported-eval-node'` (nothing charged, no operand evaluated). `FunDef` (`0xd7`) parses and evaluates as a `ValDef`. The **148-entry method-handler registry** (100 handlers registered one by one, plus the 8 numeric methods for each of the 6 numeric types) covers the full v5 surface (including `Global.xor` 106:2 and `Coll.size`/`getOrElse`/`map` 12:1–3 at every tree version) plus the V3-gated v6 methods (numeric V3 bitwise/shifts/toBits/toBytes, `SUnsignedBigInt` methods/casts/arith/modular, Coll V3 `reverse`/`startsWith`/`endsWith`/`get`, `Global.some`/`none`/`serialize`/`deserializeTo`/`fromBigEndianBytes`/`encodeNbits`/`decodeNbits`/`powHit`, `Box.getReg` 99:19, `Context.getVarFromInput` 101:12, `GroupElement.expUnsigned` 7:6, the full `SHeader`/`SPreHeader`/`SContext` accessor surface). **First-class functions** (lambdas in tuples/colls/applied via `Apply`/`ByIndex`/`SelectField`; lexical closures capturing their definition-site env; `FunDef` `0xd7` parsed and evaluated as a `ValDef`; `EvalError 'apply-unresolved-type-var'` for type-var-arg lambda apply). **91 `EvalError` codes** (`'tree-version-above-activated'`, `'coll-length-limit-exceeded'`, and `'method-call-type-mismatch'` among them: the entries reject a parsed tree whose version is above the context's known activated script version, from 2 onwards, and the exported `checkSoftForkCondition` raises it for a tree above the activated version at or below 3). Cost values are JVM-accurate per arm.
+`reduceWith` runs the full spend-reduction path (`Interpreter.fullReduction`): it substitutes `DeserializeContext` and `DeserializeRegister` nodes, charges their decode and tree-byte costs, wraps a `Boolean` root in `BoolToSigmaProp`, evaluates the body, and requires a `SigmaProp` result. `@ergots/transaction` validates box spends through it.
 
-**Adversarial consensus faithfulness (conformance run F1–F5, validated against JVM-blessed SANTA vectors):** ergots accepts exactly what the JVM `sigma-state` reference accepts and rejects exactly what it rejects, for hand-crafted as well as compiler-produced trees. Closed over the run: `SHeader.stateRoot`→`AvlTree` and `powOnetimePk`→generator (ergots leads sigma-rust toward the JVM), the independent `SContext.lastBlockUtxoRootHash` context field, and a family of adversarial over-accept gates the JVM rejects — non-pair-`STuple`/non-unary-`SFunc` value types (`'unsupported-value-type'`), `SelectField` on a non-pair (`'select-field-non-pair'`), rule-1012 header size-bit (`'header-version-requires-size'`, all three ErgoTree ingresses), and rule-1019 v6-typed box registers (`'register-v6-type'`).
-
-**Size-flagged trees and box trees, as the JVM reads and writes them (2026-09-28):** a tree is parsed on the reader it arrives on, under a 4096-byte window, and its declared size is used only if it degrades; every count inside a tree has the JVM's reader and bound; and each value is read in the JVM's order. A box's tree is parsed under the box rules (rule 1001, the root must be a SigmaProp), and wherever the JVM re-serializes a box, ergots writes the tree re-encoded (`reencodeTreeBytes`) while R1 and `propositionBytes` keep the bytes as received. An unsized tree that fails soft-forkably now throws `ErgoTreeParseError('soft-fork-without-size-bit')`, with the original error as `cause`. Re-encoding writes each node as the JVM's companion writes it (a Boolean-constant collection read as `0x83` becomes `0x85`, a method call without arguments read as `0xdc` becomes `0xdb`), and a Box value's index only within a Short, since those bytes now carry transaction ids (2026-09-29).
-
-**Each node built as the JVM builds it (2026-09-30):** the parser runs every node's construction checks as soon as the node's bytes are read, where the JVM's constructor, builder and serializer make them: an `Upcast` over a non-numeric input, a relation over mismatched types, a collection item of another type, a `BlockValue` item that is not a `ValDef`, a v3 method call without arguments and the like reject with an `ExprParseError`, or with the `ExprTpeError` of a class cast, in a size-flagged tree too. A method or a type the JVM does not know at the tree's version (rules 1010, 1016, 1017, 1018) and SFunc data (rule 1009) fail softly where the JVM reads them, so a size-flagged tree degrades on them. `parseSType` takes the tree version (a breaking change). The evaluator runs no pre-eval pass any more: those checks are the parse's. The Deserialize substitution follows the JVM's Kiama rewrite (a class cast leaves the node in place; a rebuilt ancestor passes its constructor's checks, else `'deserialize-rebuild-failed'`); the evaluator reads a node's type at each of the JVM's eval-time `checkType` sites, and a read that throws rejects; a pre-v3 `ByIndex` index statically Byte or Short evaluates through the JVM's inserted `Upcast`; and every raw `BitOp` and `BitInversion` rejects when evaluated (`'unsupported-eval-node'`), as the JVM gives them no eval; so do an `Apply` with other than one argument and a lambda (`FuncValue`) with other than one parameter (`'apply-arity-mismatch'`), which the JVM's `Apply.eval` and `FuncValue.eval` reject. See [API.md](./API.md) for the changed codes.
-
-### Sigma-protocol verifier
+### Verify sigma-protocol proofs
 
 ```ts
 import { verifySignature } from '@ergots/ergoscript';
 
-// sigmaBoolean comes from an SValue.SigmaProp (from evaluate or reduceWith, or via parseSigmaBoolean)
-const ok: boolean = verifySignature(sigmaBoolean, message, signature);
+const valid: boolean = verifySignature(sigmaBoolean, message, signature);
 ```
 
-Verifies a Schnorr-style sigma-protocol proof against the full `SigmaBoolean` 6-variant surface (TrivialProp, ProveDlog, ProveDhTuple, Cand, Cor, Cthreshold including GF(2^192) polynomial threshold). Throws `VerifyError` on malformed signature bytes or off-curve points.
+`verifySignature` verifies Schnorr and Diffie-Hellman sigma proofs across all six `SigmaBoolean` variants (`TrivialProp`, `ProveDlog`, `ProveDhTuple`, `Cand`, `Cor`, and `Cthreshold` with GF(2^192) threshold interpolation). Malformed proof bytes or invalid points throw `VerifyError`.
 
-See [API.md](./API.md) for the full reference (every export, its signature, error codes, and type definitions).
+## Capabilities
 
-## Public surface
+- **Wire format:** Full ErgoTree, `SType`, `SValue`, `Expr`, and `SigmaBoolean` parsing and canonical serialization. Enforces the 4096-byte tree read window, activated script version checks, node construction checks, and size-bit soft-fork degradation.
+- **Box tree helpers:** `boxTreeOf`, `reencodeTreeBytes`, `seedBoxTree`, `boxBytesOf`, `boxIdOf`, `isTypeWrittenAt`, and `serializeBoxAtTreeVersion`.
+- **Evaluator:** Supports v5 and v6 (ErgoTree V3) scripts, including `SUnsignedBigInt`, first-class functions and lexical closures, 71 expression arms, a 148-entry method-call registry, authenticated AVL+ operations via `@ergots/avltree`, and JVM-accurate JIT cost accounting.
+- **Soft-fork spend gate:** `activatedVersionOfBlock` and `checkSoftForkCondition` implement the JVM's version-activation checks for transaction validation.
+- **Typed errors:** Structured error classes carrying string `.code` values across every wire codec (`ErgoTree`, `Expr`, `SType`, `SValue`, `SigmaBoolean`), `ExprTpeError`, `AddressDecodeError`, `EvalError` (92 codes), and `VerifyError` (9 codes).
 
-The package exports a small consumer-facing API:
+## Out of scope
 
-- **Wire format**: `parseTree` (with the `checkType` option and the optional `activatedVersion` the tree-version check reads), `serializeTree`, `isUnparsedTree`, `MAX_TREE_SIZE`, `MAX_PROPOSITION_SIZE`; `isTypeWrittenAt`, `serializeBoxAtTreeVersion` (the JVM's version-aware write of a box, whose `STypeSerializeError('sfunc-tree-version-too-low')` an output's failure carries as `cause`)
-- **Box trees and box bytes**: `boxTreeOf`, `reencodeTreeBytes`, `seedBoxTree`, `boxBytesOf`, `boxIdOf`
-- **Addresses**: `isP2PK`, `p2pkPublicKey`, `addressFromErgoTree`, `ergoTreeFromAddress`, `base58Encode`, `base58Decode`
-- **Evaluator**: `evaluate`, `evaluateWith`, `reduceWith`, `makeContext`; `activatedVersionOfBlock` (the JVM's `(blockVersion − 1).toByte`) and `checkSoftForkCondition` (the spend check `@ergots/transaction`'s `validateStateful` runs). An `EvalContext` carries `activatedScriptVersion?: number` (the JVM's signed byte, read by `reduceWith`'s tree charge, `SContext.selfBoxIndex` and `BoolToSigmaProp` over a SigmaProp operand)
-- **Sigma-protocol verifier**: `verifySignature`
-- **Collection builders**: `tupleColl` (the `Coll[Any]` for a tuple value of another arity than two)
-- **Types**: `ErgoTree` (`ParsedErgoTree` | `UnparsedErgoTree`), `ParseTreeOptions`, `TreeHeader`, `SType`, `SValue` (whose `Coll` carries an optional `cls: CollClass`), `Expr`, `SigmaBoolean`, `ArrayClass`, `CollClass`, `CollValue`, `Network`, `AddressType`, `EvalContext`, `EvalOpts`
-- **Errors**: `ErgoTreeParseError` (including `'tree-version-above-activated'`, raised when the reader's `activatedVersion` is 2 or more and the tree's version is above it; not in the soft-fork degrade set), `ErgoTreeSerializeError`, `STypeSerializeError` (including `'sfunc-tree-version-too-low'` from `serializeBoxAtTreeVersion`), `AddressDecodeError`, `ExprTpeError`, `EvalError`, `VerifyError`, and the wire codecs' parse and serialize error classes (see [API.md](./API.md))
-
-The boundary contract — what other packages may rely on, with preconditions, postconditions, invariants, and the full error taxonomy — is documented in [`facts/ergoscript.md`](../../facts/ergoscript.md) at the repo root.
+- **ErgoScript source compiler.** This package operates on binary ErgoTree bytes, not `.es` source text.
+- **Sigma-protocol prover.** `verifySignature` checks proofs; generating spending proofs is out of scope.
+- **Transaction construction and key management.** Wallet derivation, box selection, and signing belong in higher-level packages.
 
 ## Browser compatibility
 
-Runs unchanged in evergreen browsers and Node >= 20. No `Buffer`, no `node:crypto`, no dynamic Node built-ins, no WASM. ESM-only. The bundle is scanned in CI for forbidden references (Buffer/process/node:* and Scala.js identifier patterns) before any release.
+Runs unchanged in evergreen browsers and Node.js >= 20. Pure and synchronous: no I/O, no clock, no PRNG, no `Buffer`, no `node:*` imports, and no WASM.
 
-The package is stateless and pure: bytes in, structured result out. No I/O, no clock, no PRNG, no `globalThis` reads.
+## Documentation
 
-## What this package does NOT do
-
-- **v6 method surface and unevaluated opcodes.** The evaluator covers the v5 and v6 method surfaces (`allZK`/`anyZK` are source-level sugar over `SigmaAnd`/`SigmaOr` — no opcode). Calling a catalogued method that has no JVM evaluator binding throws `EvalError 'unsupported-eval-node'` (after charging its fixed cost where present); calling a `(typeId, methodId)` that is neither registered nor in that JVM-unbound set throws `EvalError 'method-not-implemented'`. 16 reserved opcodes (`UnitConstant`, `Select1-5`, `CollShiftLeft` / `CollShiftRight` / `CollShiftRightZeroed`, `CollRotateLeft` / `CollRotateRight`, `SomeValue`, `NoneValue`, `FlatMap`, `TrivialPropFalse`, `TrivialPropTrue`) parse-reject via `'opcode-reserved'` and are never dispatched at the Expr layer (mirrors the JVM `CheckValidOpCode` reject and sigma-rust behavior; `flatMap` still dispatches as a method, and `TrivialProp` true/false still parse as a SigmaBoolean leaf inside a SigmaProp constant). The six opcodes the JVM parses — `TaggedVariable` (`71`), `TrueLeaf` (`7f`), `FalseLeaf` (`80`), `ModQ` (`e7`), `PlusModQ` (`e8`), `MinusModQ` (`e9`) — parse in ergots too, as the Boolean constants `true` / `false` (written back in the constant form, a non-identity wire round-trip) and three `Expr` variants `ModQ` / `ModQArith` / `TaggedVariable` that reject at eval with `'unsupported-eval-node'` (see `facts/ergoscript-wire.md`). `FunDef` (`0xd7`) parses and evaluates as a `ValDef`.
-- **No sigma-protocol prover.** `verifySignature` is the verifier side of the sigma protocol — it checks proofs produced by sigma-rust's prover or any conformant prover. Proof generation is out of scope.
-- **No `.es` source compiler.** This is a binary AST parser — `.es` source compilation (sigma-rust's `ergoscript-compiler`) is out of scope.
-- **No transaction building, no key derivation, no mnemonic/BIP32.** Those belong to the future wallet / transaction-broadcaster package.
-
-## Validation strategy
-
-Every parse + serialize primitive is validated byte-for-byte against fixtures generated by a Rust crate (`fixture-gen/`) that calls directly into sigma-rust's `ergotree-ir` at branch `integration/ergots`. The corpus covers:
-
-- **Synthetic edge cases** — VLQ boundary values, every `SType` variant, every `SValue` kind, every MIR `Expr` variant individually.
-- **Real-world contracts** — 45 legacy + 14 ecosystem + 15 significant-15 contracts pulled from sigma-rust's PR 862 `ergoscript-compiler-v2` corpus.
-- **Mainnet box scripts** — guarding scripts from real Ergo mainnet outputs.
-
-Six fixtures in the upstream sigma-rust corpus are flagged `known_unstable` because sigma-rust itself does not round-trip them; those are excluded from byte-equality but still parse-tested. Mutation testing single-byte-flips each fixture and asserts every flip either throws a typed error class or is byte-equal (a flip landing in a tolerated padding region) — total taxonomy coverage on every documented error code.
-
-Evaluator validation adds two further layers:
-
-- **Layer C1** — per-arm fixtures (one or more `eval/<arm>.json` files per arm, each entry covering both the evaluated `SValue` and the jit cost) validated byte-for-byte against `ergotree-interpreter` via `try_eval_out` / `try_eval_out_with_version`.
-- **Layer C2** — corpus eval-filter: real mainnet box scripts are run through the evaluator and the subset that the current arm set can fully reduce is compared against sigma-rust's output value-for-value.
-- **Layer C3.a** — operator-driven mutation testing on the higher-order Coll arms and the AVL+ method handlers, targeting ≥ 90% kill rate per arm.
+- [`API.md`](./API.md): Complete export list, signatures, type definitions, and error code tables.
+- [`facts/ergoscript.md`](../../facts/ergoscript.md): Interface contract hub linking the wire, evaluator, and sigma-protocol specifications.
 
 ## License
 

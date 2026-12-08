@@ -1,10 +1,9 @@
 # @ergots/avltree
 
-Pure-TypeScript AVL+ authenticated dictionary — verifier and prover. Browser-compatible, no WASM. Validated byte-for-byte against `ergo_avltree_rust` (our fork, pin `568e7c3`). 440 tests.
+Pure-TypeScript AVL+ authenticated dictionary verifier and prover. Runs in evergreen browsers and Node.js 20+ with no WASM and no `Buffer`. ESM only.
 
-**Verifier:** Given a starting digest, a serialized AD proof, a tree configuration, and a batch of operations, `verifyAvlBatch` reconstructs the mutated tree, checks every leaf hash, and returns the resulting 33-byte digest plus the old value at each key — or `null` if the proof is invalid. The verifier is independently useful to wallets, DEX simulators, and light clients verifying Ergo state transitions, and is also a runtime dependency of `@ergots/ergoscript`.
-
-**Prover:** `BatchAVLProver` builds in-memory AVL+ trees from a sequence of authenticated operations, records traversal directions, and generates serialized AD proofs identically to `ergo_avltree_rust`'s output (verified byte-for-byte against 10 Rust-generated fixtures). Also ships `PersistentBatchAVLProver` (versioned-storage wrapper with rollback) and the `VersionedAVLStorage` interface.
+- **Verifier:** `verifyAvlBatch`, `verifyAvlBatchPartial`, `verifyAvlLookup`, and `BatchAVLVerifier` reconstruct the authenticated tree from a starting 33-byte digest and serialized AD proof, check leaf hashes, and return the resulting 33-byte digest and old values (or `null` / failure reason on invalid proofs).
+- **Prover:** `BatchAVLProver` applies authenticated operations in memory and produces serialized AD proofs byte-identical to `ergo_avltree_rust` and the JVM `scrypto` reference. `PersistentBatchAVLProver` wraps the prover with versioned storage and rollback via the `VersionedAVLStorage` interface.
 
 ## Install
 
@@ -14,65 +13,42 @@ npm install @ergots/avltree
 
 ## Usage
 
-### Verifier
+### Batch verification
 
 ```ts
-import { verifyAvlBatch, verifyAvlLookup, type AvlTreeConfig, type Operation } from '@ergots/avltree';
+import { verifyAvlBatch, type AvlTreeConfig } from '@ergots/avltree';
 
 const config: AvlTreeConfig = { keyLength: 32, valueLengthOpt: null };
 const startingDigest = new Uint8Array(33); // 32-byte root label + 1-byte height
-const proof = new Uint8Array([/* … */]);
+const proof = new Uint8Array([/* serialized AD proof */]);
 
 const result = verifyAvlBatch(startingDigest, proof, config, [
-  { tag: 'Lookup',  key: new Uint8Array(32) },
-  { tag: 'Insert',  key: new Uint8Array(32), value: new Uint8Array([0x01, 0x02, 0x03]) },
+  { tag: 'Lookup', key: new Uint8Array(32) },
+  { tag: 'Insert', key: new Uint8Array(32), value: new Uint8Array([0x01, 0x02, 0x03]) },
 ]);
-if (result === null) {
-  // proof invalid
-} else {
-  console.log(result.newDigest); // Uint8Array, 33 bytes
+
+if (result !== null) {
+  console.log(result.newDigest); // 33-byte Uint8Array
   console.log(result.results);   // (Uint8Array | null)[]
 }
 ```
 
-### Step by step (0.5.0)
+### Step-by-step verification
 
-`BatchAVLVerifier` performs operations one at a time, as a state transition asks
-for them.
+`BatchAVLVerifier` executes operations one at a time against a single proof:
 
 ```ts
 import { BatchAVLVerifier } from '@ergots/avltree';
 
-const v = new BatchAVLVerifier(startingDigest, proof, config);
-const r = v.performOneOperation({ tag: 'Lookup', key });
-if (!r.success) throw new Error(`proof rejected: ${v.getLastFailReason()}`);
-console.log(r.value); // the old value at the key, or null if absent
+const verifier = new BatchAVLVerifier(startingDigest, proof, config);
+const res = verifier.performOneOperation({ tag: 'Lookup', key });
+if (!res.success) {
+  throw new Error(`proof rejected: ${verifier.getLastFailReason()}`);
+}
+console.log(res.value); // old value at key, or null if absent
 ```
 
-A `{ success: false }` poisons the verifier, and the prover leaves a failed operation out of its proof. So treat any failure as fatal to the whole batch, on both sides. See [API.md](./API.md) for the contract.
-
-### Neighbor-reporting lookups and strict proof consumption
-
-The neighbor-reporting lookups that shipped here in v0.5.0 and the strict
-step-by-step verifier that shipped in v0.6.0 moved to `@dagsocial/avltree`
-in v0.7.0: a downstream package built on this one's extension surface.
-Install `@dagsocial/avltree` alongside this package to use them.
-
-### Extension surface (0.7.0)
-
-For a downstream TS verifier of its own — `@dagsocial/avltree` is built
-this way — `VerifierCore` and `BatchAVLProver` are subclassable: engine
-state and callbacks are `protected`, and the three shape validators, the
-byte comparator (`compareBytes`), and sentinel-key helpers
-(`negInfKey(keyLength)`, `posInfKey(keyLength)`) are re-exported.
-
-The engine reads a node's `left` and `right` only when descending into or
-labeling it — unvisited siblings are not read — so a store may back the
-tree with nodes whose children are lazy getters (with the sibling's label
-precomputed). This invariant is pinned by `test/lazy-node-access.test.ts`.
-
-**Not Ergo consensus:** the extension surface is for downstream verifiers,
-not for Ergo validation paths. See [API.md](./API.md) § Extension surface.
+A `{ success: false }` result poisons the verifier instance, and the prover omits failed operations from its proof. Treat any operation failure as fatal to the batch.
 
 ### Prover
 
@@ -81,92 +57,55 @@ import { BatchAVLProver } from '@ergots/avltree';
 
 const prover = new BatchAVLProver(32, null); // 32-byte keys, variable-length values
 
-// Apply operations
 prover.performOneOperation({
   tag: 'Insert',
   key: new Uint8Array(32).fill(0x42),
   value: new Uint8Array([1, 2, 3, 4]),
 });
 
-// Generate a proof covering all operations since the last generateProof() call
 const proof = prover.generateProof();
 const digest = prover.digest(); // 33 bytes
-
-// Look up a key without proof generation or tree mutation
-const value = prover.unauthenticatedLookup(new Uint8Array(32).fill(0x42));
+const current = prover.unauthenticatedLookup(new Uint8Array(32).fill(0x42));
 ```
 
-See [API.md](./API.md) for the full reference (every export, signature, error codes, and type definitions).
+### Node storage codec and garbage collection
 
-### Storage codec
-
-`serializeNode` / `deserializeNode` encode one node for persistence, byte-identical
-to `ergo_avltree_rust`'s `AVLTree::pack` / `AVLTree::unpack` for well-formed input —
-four checks are deliberately stricter than the reference on malformed input; see
-API.md for what they are. Traversal is yours: walk the
-tree and store one record per node, keyed by `label(node)`.
+`serializeNode` and `deserializeNode` encode single tree nodes for persistence. Internal nodes store child labels rather than subtrees, so `deserializeNode` returns internal nodes with `LabelNode` stubs. Relink children by label lookup after loading, then call `BatchAVLProver.restoreRoot(root, height)`.
 
 ```ts
-import { serializeNode, label, type AvlNode, type AvlTreeConfig } from '@ergots/avltree'
+import { serializeNode, label, type AvlNode, type AvlTreeConfig } from '@ergots/avltree';
 
-const config: AvlTreeConfig = { keyLength: 32, valueLengthOpt: null }
-
-export function store(node: AvlNode, write: (key: Uint8Array, value: Uint8Array) => void) {
-  write(label(node), serializeNode(node, config))
+export function store(
+  node: AvlNode,
+  config: AvlTreeConfig,
+  write: (key: Uint8Array, value: Uint8Array) => void,
+) {
+  write(label(node), serializeNode(node, config));
 }
 ```
 
-Internal records hold child *labels*, not child subtrees, so `deserializeNode`
-returns internals whose children are `LabelNode` stubs — relink them by label
-lookup after loading. Once loaded, call `BatchAVLProver.restoreRoot(root, height)`
-before using the prover further. See `API.md` for the byte layout, error
-conditions, and a full load-then-restore example.
+`BatchAVLProver.removedNodes()` returns nodes from the previous cycle whose labels are no longer reachable from the current root. Call it after applying a batch and before `generateProof()` or `restoreRoot()`. `PersistentBatchAVLProver.generateProofAndUpdateStorage()` enforces this order automatically.
 
-### Storage GC
+### Extension surface
 
-`BatchAVLProver.removedNodes()` returns the previous cycle's nodes whose labels
-are no longer reachable from the current root — the rows a `VersionedAVLStorage`
-backend should delete. Call it after applying a batch's operations and before
-`generateProof()` / `restoreRoot()`; both rebase the proof cycle, after which it
-returns `[]`.
+`VerifierCore` and `BatchAVLProver` expose `protected` engine state and callbacks alongside shape validators, `compareBytes`, `negInfKey(keyLength)`, and `posInfKey(keyLength)` so downstream packages can build custom verifiers.
 
-```ts
-import { label, type BatchAVLProver, type VersionedAVLStorage } from '@ergots/avltree'
-
-class MyStorage implements VersionedAVLStorage {
-  // rollback / version / rollbackVersions / flush elided for brevity — see
-  // API.md's VersionedAVLStorage entry for their full contracts.
-  update(prover: BatchAVLProver, additionalData: [Uint8Array, Uint8Array][]): void {
-    // ... write current nodes ...
-    for (const node of prover.removedNodes()) {
-      this.deleteRow(label(node)) // must tolerate absent rows
-    }
-  }
-  // PersistentBatchAVLProver.generateProofAndUpdateStorage() calls update()
-  // BEFORE generateProof() — the ordering removedNodes() requires.
-}
-```
-
-See [API.md](./API.md) for the full ordering contract, purity guarantees, and
-the first-cycle sentinel note.
+Downstream verifiers such as `@dagsocial/avltree` build neighbor-reporting lookups and strict proof consumption on top of this surface. The engine only reads a node's `left` and `right` children when descending into or labeling that node, allowing lazy child getters backed by storage.
 
 ## Browser compatibility
 
-Runs unchanged in evergreen browsers and Node >= 20. No `Buffer`, no `node:crypto`, no dynamic Node built-ins, no WASM. ESM-only.
+Runs unchanged in evergreen browsers and Node.js >= 20. Pure and synchronous: no `Buffer`, no `node:*` imports, no I/O, no clock, and no WASM.
 
-The batch verify functions are stateless: inputs in, structured result (or `null`) out. `BatchAVLVerifier` holds one proof's state across its calls. No I/O, no clock, no storage.
+## Out of scope
 
-## What this package does NOT do
+- **Script cost accounting.** Ergo per-operation AVL+ cost charges live in `@ergots/ergoscript`.
+- **Concrete storage backends.** Consumers implement `VersionedAVLStorage` for their chosen store (IndexedDB, SQLite, redb, etc.).
+- **Protocol validation.** The verifier checks proof integrity and digest transitions, not Ergo transaction rules.
 
-- **Cost accounting.** Ergo's per-operation cost charging is the responsibility of `@ergots/ergoscript`'s `SAvlTree.*` method handlers.
-- **Concrete storage backend.** The `VersionedAVLStorage` interface is provided, but no concrete implementation (redb, IndexedDB, SQLite) ships with the package. Consumers implement the interface for their storage layer.
-- **Node validation.** The verifier checks proof structure and digest consistency, not whether the operations themselves are valid Ergo protocol transitions.
+## Documentation
 
-## Reference implementation
-
-This package is a clean-room TypeScript port of `ergo_avltree_rust` (verifier + prover), validated byte-for-byte against fixtures generated by the Rust reference. Appendix B of the KMZ16 paper describes the AVL+ authenticated dictionary's verifier leaf-position check.
-
-See [facts/avltree.md](../../facts/avltree.md) for the load-bearing interface contract.
+- [`API.md`](./API.md): Complete export reference, signatures, error codes, and storage codec layout.
+- [`facts/avltree.md`](../../facts/avltree.md): Interface contract and reference mapping.
 
 ## License
 
