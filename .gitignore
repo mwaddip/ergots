@@ -20,6 +20,10 @@ package-lock.json
 SESSION_CONTEXT.md
 HANDOFF_PROMPT.md
 
+# Local-only design specs and planning notes (not committed)
+docs/specs/
+docs/superpowers/
+
 # In-workspace git worktrees of upstream / sister repos.
 # external/sigma-rust/ is a worktree of ~/projects/sigma-rust/sigma-rust/'s
 # `integration/ergots` branch, owned by this project's fixture-gen toolchain.

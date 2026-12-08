@@ -6,7 +6,7 @@
 | `@ergots/nipopow/envelope` | Read and write the bodies of P2P messages 90 and 91. |
 | `@ergots/nipopow/prover` | Build proofs, interlink vectors and extension Merkle trees. |
 
-All entry points use ESM and run in evergreen browsers and Node.js 20 or later. See the [interface contract](../../facts/nipopow.md) for wire invariants and JVM source references.
+All entry points use ESM and run in evergreen browsers and Node.js >= 20.19.0. See the [interface contract](../../facts/nipopow.md) for wire invariants and JVM source references.
 
 ## Primary entry point
 

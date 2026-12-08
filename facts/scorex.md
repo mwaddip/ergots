@@ -1,18 +1,18 @@
 # `@ergots/scorex` — Interface Contract
 
-The boundary contract for the shared Scorex wire-codec layer and block-Header types package. This package exists as the foundational codec layer shared by `@ergots/nipopow` and `@ergots/ergoscript`: both consume `ByteReader`, `ByteWriter`, VLQ functions, and the `Header` / `AutolykosSolution` types. Extracting this layer removes a divergence risk between the two packages' previously-separate codec implementations and provides the shared `Header` type required by `@ergots/ergoscript` (SHeader runtime + 17 method handlers). The narrative rationale and extraction design live in `docs/specs/2026-05-19-ergots-scorex-package-design.md`; this file is *only* the interface.
+The boundary contract for the shared Scorex wire-codec layer and block-Header types package. `@ergots/nipopow`, `@ergots/ergoscript`, and `@ergots/transaction` consume `ByteReader`, `ByteWriter`, VLQ functions, `blake2b256`, and the `Header` / `AutolykosSolution` types from this package.
 
-Authoritative algorithmic references:
+Authoritative algorithmic references (sigma-rust branch `integration/ergots`):
 
-- `sigma-ser/src/vlq_encode.rs` — VLQ + ZigZag-VLQ encode/decode (pinned at sigma-rust `integration/ergots`, `~/projects/ergots/external/sigma-rust/`)
-- `sigma-ser/src/scorex_serialize.rs` — `ByteReader` / `ByteWriter` patterns
-- `ergo-chain-types/src/header.rs` — `Header::scorex_parse` / `scorex_serialize` / `AutolykosSolution::serialize_bytes`
+- `sigma-ser/src/vlq_encode.rs` - VLQ and ZigZag-VLQ encode/decode
+- `sigma-ser/src/scorex_serialize.rs` - `ByteReader` / `ByteWriter` patterns
+- `ergo-chain-types/src/header.rs` - `Header::scorex_parse` / `scorex_serialize` / `AutolykosSolution::serialize_bytes`
 
 Where this file is silent on implementation detail, those are canonical.
 
 ## Scope
 
-**Ships in this contract (v0.4.0):**
+**Public surface overview:**
 
 1. `ByteReader` class — cursor-based reader with VLQ + ZigZag-VLQ decoding, bool/option/array helpers, a `slice()` view, a JVM-style `positionLimit` read window, a JVM-style position setter, and an unchecked one-byte peek (`peekU8`).
 2. `ByteWriter` class — chunk-accumulating writer with VLQ + ZigZag-VLQ encoding, bool/option/array helpers, and a `toBytes()` finalizer.
@@ -29,14 +29,15 @@ Where this file is silent on implementation detail, those are canonical.
 13. `autolykosHitForMessage(k, msg, nonce, h, N): bigint` — un-checked Autolykos-2 PoW hit core. Faithful port of JVM `Autolykos2PowValidation.hitForVersion2ForMessage` (`Autolykos2PowValidation.scala:122-137`). `h` is raw bytes; the header path passes `int32BE(height)`.
 14. `autolykosHitForMessageWithChecks(k, msg, nonce, h, N): bigint` — same hit core, guarded by `require(k>=2)`, `require(k<=32)`, `require(N>=16)`; throws `PowHitInvalidParamsError` on violation. JVM `hitForVersion2ForMessageWithChecks` (`Autolykos2PowValidation.scala:115-120`).
 15. `int32BE(n: number): Uint8Array` — 4-byte big-endian encoding. JVM `scorex.utils.Ints.toByteArray`.
-16. `PowHitInvalidParamsError` typed error class — `readonly code = 'pow-hit-invalid-params'`; thrown by `autolykosHitForMessageWithChecks` on parameter-guard violations.
-17. `blake2b256(data: Uint8Array): Uint8Array`: thin wrapper over `@noble/hashes/blake2.js` exported from `index.ts`.
+16. `PowHitInvalidParamsError` typed error class - `readonly code = 'pow-hit-invalid-params'`; thrown by `autolykosHitForMessageWithChecks` on parameter-guard violations.
+17. `PowZeroTargetError` typed error class - `readonly code = 'pow-zero-target'`; thrown by `verifyAutolykosV2` when `decodeCompactBits(header.nBits)` is `0n` (matching JVM `Autolykos2PowValidation.getB` division by zero).
+18. `blake2b256(data: Uint8Array): Uint8Array`: thin wrapper over `@noble/hashes/blake2.js` exported from `index.ts`.
 
 **Package boundary:**
 
 - `@ergots/scorex` owns the shared Scorex codec, block-header types, and Autolykos v2 PoW primitives. Package-specific MIR/domain types (`SValue`, `SType`, `Expr`, `ErgoBox`, `NipopowProof`, `AvlTreeData`, and base58 address codecs) live in their respective `@ergots/*` packages.
 
-## Public surface (v0.4.0)
+## Public surface
 
 ### Primary export: `@ergots/scorex`
 
@@ -327,7 +328,8 @@ export function serializeAutolykosSolution(s: AutolykosSolution, version: number
 export function calcBigN(version: number, height: number): number
 export function autolykosMessage(header: Header): Uint8Array  // 32 bytes
 export function verifyAutolykosV2(header: Header): boolean
-  // throws AutolykosV1NotSupportedError on header.version === 1
+  // throws AutolykosV1NotSupportedError on header.version === 1,
+  // PowZeroTargetError when decodeCompactBits(header.nBits) === 0n
 
 // ─── Autolykos v2 PoW hit core (shared by verifyAutolykosV2, nipopow.compare, SGlobal.powHit) ───
 
@@ -366,8 +368,7 @@ export function autolykosHitForMessageWithChecks(
 export function decodeCompactBits(nBits: number): bigint
 
 // ─── blake2b-256 ─────────────────────────────────────────────────────────────
-// Added Task 7 (transaction-tier) so @ergots/transaction can import it for
-// transactionId without depending on @noble/hashes directly.
+// Shared so @ergots/transaction can compute transactionId without depending on @noble/hashes directly.
 
 export function blake2b256(data: Uint8Array): Uint8Array  // 32 bytes
 ```
@@ -405,7 +406,7 @@ Callers may rely on these without re-checking after any value returned from the 
 - **Determinism.** All functions are pure: no I/O, no clock, no PRNG, no `globalThis` reads. Same inputs always produce the same output. Byte-equality with sigma-rust is the load-bearing invariant for every `Header` and `AutolykosSolution` fixture.
 - **Synchronous.** No async surface. Codec operations are tight inner loops; an async boundary would only add overhead.
 - **No throws on return-path.** `ByteReader` and the VLQ free functions throw only on malformed input (`ReaderError`) or programming errors (plain `Error`). They do not silently produce partial results.
-- **Browser-compat.** Runtime support: Node >= 20, evergreen browsers with native ESM. Never `Buffer`. Never `globalThis.crypto`. No `process`, `fs`, `path`, `os`, or `node:*` imports in `packages/scorex/src/`. Hashing via `@noble/hashes@2.5.0` only (`blake2b256` is now exported — see "blake2b-256" in the public surface).
+- **Browser-compat.** Runtime support: Node.js >= 20.19.0, evergreen browsers with native ESM. Never `Buffer`. Never `globalThis.crypto`. No `process`, `fs`, `path`, `os`, or `node:*` imports in `packages/scorex/src/`. Hashing via `@noble/hashes@2.5.0` only (`blake2b256` is exported - see "blake2b-256" in the public surface).
 - **ESM-only.** Bundle deliberately omits CJS entry points.
 - **No top-level await** in published code.
 - **No WASM** direct or transitive.
@@ -458,7 +459,7 @@ These represent malformed or truncated wire input, not programming errors on the
 
 These indicate bugs in calling code (out-of-range byte, negative VLQ value, wrong byte count to `writeFixed`). Not a typed class — programming errors need no dispatch.
 
-**Note on `readBool` / `readOption` error codes:** Currently both throw `ReaderError('truncated')` for a tag byte that is present but has an invalid value (not 0 or 1). A future minor revision may introduce `'malformed-value'` for this case; see Known Limitations.
+**Note on `readBool` / `readOption` error codes:** Both throw `ReaderError('truncated')` for a tag byte that is present but has an invalid value (not 0 or 1); see "Known limitations".
 
 **`AutolykosV1NotSupportedError` — thrown by `verifyAutolykosV2` on V1 headers**
 
@@ -470,9 +471,13 @@ Real Ergo nodes (incl. ergo-node-rust) skip v1 PoW verification structurally; th
 
 A typed error class for invalid Autolykos-2 PoW hit parameters. The `code` is the string literal `'pow-hit-invalid-params'`. Thrown when any of the three guards fires: `k < 2` (at least 2 elements required for the k-sum), `k > 32` (genIndexes does not support larger k), or `N < 16` (minimum table size). Mirrors the JVM `require(...)` calls in `Autolykos2PowValidation.hitForVersion2ForMessageWithChecks` (`Autolykos2PowValidation.scala:115-120`). `@ergots/ergoscript`'s `SGlobal.powHit` eval arm catches this class and re-throws as `EvalError('pow-hit-invalid-params')`.
 
+**`PowZeroTargetError` - thrown by `verifyAutolykosV2` on zero decoded difficulty**
+
+A typed error class with `code = 'pow-zero-target'`. Thrown when `decodeCompactBits(header.nBits)` equals `0n` before computing the PoW hit, mirroring JVM `Autolykos2PowValidation.getB(nBits)` dividing the group order by zero (`ArithmeticException`).
+
 ## Test corpus
 
-Tests live in `packages/scorex/test/`. All tests run under both `node` and `jsdom` via two vitest configs (`vitest.config.ts` and `vitest.browser.config.ts`). Moved from `@ergots/nipopow` and `@ergots/ergoscript` during the codec extraction:
+Tests live in `packages/scorex/test/`. All tests run under both `node` and `jsdom` via two vitest configs (`vitest.config.ts` and `vitest.browser.config.ts`):
 
 - `reader.test.ts` — `ByteReader` constructor, `readU8`, `readBytes`, `readVlqU`/`readVlqS`/`readVlqBigInt`/`readVlqBigIntSigned`, `slice`, overflow and truncation error paths.
 - `writer.test.ts` — `ByteWriter` constructor, `writeU8`, `writeBytes`, `writeVlqU`/`writeVlqS`/`writeVlqBigInt`/`writeVlqBigIntSigned`, `toBytes`, error paths.
@@ -487,7 +492,7 @@ Tests live in `packages/scorex/test/`. All tests run under both `node` and `jsdo
 
 ## Source mapping to sigma-rust
 
-Pinned at sigma-rust branch `integration/ergots` at `~/projects/ergots/external/sigma-rust/`.
+Pinned at sigma-rust branch `integration/ergots`.
 
 | Rust function / type (file) | TS function(s) (file) | Note |
 |---|---|---|
@@ -504,7 +509,7 @@ Pinned at sigma-rust branch `integration/ergots` at `~/projects/ergots/external/
 | (TS-only) | `BLOCK_ID_LEN`, `DIGEST32_LEN`, `AD_DIGEST_LEN`, `EC_POINT_LEN` (`digests.ts`) | Named length constants for clarity |
 | (TS-only) | `MAX_ARRAY_LENGTH` (`reader.ts`) | DoS cap for `readArray`; 1 << 24 = 16,777,216 |
 | (TS-only) | `readVlqU32` (`vlq.ts`) | Convenience wrapper: `ByteReader.readVlqBigInt` + assert <= 0xffffffff |
-| `@noble/hashes/blake2.js` (third-party) | `blake2b256` (`src/crypto/blake2b256.ts`) | Exported from `index.ts` (Task 7; consumed by `@ergots/transaction`'s `transactionId`). `blake2b256(data: Uint8Array): Uint8Array`. |
+| `@noble/hashes/blake2.js` (third-party) | `blake2b256` (`src/crypto/blake2b256.ts`) | Exported from `index.ts` (consumed by `@ergots/transaction`'s `transactionId`). `blake2b256(data: Uint8Array): Uint8Array`. |
 | `ergo-chain-types/src/autolykos_pow_scheme.rs::pow_hit` (lines 176-197) | `verifyAutolykosV2` + helpers (`autolykos-v2.ts`) | V2 path only; V1 sigma-rust returns pow_distance but our port throws AutolykosV1NotSupportedError |
 | `ergo-chain-types/src/autolykos_pow_scheme.rs::decode_compact_bits` | `decodeCompactBits` (`nbits.ts`) | Bitcoin-compact-bits target unpacking; bit-exact mirror |
 | `ergo-chain-types/src/autolykos_pow_scheme.rs::AutolykosPowSchemeError::Unsupported` (line 322) | `AutolykosV1NotSupportedError` (`errors.ts`) | V1 verification not implemented; sigma-rust returns Err on the same condition |
@@ -513,23 +518,20 @@ Pinned at sigma-rust branch `integration/ergots` at `~/projects/ergots/external/
 | JVM `scorex.utils.Ints.toByteArray` | `int32BE` (`autolykos-v2.ts`) | 4-byte big-endian int encoding; used to pass `height` as `h` bytes |
 | JVM `Autolykos2PowValidation.hitForVersion2ForMessageWithChecks` param guards | `PowHitInvalidParamsError` (`errors.ts`) | Typed error for k<2 / k>32 / N<16 guard violations |
 | JVM `CoreByteReader.positionLimit` (`CoreByteReader.scala:25-27, 36-108, 133-137`) | `ByteReader.positionLimit` getter/setter + per-primitive entry checks (`reader.ts`) | Lazy read window: ONE check per logical read, strict `>`, no clamp on set; throws `ReaderError('position-limit-exceeded')` ≡ rule 1014 `CheckPositionLimit` (`ValidationRules.scala:169-189`). sigma-rust has NO equivalent (its `BoundedVec` token cap is a count-shaped approximation — see the SBox candidate-size window section in `facts/ergoscript-wire.md`) |
-| JVM `CoreByteReader.position_=` / `peekByte` / `getBytes` (`CoreByteReader.scala:114`, `:41`, `:85-88`) | `ByteReader.position` setter / `peekU8` / `readBytes` (`reader.ts`) | The setter rejects a position outside `[0, length]` with `ReaderError('position-out-of-range')`; `peekU8` checks end of input only (`'truncated'`), never the window; `readBytes` rejects a negative length after its window entry check. Added 2026-09-28 for ergoscript's single-reader tree parse (spec `docs/specs/2026-09-28-sized-tree-declared-size-design.md` §1) |
+| JVM `CoreByteReader.position_=` / `peekByte` / `getBytes` (`CoreByteReader.scala:114`, `:41`, `:85-88`) | `ByteReader.position` setter / `peekU8` / `readBytes` (`reader.ts`) | The setter rejects a position outside `[0, length]` with `ReaderError('position-out-of-range')`; `peekU8` checks end of input only (`'truncated'`), never the window; `readBytes` rejects a negative length after its window entry check. Used by `@ergots/ergoscript`'s single-reader tree parse |
 
-## Known limitations / follow-ups
+## Known limitations
 
-These follow-ups are documented here so successor sessions can pick them up.
+- **`readBool` and `readOption` throw `'truncated'` for malformed-but-present tag bytes.** When `readBool` reads a byte that is present but neither 0 nor 1, it throws `ReaderError('truncated')`. Changing this to a distinct code requires coordinating the `ReaderError` code union across `@ergots/nipopow` and `@ergots/ergoscript`.
 
-- **`readBool` and `readOption` throw `'truncated'` for malformed-but-present tag bytes.** When `readBool` reads a byte that is present but neither 0 nor 1, it throws `ReaderError('truncated')`. This is technically wrong — the buffer is not truncated; the byte is malformed. A future minor revision may add a `'malformed-value'` code variant for these cases. Requires coordinating the `ReaderError` code union change with all catch sites in `@ergots/nipopow` and `@ergots/ergoscript` that dispatch on `.code`. Low priority: in practice these call sites see only well-formed data from sigma-rust-generated fixtures.
+- **VLQ encode loop is duplicated between `ByteWriter.writeVlqBigInt` and `encodeVlqU`.** Both implement the same ~20-line emit loop. The decode free functions (`decodeVlqU`, `decodeVlqZigZag`, `readVlqU32`) delegate directly to `ByteReader.readVlqBigInt` / `readVlqBigIntSigned` so `positionLimit` runs once per logical read.
 
-- **VLQ ENCODE loop is duplicated between the writer method and the free function.** `ByteWriter.writeVlqBigInt` and `encodeVlqU` implement the same emit loop (~20 LOC). The decode-side duplication has been eliminated: `decodeVlqU` / `decodeVlqZigZag` / `readVlqU32` now DELEGATE to `ByteReader.readVlqBigInt` / `readVlqBigIntSigned` — the duplication was not cosmetic, it was a latent consensus fork (the free functions looped over public `readU8()`, firing a PER-BYTE positionLimit check under an armed window where the methods — and the JVM getULong — check once per logical read; a VLQ straddling the window limit was rejected instead of accepted). The remaining encode-side duplication has no equivalent hazard (writers carry no window); unifying it via a shared emit helper stays a clean but non-urgent follow-up. (`MAX_VLQ_BYTES` is now declared once, in `reader.ts` — the old double declaration went away with `decodeVlqU`'s loop.)
-
-- **`hexToBytes` / `bytesToHex` test helpers are duplicated.** `packages/scorex/test/helpers.ts` and `packages/nipopow/test/helpers.ts` both define these utilities. They are test-only and not in any published output. A shared `@ergots/test-utils` subpath export is a reasonable future step once the duplication burden grows.
+- **`hexToBytes` / `bytesToHex` test helpers are duplicated** across `packages/scorex/test/helpers.ts` and `packages/nipopow/test/helpers.ts` (test-only, excluded from published output).
 
 ## Cross-references
 
-- `docs/specs/2026-05-19-ergots-scorex-package-design.md` — design rationale, extraction scope, Fleet SDK evaluation, migration plan
-- `facts/nipopow.md` — primary consumer; `@ergots/nipopow` imports `ByteReader`, `ByteWriter`, `ReaderError`, VLQ functions, `Header`, `AutolykosSolution`, `parseHeader`, `serializeHeader` from `@ergots/scorex`
-- `facts/ergoscript-wire.md` — primary consumer; `@ergots/ergoscript` imports the same codec layer; its SBox data-parse arm arms a 4096-byte `positionLimit` candidate window (4096 = JVM `ErgoBox.MaxBoxSize`, `SigmaConstants.scala:24`) — see that file's SBox candidate-size window section — and its tree parse a 4096-byte tree window (JVM `MaxPropositionBytes`, `SigmaConstants.scala:40`), rewinding a degraded tree with the position setter and reading each value's first byte after a `peekU8`
-- `CLAUDE.md` — TDD discipline, browser-first rules, confidence-escalation list, package list
-- `~/projects/ergots/external/sigma-rust/sigma-ser/src/vlq_encode.rs` — VLQ reference (pinned `integration/ergots`)
-- `~/projects/ergots/external/sigma-rust/ergo-chain-types/src/header.rs` — Header + AutolykosSolution wire format reference (pinned `integration/ergots`)
+- [`facts/nipopow.md`](./nipopow.md) - primary consumer (`ByteReader`, `ByteWriter`, `ReaderError`, VLQ functions, `Header`, `AutolykosSolution`, `parseHeader`, `serializeHeader`)
+- [`facts/ergoscript-wire.md`](./ergoscript-wire.md) - primary consumer; its `SBox` parser arms a 4096-byte `positionLimit` candidate window (`ErgoBox.MaxBoxSize`), and its tree parser arms a 4096-byte tree window (`MaxPropositionBytes`), rewinding a degraded tree with the `position` setter and peeking value lead bytes via `peekU8`
+- [`CLAUDE.md`](../CLAUDE.md) - workspace conventions and rules
+- [sigma-rust `sigma-ser/src/vlq_encode.rs`](https://github.com/ergoplatform/sigma-rust/blob/develop/sigma-ser/src/vlq_encode.rs) - VLQ reference
+- [sigma-rust `ergo-chain-types/src/header.rs`](https://github.com/ergoplatform/sigma-rust/blob/develop/ergo-chain-types/src/header.rs) - Header and AutolykosSolution wire reference

@@ -6,13 +6,13 @@ This is the **meta hub** for the `@ergots/ergoscript` boundary contract. Cross-c
 
 Pure-TypeScript port of sigma-rust's `ergotree-ir` and `ergotree-interpreter` crates. Ships three layered surfaces over one package — wire format (parse + serialize), evaluator (`evaluate` + `EvalContext`), and sigma-protocol verifier (`verifySignature`) — plus authenticated AVL+ operation verification through `@ergots/avltree` and execution-cost equivalence exposed as `ctx.jitCost` after `evaluateWith`, or after `reduceWith` for what a spend costs. The package is browser-runnable: no Node built-ins, no `Buffer`, no `node:crypto`, no WASM; ESM only. It is published to npm and consumed inside the monorepo through the workspace alias. Anything not in this document or its slice files is implementation detail and may change without notice.
 
-The wire format and the v5 language semantics are validated byte-for-byte and value-for-value against sigma-rust (branch `integration/ergots`); the v6 (ErgoTree V3) evaluator, its execution costs, and adversarial-input gating are validated against a conformance corpus blessed by the JVM `sigma-state` reference. Where this file or a slice file is silent these references are canonical — sigma-rust at `~/projects/sigma-rust/sigma-rust/` for byte layout and v5 semantics, the JVM `sigma-state` reference for v6 semantics and cost.
+The wire format and v5 language semantics are validated byte-for-byte and value-for-value against sigma-rust (branch `integration/ergots`); the v6 (ErgoTree V3) evaluator, execution costs, and adversarial-input gating are validated against the JVM `sigma-state` reference corpus in SANTA. Where this file or a slice file is silent, sigma-rust (`ergotree-ir` / `ergotree-interpreter`) is canonical for byte layout and v5 semantics, and JVM `sigma-state` is canonical for v6 semantics and cost.
 
 ## Where to find what
 
 | Concern | File |
 |---|---|
-| Wire format (`parseTree`, `serializeTree`, `ParseTreeOptions.activatedVersion`, `parseErgoTreeBytes`, `parseAdditionalRegisters(r, treeVersion)`, `isTypeWrittenAt(t, treeVersion)`, `serializeBoxAtTreeVersion(box, treeVersion)`, address helpers, `ErgoTree` / `TreeHeader` types, the box-tree helpers `boxTreeOf` / `reencodeTreeBytes` / `seedBoxTree` / `boxBytesOf` / `boxIdOf`, wire-layer error classes incl. `ErgoTreeParseError` with `'tree-version-above-activated'`, `STypeSerializeError` with `'sfunc-tree-version-too-low'`, `SigmaBooleanParseError`/`SerializeError` and `ExprTpeError`) | [`facts/ergoscript-wire.md`](./ergoscript-wire.md) |
+| Wire format (`parseTree`, `serializeTree`, `ParseTreeOptions.activatedVersion`, `parseErgoTreeBytes`, `parseAdditionalRegisters(r, treeVersion, valDefTypes)`, `parseEvaluatedValue`, `serializeEvaluatedValue`, `violatesEvaluatedValueCheckV6Type`, `isTypeWrittenAt(t, treeVersion)`, `serializeBoxAtTreeVersion(box, treeVersion)`, address helpers, `ErgoTree` / `TreeHeader` types, the box-tree helpers `boxTreeOf` / `reencodeTreeBytes` / `seedBoxTree` / `boxBytesOf` / `boxIdOf`, wire-layer error classes incl. `ErgoTreeParseError` with `'tree-version-above-activated'`, `STypeSerializeError` with `'sfunc-tree-version-too-low'`, `SigmaBooleanParseError`/`SerializeError` and `ExprTpeError`) | [`facts/ergoscript-wire.md`](./ergoscript-wire.md) |
 | Evaluator surface (`evaluate`, `evaluateWith`, `reduceWith`, `makeContext`, `EvalOpts.activatedScriptVersion`, `activatedVersionOfBlock`, `checkSoftForkCondition`, `EvalError` 92 codes including `'tree-version-above-activated'`, `'coll-length-limit-exceeded'`, and `'method-call-type-mismatch'`, `SValue` / `SType` / `Expr` discriminated unions [canonical], 71/71 implementable eval arms + 16 reserved opcodes, 148-entry method-handler registry, `EvalOpts` chain-state fields, substitute-pre-pass for Deserialize* arms; the v6 type gating is the parse's type reads) | [`facts/ergoscript-eval.md`](./ergoscript-eval.md) |
 | Sigma-protocol verifier (`verifySignature`, `SigmaBoolean` 6-variant union, `VerifyError` 9 codes, internal-helper modules — GF(2^192), secp256k1 adapter, Fiat-Shamir) | [`facts/ergoscript-sigma.md`](./ergoscript-sigma.md) |
 | Authenticated AVL+ operations (`SAvlTree.*` method handlers in the evaluator, backed by `@ergots/avltree`'s `verifyAvlBatch` verifier) | [`facts/ergoscript-eval.md`](./ergoscript-eval.md) + [`facts/avltree.md`](./avltree.md) |
@@ -28,7 +28,7 @@ The wire format and the v5 language semantics are validated byte-for-byte and va
 
 ### Browser-compat
 
-Runtime support: Node ≥ 20, evergreen browsers with native ESM. Specifically:
+Runtime support: Node.js >= 20.19.0, evergreen browsers with native ESM. Specifically:
 
 - All Uint8Arrays. Never `Buffer`. (`Buffer.from(...)` does not exist in browsers.)
 - `globalThis.crypto` is not used. Hashing comes from `@noble/hashes` only; secp256k1 curve operations come from `@noble/curves`. Both are browser-clean ESM packages.
@@ -39,7 +39,7 @@ Runtime support: Node ≥ 20, evergreen browsers with native ESM. Specifically:
 
 ### Package shape
 
-One published npm package, `@ergots/ergoscript`. **Subpath exports — none initially.** If a downstream consumer eventually needs finer tree-shaking (e.g., just the wire layer for a wallet PoC, or just the sigma verifier for a light-client signature-validation utility), introduce a `/wire`, `/eval`, or `/sigma` subpath at that point — the slice contract files above are pre-marked seams. The package itself stays unified until real consumer demand justifies a split.
+One published npm package, `@ergots/ergoscript`. All public symbols export from the package root with no subpath exports; the slice contract files above separate wire, eval, and sigma surfaces cleanly.
 
 ### Runtime dependencies
 
@@ -54,7 +54,7 @@ No `Buffer`, no `node:*` outside test files, no WASM.
 
 The package exports multiple typed error classes, one per surface, each carrying a structural `code: string` for programmatic dispatch:
 
-- **Wire layer** (see [`ergoscript-wire.md`](./ergoscript-wire.md) for full taxonomy): `ErgoTreeParseError`, `ErgoTreeSerializeError`, `ExprParseError`, `ExprSerializeError`, `STypeParseError`, `STypeSerializeError`, `SValueParseError`, `SValueSerializeError`, `SigmaBooleanParseError`, `SigmaBooleanSerializeError`, `ExprTpeError`, `ReaderError`, `AddressDecodeError`.
+- **Wire layer** (see [`ergoscript-wire.md`](./ergoscript-wire.md) for full taxonomy): `ErgoTreeParseError`, `ErgoTreeSerializeError`, `ExprParseError`, `ExprSerializeError`, `STypeParseError`, `STypeSerializeError`, `SValueParseError`, `SValueSerializeError`, `SigmaBooleanParseError`, `SigmaBooleanSerializeError`, `ExprTpeError`, `AddressDecodeError` (plus `ReaderError`, imported from `@ergots/scorex`).
 - **Evaluator layer** (see [`ergoscript-eval.md`](./ergoscript-eval.md) for full taxonomy of 92 codes, including `'tree-version-above-activated'`, `'coll-length-limit-exceeded'`, and `'method-call-type-mismatch'`): `EvalError`.
 - **Sigma-protocol verifier** (see [`ergoscript-sigma.md`](./ergoscript-sigma.md) for full taxonomy of 9 codes): `VerifyError`.
 
@@ -70,27 +70,23 @@ The package validates implementation via three layers per the project's TDD disc
 - **Operator-driven mutation tests** (Coll HOFs): scoped mutation tests at ≥ 90% kill rate per HOF arm; method-handler arms are exercised by the per-arm value+cost fixtures rather than by operator mutation.
 - **Cross-runtime**: vitest runs every test under both `node` and `jsdom` environments.
 
-See `docs/specs/` for test-strategy detail.
-
 ## Coverage summary
 
 | Slice | Status |
 |---|---|
-| Wire format | 100% of MIR variants parse + serialize byte-identically; full wire-error taxonomy coverage; single-byte mutation tests across the whole corpus; every node passes the JVM's construction checks as it is parsed (`checkBuild`), with `exprTpe` as the JVM's version-aware `tpe` read |
-| Evaluator | 71 of 71 implementable `Expr` arms wired; 16 reserved opcodes parse-reject via `'opcode-reserved'`; 148-entry method-handler registry spanning the v5 language and the v6 (ErgoTree V3) additions; 91 `EvalError` codes (including `'tree-version-above-activated'`, `'coll-length-limit-exceeded'`, and `'method-call-type-mismatch'`); a substitute-pre-pass (`_substitute-deserialize.ts`) for the `DeserializeContext`/`DeserializeRegister` arms that follows the JVM's Kiama rewrite (the class-cast swallow, rebuild checks, and untyped register defaults). The relation and method-call arity checks and the `SUnsignedBigInt`/`SFunc` version gate are the parse's, where the JVM makes them |
+| Wire format | Canonical encodings round-trip byte-identically (the parser normalizes `TrueLeaf` and `FalseLeaf` to Boolean constants); full wire-error taxonomy coverage; single-byte mutation tests across the corpus; every node passes JVM construction checks during parsing (`checkBuild`), with `exprTpe` matching JVM version-aware `tpe` reads |
+| Evaluator | 71 of 71 implementable `Expr` arms wired; 16 reserved opcodes parse-reject via `'opcode-reserved'`; 148-entry method-handler registry spanning v5 and v6 (ErgoTree V3); 92 `EvalError` codes (including `'tree-version-above-activated'`, `'coll-length-limit-exceeded'`, and `'method-call-type-mismatch'`); substitute-pre-pass (`_substitute-deserialize.ts`) for `DeserializeContext`/`DeserializeRegister` following JVM Kiama rewrite semantics. Relation checks, method-call arity checks, and `SUnsignedBigInt`/`SFunc` version gates run at parse time |
 | Sigma verifier | Full `SigmaBoolean` 6-variant surface (leaf + Cand/Cor/Cthreshold conjecture walk); 9 `VerifyError` codes (5 reserved for ABI stability) |
-| AVL+ | Integrated via `@ergots/avltree`: all 16 `SAvlTree.*` method handlers wired (accessors, verification/update operations, and the V3-gated `insertOrUpdate`) |
-| Cost-equivalence | Execution cost (`ctx.jitCost` after `evaluateWith`) is reference-equivalent: the evaluator has been walked from genesis to the chain tip, comparing every transaction input's cost against `sigma-rust`, with zero unresolved divergences. Per-arm cost charges are documented in the eval slice. A spend's cost is `reduceWith`'s: for a tree with a Deserialize node it makes the interpreter's charges, runs `toValidScriptTypeJITC` (wrapping an `SBoolean` root in `BoolToSigmaProp` at +15), enforces `Value.checkType` at the JVM's checked sites, and evaluates the substituted proposition, validated against the JVM by a local sigma-state 6.0.6 probe and by SANTA's transaction tier. |
+| AVL+ | Integrated via `@ergots/avltree`: all 16 `SAvlTree.*` method handlers wired (accessors, verification/update operations, and V3-gated `insertOrUpdate`) |
+| Cost-equivalence | Execution cost (`ctx.jitCost` after `evaluateWith`) matches the reference across mainnet history with zero unresolved divergences. Spend cost comes from `reduceWith` (including Deserialize byte charges, `toValidScriptTypeJITC` with `BoolToSigmaProp` +15, and `Value.checkType` at JVM checked sites), validated against JVM `sigma-state` and SANTA's transaction tier |
 
 Cross-runtime: the full suite runs under both `node` and `jsdom`.
 
-**Convention:** when a slice file's coverage changes, this summary table is updated in the same commit.
+**Convention:** when a slice file's coverage changes, update this summary table in the same commit.
 
 ## Cross-references
 
-- `docs/specs/2026-05-13-ergoscript-interpreter-design.md` — umbrella interpreter design (design rationale, risks, validation strategy)
-- `docs/specs/2026-05-18-facts-ergoscript-split-design.md` — this file's split design
-- `facts/nipopow.md` — sister contract for `@ergots/nipopow`
-- `CLAUDE.md` — project conventions (read-first files include this meta + relevant slices)
-- `~/projects/sigma-rust/sigma-rust/` (branch `integration/ergots`, HEAD `ed5452cf`) — byte-format and implementation oracle
-- `~/projects/sigmastate-interpreter/docs/LangSpec.md` — canonical language specification for opcode semantics
+- [`facts/nipopow.md`](./nipopow.md) - sister contract for `@ergots/nipopow`
+- [`CLAUDE.md`](../CLAUDE.md) - project conventions
+- [sigma-rust](https://github.com/ergoplatform/sigma-rust) (branch `integration/ergots`) - byte-format and implementation oracle
+- [sigma-state `LangSpec.md`](https://github.com/ScorexFoundation/sigmastate-interpreter/blob/develop/docs/LangSpec.md) - canonical language specification for opcode semantics

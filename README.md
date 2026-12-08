@@ -1,94 +1,85 @@
 # ergots
 
-Pure-TypeScript port of `sigma-rust` (Ergo's reference implementation), targeting **consensus-critical correctness** — the long-term goal is a verification kernel capable of supporting an Ergo node. Browser-runnable, no WASM, no `Buffer`.
-
-Modeled after [`frots`](https://github.com/mwaddip/frots): every primitive is validated byte-for-byte against reference implementations via captured fixtures — the Rust crates (`ergo-nipopow`, `ergotree-ir`, `ergotree-interpreter`, `ergo_avltree_rust`) for the original corpus, and, for newer surfaces, vectors generated from the JVM references (`sigma-state`, the `ergo` node) plus live-mainnet acceptance runs. Where TypeScript output diverges from a reference by even one byte, the corresponding fixture trips and the build fails. Where the references disagree with each other, the JVM (the consensus authority) wins, and the divergence is documented in `facts/`.
+Pure-TypeScript Ergo consensus libraries targeting Node.js >= 20.19.0 and evergreen browsers. No WASM, no `Buffer`, no Node built-ins in published code, ESM only.
 
 ## Packages
 
-| Package | Version | What it does |
-|---|---|---|
-| `@ergots/scorex` | 0.4.0 | Shared Scorex wire codec — `ByteReader` / `ByteWriter`, VLQ and ZigZag-VLQ integers, block-header types (`Header`, `AutolykosSolution`, digest helpers), the Autolykos v2 proof-of-work verifier (`verifyAutolykosV2`, `decodeCompactBits`), and the reader's `activatedVersion` field (the JVM's `VersionContext.activatedVersion`, read by `@ergots/ergoscript`'s tree parser). Consumed by `@ergots/nipopow`, `@ergots/ergoscript` and `@ergots/transaction`. 263 tests. |
-| `@ergots/nipopow` | 0.5.0 | NiPoPoW (Non-Interactive Proofs of Proof-of-Work) — proof parse / serialize / verify / compare, a prover (`prove` in-memory, `proveWithReader` demand-loaded — the production path live nodes run), and the peer-to-peer envelope codec. Speaks the JVM wire dialect and supports continuous-mode proofs (difficulty-recalculation header injection + verification) — verifies what live nodes actually serve, with a raw byte-identity acceptance gate against a real mainnet node. 427 tests. |
-| `@ergots/avltree` | 0.8.0 | Batch AVL+ authenticated-tree verifier + prover. Verifier: `verifyAvlBatch` / `verifyAvlBatchPartial` / `verifyAvlLookup`, mutation-tested fixture corpus against the Rust reference, the step-by-step `BatchAVLVerifier`, and the `VerifierCore` extension surface. Prover: `BatchAVLProver` (in-memory tree construction + proof generation), `PersistentBatchAVLProver` (versioned storage wrapper with rollback), `VersionedAVLStorage` interface. Prover proofs validated byte-for-byte against 10 Rust-generated fixtures. 440 tests. |
-| `@ergots/ergoscript` | 0.6.0 | ErgoTree parser, serializer, evaluator, and sigma-protocol verifier. Parses and re-serializes the full ErgoTree wire format byte-for-byte under the JVM's version context (92 `EvalError` codes, 71 of 71 implementable `Expr` arms, 148-entry method-call handler registry); evaluates scripts under `activatedScriptVersion`, rejecting a parsed tree whose version is above it; verifies sigma-protocol propositions (Schnorr and Diffie-Hellman leaves, AND / OR / threshold conjectures) via `@noble/curves`; checks authenticated AVL+ operations through `@ergots/avltree`; and exports `activatedVersionOfBlock`, `checkSoftForkCondition` and `serializeBoxAtTreeVersion` for `@ergots/transaction`. 18,265 tests. |
-| `@ergots/transaction` | 0.2.0 | Ergo transaction wire codec + validation logic. `parseTransaction(bytes, versions)` takes the JVM's `VersionContext`; `parseBlockTransactions` / `serializeBlockTransactions` carry the block section; `blockVersionContext` and `unconfirmedVersionContext` build the pair a node parses under. `validateStateful` requires `stateContext.parameters.blockVersion` (the voted parameter), runs the JVM's spend check before each input's reduction, and rejects an output whose bytes cannot be written at tree version 1 (`'output-not-serializable'`). Depends on `@ergots/ergoscript` for script evaluation. 4,981 tests. |
+| Package | Workspace version | Summary | Tests |
+|---|---|---|---|
+| [`@ergots/scorex`](./packages/scorex/README.md) | 0.4.0 | Scorex wire codec (`ByteReader`, `ByteWriter`, VLQ and ZigZag-VLQ), block `Header` and `AutolykosSolution` codecs, Autolykos v2 PoW verification, and `blake2b256`. | 263 |
+| [`@ergots/avltree`](./packages/avltree/README.md) | 0.8.0 | Batch AVL+ authenticated dictionary verifier (`verifyAvlBatch`, `verifyAvlBatchPartial`, `verifyAvlLookup`, `BatchAVLVerifier`), prover (`BatchAVLProver`, `PersistentBatchAVLProver`), node storage codec, and `VerifierCore` extension surface. | 440 |
+| [`@ergots/nipopow`](./packages/nipopow/README.md) | 0.5.0 | NiPoPoW proof parser, serializer, verifier, comparator, prover (`prove`, `proveWithReader`), continuous-mode difficulty-header checks, node header parser, and P2P envelope codec. | 427 |
+| [`@ergots/ergoscript`](./packages/ergoscript/README.md) | 0.6.0 | ErgoTree parser and serializer, v5 and v6 evaluator with JIT cost accounting, address helpers, and sigma-protocol verifier (`verifySignature`). | 18,265 |
+| [`@ergots/transaction`](./packages/transaction/README.md) | 0.2.0 | Transaction and block-transactions wire codec, signing message and transaction ID derivation, stateless validation, and stateful transaction validation (`validateStateful`). | 4,981 |
 
-All five packages are published to npm under the `@ergots/*` scope.
+All five packages are published to npm under the `@ergots/*` scope. Workspace versions above describe the current repository API and may lead the latest published npm release until the next publish.
 
-Total tests across the five packages: **24,376**, passing under both `node` and `jsdom` (cross-runtime); `npm test` also runs the `@ergots/santa-runner` workspace suite.
+All **24,376** package tests pass under both `node` and `jsdom`. `npm test` also runs the private `@ergots/santa-runner` workspace suite.
 
-A WebSocket gossip layer (`@ergots/gossip`) was considered and rejected — browsers cannot peer (no inbound, no raw TCP) and existing node REST endpoints cover what's needed. See [`docs/specs/2026-05-13-no-gossip-decision.md`](docs/specs/2026-05-13-no-gossip-decision.md).
+## Conformance and SANTA
 
-## Scope and consensus caveats
+Consensus correctness is driven by [SANTA](https://github.com/mwaddip/santa) (Sigma-Anchored Node Test Apparatus), a cross-implementation conformance suite whose expected outputs are blessed directly by the Ergo JVM reference implementations (`sigma-state` 6.0.7 and `ergo-core` 6.0.8).
 
-These packages are **not yet a consensus-complete kernel**. They are an in-progress port with load-bearing TODOs called out below. Until each gap closes, combine with sigma-rust or a JVM node for any binding consensus decision.
+- `ergots` ships its own SANTA runner in [`santa/`](./santa/README.md) (graded on the [live scoreboard](https://mwaddip.github.io/santa/) as `dasher`).
+- The runner covers five tiers (`eval`, `wire`, `transaction`, `authds`, and `nipopow`) up to protocol version `v6`, including exact execution cost checks.
+- Every pull request grades GitHub's test merge commit and its first parent against SANTA `main` in CI, posts a per-file summary comment on the PR, and writes entry-level details to the job summary.
+- Where Rust and JVM references disagree, the JVM reference is authoritative and the rule is documented in [`facts/`](./facts/).
 
-- **`@ergots/nipopow`'s `verifyProof` is a structural + Autolykos-v2 verifier.** It validates proof framing, parent linkage, strictly-increasing heights, each version ≥ 2 header's Autolykos v2 solution under that header's **self-declared** `nBits`, and — since 0.4.0 — continuous-mode difficulty-header **membership** (the JVM's `hasValidDifficultyHeaders`: the headers needed to recompute post-suffix difficulty must be present in the proof). It does NOT recompute difficulty (`nBits` is not validated against the network's difficulty-adjustment rule — the included headers make that possible for a client, but the arithmetic is a future unit), does NOT validate `header.version` against the network's hard-fork schedule, and does NOT anchor the proof to a trusted checkpoint. Full consensus header validation is planned for a future release.
+## Scope
 
-- **`@ergots/ergoscript`'s `evaluate` is a partial interpreter.** It covers every implementable expression form and an extensive method surface spanning both the v5 language and the v6 (ErgoTree V3) additions; the few opcodes the reference implementation reserves but never executes are rejected at parse. Treat each evaluator success as "the inputs are structurally valid and the implemented operations passed."
+Each package targets browser-clean verification and parsing of Ergo protocol structures:
 
-- **`@ergots/ergoscript`'s `verifySignature` is the sigma-protocol verifier** — the full `SigmaBoolean` surface (Schnorr and Diffie-Hellman leaves plus AND / OR / threshold conjectures), built on `@noble/curves` and an internal GF(2^192) module.
+- **`@ergots/nipopow`** validates proof framing, parent and interlink connections, increasing heights, Autolykos v2 PoW against each header's declared `nBits`, and continuous-mode difficulty-header presence. Callers apply network difficulty-retarget rules, hard-fork version schedules, and trusted checkpoints externally.
+- **`@ergots/ergoscript`** parses, serializes, evaluates, and cost-accounts ErgoTree scripts (v5 and v6), and verifies Schnorr and Diffie-Hellman sigma-protocol proofs. It does not compile `.es` source code or generate sigma proofs.
+- **`@ergots/transaction`** parses and serializes transactions and block-transactions sections and runs stateless and stateful transaction validation, including storage rent and block-cost accounting. Transaction building, UTXO selection, and signing are out of scope.
+- **No P2P gossip package.** Browsers cannot accept inbound TCP connections, so network interaction uses Ergo node REST endpoints instead.
 
-- **Execution costs are validated against the full mainnet chain.** The evaluator has been walked from genesis to the chain tip, comparing every transaction input's execution cost against the `sigma-rust` reference, with zero unresolved divergences. Separately, it passes a conformance suite blessed by the JVM `sigma-state` reference (v5 language semantics), also with zero divergences. Blocks mined after that walk have not been re-validated.
-
-See each package's `API.md` and the `facts/*.md` files for load-bearing scope details before relying on a result.
+See each package's `README.md`, `API.md` (where present), and the interface contracts under [`facts/`](./facts/) (including [`facts/scorex.md`](./facts/scorex.md), the full API reference for `@ergots/scorex`) for exact signatures, preconditions, and error codes.
 
 ## Layout
 
-```
+```text
 ergots/
 ├── packages/
 │   ├── scorex/               @ergots/scorex
-│   ├── nipopow/              @ergots/nipopow
 │   ├── avltree/              @ergots/avltree
+│   ├── nipopow/              @ergots/nipopow
 │   ├── ergoscript/           @ergots/ergoscript
 │   └── transaction/          @ergots/transaction
-├── santa/                    SANTA conformance runner (not published): `santa/grade` grades a checkout, see santa/README.md
-├── fixture-gen/              Rust crate — generated the original fixture corpus (now frozen)
-├── tools/                    Dev-only harnesses (not published, may use WASM as a cost oracle)
-│   ├── mainnet-validate/     Full-chain walker: validates evaluator costs vs the reference
-│   └── nipopow-capture/      Live-node proof capture + byte-identity acceptance walks
-├── facts/                    Interface contracts (load-bearing across packages)
-│   ├── scorex.md
-│   ├── nipopow.md
-│   ├── avltree.md
-│   ├── ergoscript.md         (meta hub)
-│   ├── ergoscript-wire.md
-│   ├── ergoscript-eval.md
-│   ├── ergoscript-sigma.md
-│   └── transaction.md
-└── docs/
-    └── specs/                Design specs (the *why* and *how-we-chose*)
+├── santa/                    @ergots/santa-runner (private SANTA conformance runner)
+├── facts/                    Per-package interface contracts
+├── fixture-gen/              Rust fixture generator for committed unit fixtures
+└── tools/
+    ├── mainnet-validate/     Live-chain REST validation harness
+    └── nipopow-capture/      Mainnet NiPoPoW header and proof capture scripts
 ```
 
-## Project identity / non-goals
+## Development
 
-The pure-TypeScript stance is the project identity, not a default. Substituting WASM bindings (`ergo-lib-wasm-*`, `sigma-rust-wasm`, or any transitive WASM dependency) defeats the reason these packages exist — a browser-first verification path that does not require a binary blob to anchor trust. Audit any new dependency for transitive WASM before adding.
-
-- **No `Buffer`** anywhere in `packages/*/src/`. `Uint8Array` only.
-- **No `process`, `fs`, `path`, `os`, `node:*`** outside test files.
-- **No `node:crypto` / `globalThis.crypto.subtle`.** Hashing comes from `@noble/hashes@2.5.0` only; secp256k1 from `@noble/curves@2.5.0`.
-- **ESM only.** No CJS exports.
-- **No top-level await** in published code.
-- **No WASM** direct or transitive.
-
-## Validation strategy
-
-The original fixture corpus was generated by the Rust `fixture-gen` crate at the repo root (from `ergo-nipopow`, `ergotree-interpreter`'s evaluator oracle, and `ergo_avltree_rust` directly); its committed fixtures remain canonical, but the crate itself is **frozen** (2026-06) — its pinned sigma-rust branch has drifted and it is not expected to build cleanly anymore. Newer surfaces are validated against JVM-generated vectors — the `sigma-state` conformance corpus under `packages/ergoscript/test/conformance/`, and the prover / epoch-math / continuous-mode vectors under `packages/nipopow/test/fixtures/jvm_*/` — and against live-mainnet acceptance runs (`tools/`). TS tests assert byte-equality (or value-equality + cost-integer-equality for evaluator fixtures) at every layer.
-
-Mutation testing (single-byte flips at every offset) targets ≥ 90% kill rate per fixture for the wire-format and AVL+ surfaces. The evaluator's per-operation cost charges and return values are tested against reference oracle outputs.
-
-## Quick start
+Requires Node.js >= 20.19.0 for runtime execution (`^20.19.0`, `^22.13.0`, or `>= 24.0.0` for `jsdom` browser tests).
 
 ```bash
 npm install
-npm run build               # build all workspaces in dep order (cross-workspace types resolve to dist)
-npm test                    # vitest across all packages (node + jsdom)
-npm run typecheck           # per-package tsc --noEmit; must be clean
+npm run build
+npm run typecheck
+npm test
 ```
 
-(Fixtures are committed; there is nothing to regenerate for a normal build/test cycle. `fixture-gen/` is frozen — see Validation strategy.)
+Run cross-runtime browser tests (`jsdom`) for any package:
+
+```bash
+npm run test:browser -w @ergots/scorex
+npm run test:browser -w @ergots/avltree
+npm run test:browser -w @ergots/nipopow
+npm run test:browser -w @ergots/ergoscript
+npm run test:browser -w @ergots/transaction
+```
+
+Grade a local checkout against SANTA (Linux, requires `git`, `mise`, and `jq`):
+
+```bash
+santa/grade
+```
 
 ## License
 

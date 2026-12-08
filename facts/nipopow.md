@@ -1,6 +1,6 @@
 # `@ergots/nipopow` interface contract
 
-This package implements binary NiPoPoW proof parsing, serialization, verification, comparison and construction. It also exposes a P2P message-body codec. The code targets browsers with native ESM and Node.js 20 or later. Byte fields use `Uint8Array`. Header types come from [`@ergots/scorex`](./scorex.md).
+This package implements binary NiPoPoW proof parsing, serialization, verification, comparison and construction. It also exposes a P2P message-body codec. The code targets browsers with native ESM and Node.js >= 20.19.0. Byte fields use `Uint8Array`. Header types come from [`@ergots/scorex`](./scorex.md).
 
 The references below are pinned to Ergo node v6.0.8 (`c1a69f65df2228ce26b7d1c2360b472ef79fc55c`) and sigma-state v6.0.7 (`baa6103112a9d600d061497245fc04aeb2191aba`). The [API reference](../packages/nipopow/API.md) lists the public signatures and error codes.
 
@@ -102,4 +102,4 @@ The primary entry point exports `ProofParseError` and `ProofVerificationError`. 
 
 The package fixtures cover canonical binary round-trips, mainnet interlinks and PoW, a JVM difficulty-height truth table, and continuous proof membership checks. SANTA `889e518` contributes two JVM-generated chains for interlink updates and non-continuous proof construction. The capture tool records JVM JSON index digests verbatim and writes the binary zero sentinel for empty sibling digests (`PoPowHeader.scala:81-118`). The package's public proof codec consumes binary proofs.
 
-The 2026-08-19 capture against an Ergo v6.0.4 mainnet node at height 1,854,246 records exact continuous-proof bytes for `(m, k) = (6, 6)` and `(2, 10)`, with PoW verification passing on both responses. The comparison tool is `tools/nipopow-capture/live-walk.mjs --expect-full-identity`.
+The capture against an Ergo v6.0.4 mainnet node at height 1,854,246 records exact continuous-proof bytes for `(m, k) = (6, 6)` and `(2, 10)`, with PoW verification passing on both responses. The comparison tool is `tools/nipopow-capture/live-walk.mjs --expect-full-identity`.
