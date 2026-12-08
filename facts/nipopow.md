@@ -1,6 +1,6 @@
 # `@ergots/nipopow` interface contract
 
-This package implements binary NiPoPoW proof parsing, serialization, verification, comparison and construction. It also exposes a P2P message-body codec. The code targets browsers with native ESM and Node.js 20 or later. Byte fields use `Uint8Array`. Header types come from [`@ergots/scorex`](./scorex.md).
+This package implements binary NiPoPoW proof parsing, serialization, verification, comparison and construction. It also exposes a P2P message-body codec. The code targets browsers with native ESM and Node.js >= 20.19.0. Byte fields use `Uint8Array`. Header types come from [`@ergots/scorex`](./scorex.md).
 
 The references below are pinned to Ergo node v6.0.8 (`c1a69f65df2228ce26b7d1c2360b472ef79fc55c`) and sigma-state v6.0.7 (`baa6103112a9d600d061497245fc04aeb2191aba`). The [API reference](../packages/nipopow/API.md) lists the public signatures and error codes.
 

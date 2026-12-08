@@ -43,7 +43,7 @@ function inspectTransaction(txBytes: Uint8Array, headerId: Uint8Array, blockVers
 - `signingMessage(tx)` and `transactionId(tx)`: computes the proof-stripped signing pre-image and its 32-byte `blake2b256` transaction ID.
 - `parseBlockTransactions(bytes)` and `serializeBlockTransactions(section)`: parses and serializes a block's transactions section under `blockVersionContext(blockVersion, headerId)`.
 - `blockVersionContext(blockVersion, headerId?)` and `unconfirmedVersionContext(blockVersion)`: constructs the JVM `VersionContext` pair for block-section parsing and peer/mempool parsing respectively.
-- `parseContextExtension(r, treeVersion, valDefTypes)`: reads a single `ContextExtension` from a shared `ByteReader` using the caller's scope-wide `ValDef` type map.
+- `parseContextExtension(r, treeVersion, valDefTypes)`: reads a single `ContextExtension` from a shared `ByteReader` using the caller's scope-wide `ValDef` type map, decoding each entry with `parseEvaluatedValue` and checking rule 1019 with `violatesEvaluatedValueCheckV6Type`.
 
 ### Validation
 

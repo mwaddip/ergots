@@ -77,7 +77,7 @@ if (!isUnparsedTree(tree)) {
 
 `evaluate` and `evaluateWith` return an `SValue` discriminated union keyed on `.kind`. `evaluate` allocates a private context internally; pass an explicit context to `evaluateWith` (or `reduceWith`) to inspect raw JIT execution cost on `ctx.jitCost`.
 
-`reduceWith` implements the JVM spend-reduction path (`Interpreter.fullReduction`). For trees without `DeserializeContext` or `DeserializeRegister`, it applies the constant `SigmaProp` fast path (50 JIT cost) or evaluates the body directly (`@ergots/transaction`'s `validateStateful` checks that the result is a `SigmaProp`). For trees containing `DeserializeContext` or `DeserializeRegister`, it charges tree-byte and decode costs, substitutes the deserialized scripts, wraps a `Boolean` root in `BoolToSigmaProp`, evaluates the body, and requires a `SigmaProp` result.
+`reduceWith` implements the JVM spend-reduction path (`Interpreter.fullReduction`). For trees without `DeserializeContext` or `DeserializeRegister`, it applies the constant `SigmaProp` fast path (50 JIT cost) or evaluates the body directly (`@ergots/transaction`'s `validateStateful` checks that the result is a `SigmaProp`). For trees containing `DeserializeContext` or `DeserializeRegister`, it checks the tree-byte charge against `ctx.jitCostLimit` at every activation (adding it to `ctx.jitCost` from activated version 3), adds each completed decode's byte charge, substitutes the deserialized scripts, wraps a `Boolean` root in `BoolToSigmaProp`, evaluates the body, and requires a `SigmaProp` result.
 
 ### Verify sigma-protocol proofs
 
@@ -87,7 +87,7 @@ import { verifySignature } from '@ergots/ergoscript';
 const valid: boolean = verifySignature(sigmaBoolean, message, signature);
 ```
 
-`verifySignature` verifies Schnorr and Diffie-Hellman sigma proofs across all six `SigmaBoolean` variants (`TrivialProp`, `ProveDlog`, `ProveDhTuple`, `Cand`, `Cor`, and `Cthreshold` with GF(2^192) threshold interpolation). Malformed proof bytes and invalid `Cthreshold` shapes throw `VerifyError` (`estimateCryptoCost` also throws `VerifyError('invalid-sigma-tree')` for invalid `Cthreshold` shapes); an invalid secp256k1 point in a caller-built `SigmaBoolean` propagates `@noble/curves`' `Error`.
+`verifySignature` verifies Schnorr and Diffie-Hellman sigma proofs across all six `SigmaBoolean` variants (`TrivialProp`, `ProveDlog`, `ProveDhTuple`, `Cand`, `Cor`, and `Cthreshold` with GF(2^192) threshold interpolation). Empty non-trivial proofs, truncated challenge reads, nested `TrivialProp` leaves, and invalid `Cthreshold` shapes throw `VerifyError` (`estimateCryptoCost` also throws `VerifyError('invalid-sigma-tree')` for invalid `Cthreshold` shapes); short scalar and `Cthreshold` coefficient reads follow JVM `SigSerializer` (left-padded or truncated to whole 24-byte coefficients) and continue verification. An invalid secp256k1 point in a caller-built `SigmaBoolean` propagates `@noble/curves`' `Error`.
 
 ## Capabilities
 

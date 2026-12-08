@@ -76,7 +76,7 @@ Important command notes:
 
 ## Browser-first hard rules
 
-All published code under `packages/*/src/` must run unchanged in evergreen browsers and Node.js >= 20 (ESM, ES2022):
+All published code under `packages/*/src/` must run unchanged in evergreen browsers and Node.js >= 20.19.0 (ESM, ES2022):
 
 - **No `Buffer`** anywhere in `packages/*/src/`. Use `Uint8Array`.
 - **No `process`, `fs`, `path`, `os`, or `node:*` imports** outside test files.

@@ -2,7 +2,7 @@
 
 Pure-TypeScript Ergo transaction wire codec and validator: parse, serialize, signing message, transaction id, plus stateless and stateful transaction validation. See `facts/transaction.md` in the repo root for the load-bearing interface contract.
 
-All exports are ESM. The package targets Node ≥ 20 and evergreen browsers; no `Buffer`, `node:crypto`, WASM, or other Node built-ins.
+All exports are ESM. The package targets Node.js >= 20.19.0 and evergreen browsers; no `Buffer`, `node:crypto`, WASM, or other Node built-ins.
 
 ---
 
@@ -244,7 +244,7 @@ Stateless (transaction-alone) checks. Mirrors JVM `ErgoTransaction.validateState
 4. `data-inputs-too-many` - `dataInputs.length > 32767` (rule 103).
 5. `outputs-too-many` - `outputCandidates.length > 32767` (rule 104).
 6. `output-value-negative` - an output has `value < 0n` (rule 105; sets `location.outputIndex`).
-7. `output-sum-overflow` - an output's value or the cumulative output value sum exceeds `i64::MAX` (`2^63 - 1`, rule 106; sets `location.outputIndex` on single-output overflow).
+7. `output-sum-overflow` - an output's value or the cumulative output value sum exceeds `i64::MAX` (`2^63 - 1`, rule 106; sets `location.outputIndex` to the overflowing output).
 8. `duplicate-input` - two inputs share the same `boxId` (rule 107; sets `location.inputIndex`).
 
 **Returns:** `undefined` on success.

@@ -2,7 +2,7 @@
 
 Public surface for the AVL+ authenticated dictionary verifier. The verification semantics this implements come from `ergo_avltree_rust` (pin `568e7c3`); see `facts/avltree.md` in the repo root for the load-bearing interface contract.
 
-All exports are ESM. The package targets Node ≥ 20 and evergreen browsers; no `Buffer`, `node:crypto`, WASM, or other Node built-ins.
+All exports are ESM. The package targets Node.js >= 20.19.0 and evergreen browsers; no `Buffer`, `node:crypto`, WASM, or other Node built-ins.
 
 ---
 
@@ -79,9 +79,9 @@ Reconstructs the tree from `proof`, replays each operation in `operations` order
 - `config` — verifier configuration matching the on-chain tree parameters. See `AvlTreeConfig` below.
 - `operations` — ordered list of operations to replay. May be empty (returns a result with `results: []` and `newDigest === startingDigest` if the proof is valid).
 
-**Returns:** `VerifyAvlBatchResult | null`. Returns `null` on any verification failure: malformed proof, digest mismatch, or operation precondition violation. Returns a `VerifyAvlBatchResult` on success.
+**Returns:** `VerifyAvlBatchResult | null`. Returns `null` on any verification failure: malformed proof, digest mismatch, an out-of-bounds sentinel key (all-`0x00` or all-`0xFF` of length `config.keyLength`), or an operation precondition violation. Returns a `VerifyAvlBatchResult` on success.
 
-**Throws:** `AvlVerifyError` (8 codes) on programmer-error input - invalid config, wrong digest length, key/value length mismatch, or an out-of-bounds operation key. These are bugs in calling code, not proof-data failures. This function's own shape-validation wrapper throws 7 of the 8 codes; the 8th, `operation-key-out-of-bounds`, is thrown only by `BatchAVLProver.performOneOperation` - see "Error handling" below for the full code list.
+**Throws:** `AvlVerifyError` on programmer-error input (7 of the 8 codes: invalid config key length, value length, or max-ops bounds; wrong starting digest length; key or value length mismatch; or `UpdateLongBy.delta` outside signed i64). These are bugs in calling code, not proof-data failures; the 8th code, `operation-key-out-of-bounds`, is thrown only by `BatchAVLProver.performOneOperation` (see "Error handling" below for the full code list).
 
 **Example:**
 

@@ -8,7 +8,7 @@ Public surface for the ErgoTree wire codec, evaluator, and sigma-protocol verifi
 |---|---|
 | `@ergots/ergoscript` | Parse and serialize ErgoTree, convert addresses, evaluate/reduce scripts, verify sigma proofs |
 
-All exports are ESM. The package targets Node >= 20 and evergreen browsers, with no `Buffer`, `node:crypto`, other Node built-ins, or WASM.
+All exports are ESM. The package targets Node.js >= 20.19.0 and evergreen browsers, with no `Buffer`, `node:crypto`, other Node built-ins, or WASM.
 
 ## Scope
 
@@ -796,7 +796,7 @@ function verifySignature(
 ): boolean;
 ```
 
-Verify a Schnorr/DH-tuple sigma-protocol proof against `message` and the proposition described by `sigmaBoolean`. Returns `true` on success, `false` on a valid rejection (invalid signature). Throws `VerifyError` on malformed proof bytes or unsupported proof structure.
+Verify a Schnorr/DH-tuple sigma-protocol proof against `message` and the proposition described by `sigmaBoolean`. Returns `true` on success and `false` on a valid rejection (invalid signature). Throws `VerifyError` on empty non-trivial proofs, truncated challenge reads, nested `TrivialProp` leaves, or invalid `Cthreshold` shapes; short scalar and `Cthreshold` coefficient reads follow JVM `SigSerializer` and continue verification.
 
 - **Covers:** `TrivialProp` (true/false direct), `ProveDlog` (Schnorr), `ProveDhTuple`, and compound `Cand`/`Cor`/`Cthreshold` conjecture walk via Fiat-Shamir challenge distribution. Conjecture child counts narrow to a 16-bit big-endian signed short in Fiat-Shamir bytes (`UnprovenTree.scala:279-280`), and `Cthreshold` coefficient reads accept short buffers using `Math.floor(read.length / 24)` whole coefficients (`SigSerializer.scala:156-163,247-253`, `GF2_192_Poly.scala:50-58`, sigma-state 6.0.7).
 - **Throws:** `VerifyError` with one of its 9 declared codes, 4 of which the verifier throws (`'empty-signature'`, `'truncated-signature'`, `'cthreshold-polynomial-bytes-mismatch'`, `'invalid-sigma-tree'`) - see `facts/ergoscript-sigma.md` for the full taxonomy (`estimateCryptoCost` also throws `'invalid-sigma-tree'` for invalid `Cthreshold` shapes). A leaf point that fails decompression in a hand-built `SigmaBoolean` throws `@noble/curves`' plain `Error`.

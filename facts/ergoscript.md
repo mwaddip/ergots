@@ -28,7 +28,7 @@ The wire format and v5 language semantics are validated byte-for-byte and value-
 
 ### Browser-compat
 
-Runtime support: Node ≥ 20, evergreen browsers with native ESM. Specifically:
+Runtime support: Node.js >= 20.19.0, evergreen browsers with native ESM. Specifically:
 
 - All Uint8Arrays. Never `Buffer`. (`Buffer.from(...)` does not exist in browsers.)
 - `globalThis.crypto` is not used. Hashing comes from `@noble/hashes` only; secp256k1 curve operations come from `@noble/curves`. Both are browser-clean ESM packages.
