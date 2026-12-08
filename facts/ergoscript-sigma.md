@@ -97,11 +97,11 @@ It is consumed by `verifySignature` (this slice) and by the eval-side `SigmaProp
 
 ## `VerifyError` taxonomy (9 codes)
 
-`VerifyError` is distinct from `EvalError`: it is thrown by `verifySignature` only, not by the recursive evaluator. The two surfaces don't interact — a caller composing `evaluateWith` or `reduceWith` with `verifySignature` may encounter both, but they carry separate `code` namespaces. Of the 9 declared codes, 4 are thrown by the current verifier and 5 are reserved — declared in `VerifyErrorCode` for ABI stability and future strict-check passes, never thrown today.
+`VerifyError` is distinct from `EvalError`: it is thrown by `verifySignature` and `estimateCryptoCost`, not by the recursive evaluator. The two surfaces do not interact: a caller composing `evaluateWith` or `reduceWith` with `verifySignature` may encounter both, and they carry separate `code` namespaces. Of the 9 declared codes, 4 are thrown and 5 are reserved in `VerifyErrorCode` for ABI stability and not thrown.
 
 ### Leaf and signature-read codes
 
-- **`'empty-signature'`** - `signature.length === 0`. Sigma-rust returns `Ok(false)` for an empty proof via the `[] => false` arm in `verify_signature` (`verifier.rs:99-100`); ergots throws so callers can distinguish an empty proof from a cryptographically invalid one (deliberate divergence from sigma-rust).
+- **`'empty-signature'`** - `signature.length === 0` for a non-`TrivialProp` root (a root `TrivialProp` returns its boolean before reading `signature`). Sigma-rust returns `Ok(false)` for an empty proof via the `[] => false` arm in `verify_signature` (`verifier.rs:99-100`); ergots throws so callers can distinguish an empty proof from a cryptographically invalid one (deliberate divergence from sigma-rust).
 
 - **`'truncated-signature'`** - the signature ran out of bytes during a challenge read in the tree-walk (`ProofBytesReader.readChallenge` underrun at the root or a non-last `Cor` child, where the JVM always rejects via root-length mismatch or `Helpers.xorU` bounds failure), or a `TrivialProp` leaf appeared inside a conjecture. **Scalar reads and `Cthreshold` coefficient reads are lenient:** `ProofBytesReader.readScalarBytes` left-pads up to 32 available bytes with zeros, and `ProofBytesReader.readBytesUpTo` consumes up to `(n-k)*24` available bytes so `Gf2_192Poly` uses `Math.floor(read.length / 24)` whole coefficients (`SigSerializer.scala:156-163,247-253`, `GF2_192_Poly.scala:50-58`). Short coefficient or scalar reads therefore continue verification and return `true` or `false` by the Fiat-Shamir root challenge match, unless a later `Cor` child challenge read underruns (throws `'truncated-signature'`) or an empty / oversized (`> 100,000` children) conjecture returns `false`.
 
@@ -113,15 +113,15 @@ It is consumed by `verifySignature` (this slice) and by the eval-side `SigmaProp
 
 - **`'conjecture-not-implemented'`** - **reserved; not thrown.** Kept in `VerifyErrorCode` for ABI stability; the verifier handles all conjecture variants (`Cand`, `Cor`, `Cthreshold`).
 
-- **`'cthreshold-polynomial-bytes-mismatch'`** — thrown on the defensive `k > n` check inside the Cthreshold verifier walk (internal guard); reserved for future strict structural-validation passes. Rarely reached in practice (`parseSigmaBoolean` already rejects `k > items.length` at parse time per `'cthreshold-k-out-of-range'` — see [`facts/ergoscript-wire.md`](./ergoscript-wire.md) `SigmaBooleanParseError` codes).
+- **`'cthreshold-polynomial-bytes-mismatch'`** - thrown by `verifySignature` on a hand-constructed `Cthreshold` whose tree shape violates `k <= items.length <= 255` (`k > items.length` or `items.length > 255`; `parseSigmaBoolean` rejects both at parse time via `'cthreshold-k-out-of-range'` or `'arity-out-of-range'` - see [`facts/ergoscript-wire.md`](./ergoscript-wire.md) `SigmaBooleanParseError` codes).
 
-- **`'cor-derived-challenge-mismatch'`** — **reserved; not thrown.** Declared for a future pass that explicitly validates the XOR-derived last child's challenge recomputes against the Fiat-Shamir hash.
+- **`'cor-derived-challenge-mismatch'`** - **reserved; not thrown.** Kept in `VerifyErrorCode` for ABI stability (the verifier computes the last child's challenge via XOR rather than reading it from the proof).
 
-- **`'cthreshold-derived-challenge-mismatch'`** — **reserved; not thrown.** Declared for a future pass that explicitly validates polynomial-derived child challenges against the Fiat-Shamir hash at each leaf.
+- **`'cthreshold-derived-challenge-mismatch'`** - **reserved; not thrown.** Kept in `VerifyErrorCode` for ABI stability (the verifier derives child challenges by polynomial evaluation rather than reading them from the proof).
 
 ### Structural-validation code
 
-- **`'invalid-sigma-tree'`** — thrown when `verifySignature` is invoked on a hand-constructed `Cthreshold` whose `k` is negative or not an integer (wire-parsed `Cthreshold` nodes always have integer `k >= 0`). Empty `Cand([])` and `Cthreshold(0, ...)` (including `Cthreshold(0, [])`) verify normally to match the JVM (`SigSerializer.scala:210-263`, `GF2_192_Poly.scala:50-57`), and empty `Cor([])` (top-level or nested) returns `false` without throwing, matching JVM `Interpreter.verifySignature` (`Interpreter.scala:462-484`). The wire parser still rejects `k > items.length` and `items.length > 255` at parse (`SigmaBoolean.scala:223`), and `verifySignature` throws `'cthreshold-polynomial-bytes-mismatch'` if a hand-built `Cthreshold` violates `k > items.length` or `items.length > 255`.
+- **`'invalid-sigma-tree'`** - thrown by `verifySignature` on a hand-constructed `Cthreshold` whose `k` is negative or not an integer (wire-parsed `Cthreshold` nodes always have integer `k >= 0`), and by `estimateCryptoCost` on an invalid `Cthreshold` (`!Number.isInteger(k) || k < 0 || k > items.length || items.length > 255`) or an unknown `SigmaBoolean` tag. Empty `Cand([])` and `Cthreshold(0, ...)` (including `Cthreshold(0, [])`) verify normally to match the JVM (`SigSerializer.scala:210-263`, `GF2_192_Poly.scala:50-57`), and empty `Cor([])` (top-level or nested) returns `false` without throwing, matching JVM `Interpreter.verifySignature` (`Interpreter.scala:462-484`). The wire parser still rejects `k > items.length` and `items.length > 255` at parse (`SigmaBoolean.scala:223`), and `verifySignature` throws `'cthreshold-polynomial-bytes-mismatch'` if a hand-built `Cthreshold` violates `k > items.length` or `items.length > 255`.
 
 ## Internal helpers (not part of the public contract)
 

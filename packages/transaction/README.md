@@ -1,6 +1,6 @@
 # @ergots/transaction
 
-Pure-TypeScript Ergo transaction and block-transactions wire codec and validator. Runs in evergreen browsers and Node.js 20+ with no WASM and no `Buffer`. ESM only.
+Pure-TypeScript Ergo transaction and block-transactions wire codec and validator. Runs in evergreen browsers and Node.js >= 20.19.0 with no WASM and no `Buffer`. ESM only.
 
 Part of [`ergots`](https://github.com/mwaddip/ergots), validated against the JVM `ergo-core` and `sigma-state` references through [SANTA](https://github.com/mwaddip/santa).
 
@@ -20,18 +20,18 @@ import {
   blockVersionContext,
 } from '@ergots/transaction';
 
-const blockVersion = 4;
-const headerId: Uint8Array = /* 32-byte block header ID */;
+function inspectTransaction(txBytes: Uint8Array, headerId: Uint8Array, blockVersion = 4) {
+  // Parse under the block's VersionContext (matching JVM BlockTransactions).
+  const tx = parseTransaction(txBytes, blockVersionContext(blockVersion, headerId));
 
-// Parse under the block's VersionContext (matching JVM BlockTransactions).
-const tx = parseTransaction(txBytes, blockVersionContext(blockVersion, headerId));
+  // Derive the 32-byte transaction ID.
+  const idBytes = transactionId(tx);
+  const idHex = Array.from(idBytes, b => b.toString(16).padStart(2, '0')).join('');
 
-// Derive the 32-byte transaction ID.
-const idBytes = transactionId(tx);
-const idHex = Array.from(idBytes, b => b.toString(16).padStart(2, '0')).join('');
-
-// Re-serialize to canonical wire bytes.
-const encoded = serializeTransaction(tx);
+  // Re-serialize to canonical wire bytes.
+  const encoded = serializeTransaction(tx);
+  return { tx, idHex, encoded };
+}
 ```
 
 ## Capabilities
@@ -47,7 +47,7 @@ const encoded = serializeTransaction(tx);
 
 ### Validation
 
-- `validateStateless(tx)`: checks transaction well-formedness, asset and value structure, and count bounds without external state.
+- `validateStateless(tx)`: checks transaction count bounds, input box-ID uniqueness, non-negative output values, and signed 64-bit output value sum without external state (token checks run in stateful validation).
 - `validateStateful(tx, deps)`: validates a transaction against its input boxes, data-input boxes, and block state context:
   - Enforces input box provisioning, ERG and token conservation, output rules (including output box serializability at tree version 1), storage rent, and the JVM cumulative block-cost model.
   - Requires `stateContext.parameters.blockVersion` (the voted block version), accepts optional prior `accumulatedCost` (default `0`), and returns the cumulative block cost (`accumulatedCost + txCost`).
@@ -57,13 +57,13 @@ const encoded = serializeTransaction(tx);
 
 ### Errors
 
-- **`TxParseError`** codes: `'token-table-index-out-of-range'`, `'count-out-of-range'`, `'extension-id-out-of-range'`, `'extension-v6-type'`, `'output-tree-not-reencodable'`.
+- **`TxParseError`** codes: `'token-table-index-out-of-range'`, `'count-out-of-range'`, `'extension-id-out-of-range'`, `'extension-unsupported-expr'`, `'extension-v6-type'`, `'output-tree-not-reencodable'`.
 - **`TxValidationError`**: structured validation failure with `.code` and optional input/output location (documented in [`API.md`](./API.md)).
 - Trees above the activated version propagate `ErgoTreeParseError('tree-version-above-activated')` from `@ergots/ergoscript`; invalid `VersionContext` pairs throw `RangeError`.
 
 ## Browser compatibility
 
-Runs unchanged in evergreen browsers and Node.js >= 20. Pure and synchronous: no `Buffer`, no `node:*` imports, and no WASM.
+Runs unchanged in evergreen browsers and Node.js >= 20.19.0. Pure and synchronous: no `Buffer`, no `node:*` imports, and no WASM.
 
 ## Out of scope
 

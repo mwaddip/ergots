@@ -1,6 +1,6 @@
 # @ergots/avltree
 
-Pure-TypeScript AVL+ authenticated dictionary verifier and prover. Runs in evergreen browsers and Node.js 20+ with no WASM and no `Buffer`. ESM only.
+Pure-TypeScript AVL+ authenticated dictionary verifier and prover. Runs in evergreen browsers and Node.js >= 20.19.0 with no WASM and no `Buffer`. ESM only.
 
 - **Verifier:** `verifyAvlBatch`, `verifyAvlBatchPartial`, `verifyAvlLookup`, and `BatchAVLVerifier` reconstruct the authenticated tree from a starting 33-byte digest and serialized AD proof, check leaf hashes, and return the resulting 33-byte digest and old values (or `null` / failure reason on invalid proofs).
 - **Prover:** `BatchAVLProver` applies authenticated operations in memory and produces serialized AD proofs byte-identical to `ergo_avltree_rust` and the JVM `scrypto` reference. `PersistentBatchAVLProver` wraps the prover with versioned storage and rollback via the `VersionedAVLStorage` interface.
@@ -16,20 +16,25 @@ npm install @ergots/avltree
 ### Batch verification
 
 ```ts
-import { verifyAvlBatch, type AvlTreeConfig } from '@ergots/avltree';
+import { BatchAVLProver, verifyAvlBatch, type AvlTreeConfig } from '@ergots/avltree';
 
 const config: AvlTreeConfig = { keyLength: 32, valueLengthOpt: null };
-const startingDigest = new Uint8Array(33); // 32-byte root label + 1-byte height
-const proof = new Uint8Array([/* serialized AD proof */]);
+const key = new Uint8Array(32).fill(0x42); // valid keys lie strictly between all-0x00 and all-0xFF
+const ops = [
+  { tag: 'Lookup' as const, key },
+  { tag: 'Insert' as const, key, value: new Uint8Array([0x01, 0x02, 0x03]) },
+];
 
-const result = verifyAvlBatch(startingDigest, proof, config, [
-  { tag: 'Lookup', key: new Uint8Array(32) },
-  { tag: 'Insert', key: new Uint8Array(32), value: new Uint8Array([0x01, 0x02, 0x03]) },
-]);
+const prover = new BatchAVLProver(config.keyLength, config.valueLengthOpt);
+const startingDigest = prover.digest(); // 33-byte starting digest (32-byte root label + 1-byte height)
+const batch = prover.generateProofForOperations(ops);
 
-if (result !== null) {
-  console.log(result.newDigest); // 33-byte Uint8Array
-  console.log(result.results);   // (Uint8Array | null)[]
+if (batch.success) {
+  const result = verifyAvlBatch(startingDigest, batch.proof, config, ops);
+  if (result !== null) {
+    console.log(result.newDigest); // 33-byte Uint8Array matching batch.digest
+    console.log(result.results);   // (Uint8Array | null)[]
+  }
 }
 ```
 
@@ -94,7 +99,7 @@ Downstream verifiers such as `@dagsocial/avltree` build neighbor-reporting looku
 
 ## Browser compatibility
 
-Runs unchanged in evergreen browsers and Node.js >= 20. Pure and synchronous: no `Buffer`, no `node:*` imports, no I/O, no clock, and no WASM.
+Runs unchanged in evergreen browsers and Node.js >= 20.19.0. Pure and synchronous: no `Buffer`, no `node:*` imports, no I/O, no clock, and no WASM.
 
 ## Out of scope
 

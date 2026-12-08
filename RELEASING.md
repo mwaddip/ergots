@@ -8,8 +8,8 @@ For each workspace being released (`@ergots/scorex`, `@ergots/avltree`, `@ergots
 
 1. **`packages/<pkg>/package.json`**: bump `version`.
 2. **`packages/ergoscript/src/index.ts`**: update the exported `VERSION` constant (when releasing `@ergots/ergoscript`).
-3. **`packages/<pkg>/API.md`**: update the `VERSION` row and any version references.
-4. **`facts/<pkg>.md`**: update versioned contract headers (`Ships in this contract` and `Public surface`) where present.
+3. **`packages/<pkg>/API.md`**: update the `VERSION` row and any version references where present (`@ergots/scorex` documents its API in `facts/scorex.md`).
+4. **`facts/<pkg>.md`**: update internal dependency version pins and version references where present.
 5. **Root `README.md` and `CLAUDE.md`**: update package version and test count entries.
 
 ## Cross-cutting checks
@@ -50,8 +50,8 @@ node --input-type=module -e "console.log(import.meta.resolve('@ergots/avltree'))
 
 Publish in DAG dependency order:
 
-1. **`@ergots/scorex`**: build, test, and publish first.
-2. **`@ergots/avltree` and `@ergots/nipopow`**: pin `@ergots/scorex` to the published version; build, test, and publish.
+1. **`@ergots/scorex`** and **`@ergots/avltree`**: independent leaves with no internal `@ergots/*` dependencies; build, test, and publish first.
+2. **`@ergots/nipopow`**: pin `@ergots/scorex` to the published version; build, test, and publish.
 3. **`@ergots/ergoscript`**: pin `@ergots/scorex` and `@ergots/avltree` to the published versions; build, test, and publish.
 4. **`@ergots/transaction`**: pin `@ergots/scorex` and `@ergots/ergoscript` to the published versions; build, test, and publish.
 

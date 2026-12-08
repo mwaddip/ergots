@@ -209,10 +209,9 @@ type ProverOperationResult =
 - **`new BatchAVLProver(keyLength, valueLengthOpt)`** — constructs an empty AVL+ tree holding one −inf sentinel leaf, whose `nextLeafKey` is the +inf key. `keyLength` must be > 0; `valueLengthOpt` is `null` for variable-length values or a positive integer for fixed-length.
 - **`performOneOperation(op)`** — applies a single operation (Insert, Update, Remove, etc.) to the in-memory tree, recording traversal directions for proof generation. Shape-invalid ops (±inf key, wrong key/value length, out-of-range delta) **throw** `AvlVerifyError`; engine-level op failure (e.g. Insert on an existing key) returns `{ success: false }`. On success, returns `{ success: true, value }` (`value` is the old value or `null` if the key was absent). An internal node without a key on the operation's descent throws a plain `Error`, in found mode too. The reference reads the key only in search mode (`batch_avl_prover.rs:441-444` @568e7c3). This is the same deliberate widening as `removedNodes()`' descent, reachable only through an invariant-violating `restoreRoot` tree.
 - **`generateProof()`** emits the packed proof for the successful operations recorded in the current proof cycle, then starts a fresh cycle. The proof contains the cycle-start tree in post-order, each unvisited subtree as its label, then the end-of-tree marker and the direction bytes (`BatchAVLProver.scala:250-320`, scrypto 3.1.1, used by SigmaState v6.0.7).
-- **`unauthenticatedLookup(key)`** — walks the tree without modifying it. Returns the value at `key`, or `null` if absent. Does not record directions or touch modified-nodes tracking.
+- **`unauthenticatedLookup(key)`** - walks the tree without modifying it. Returns the value at `key`, or `null` if absent. Does not record directions or touch modified-nodes tracking.
   - It writes no prover state (no directions, no visits, no proof-cycle effect) and reads only the root.
-  - It validates the key with `performOneOperation`'s three gates, in the same order and with the same codes. `unauthenticatedLookup` validates nothing and returns `null` instead.
-  - A label stub, or an internal node without a key, on its walk throws a plain `Error`. Either is an invariant violation, reachable only via `restoreRoot`.
+  - It performs no key validation and returns `null` on a leaf miss, a `LabelNode` stub, or an internal node without a key.
 - **No inherited `found`.**
   - Each operation starts its descent with the prover's `found` flag cleared. The reference clears it only inside `key_matches_leaf` (`batch_avl_prover.rs:486-493` @568e7c3).
   - Otherwise an operation that fails or throws after an equality step leaves the flag set, and the next operation descends all-left to the wrong leaf. The triggers are a label stub or a key-less internal node on its found-mode path, or a `RangeError` after the equality step.
@@ -223,7 +222,7 @@ type ProverOperationResult =
   - While the mark is set, `performOneOperation`, `generateProof()` and `removedNodes()` throw a plain `Error`: the proof cycle is indeterminate; call `restoreRoot()` or discard the prover.
   - `restoreRoot()` clears the mark.
   - The engine run assigns root and height only after computing the new height. `applyHeightDelta` can throw on an engine inconsistency, and an engine throw must never half-commit an operation.
-  - Root-only reads keep working, since the root is still the pre-operation state: `digest()`, both unauthenticated lookups, `generateProofForOperations` and the getters.
+  - Root-only reads keep working, since the root is still the pre-operation state: `digest()`, `unauthenticatedLookup`, `generateProofForOperations` and the getters.
 - **`digest()`** — returns the current 33-byte digest (32-byte root label + 1-byte height). `root`, `oldTopNode`, and `digest()`'s return type are all non-nullable: the constructor's direct assignment gives TypeScript definite-assignment proof for `root`, and no reachable code path un-sets either field afterward. Port-faithfulness: Rust's `digest()` returns `Option` because prover and verifier share one `AVLTree` struct; ergots has separate classes, so the prover-side tightening is behavior-faithful, not a divergence. The **verifier's** digest stays nullable (poisoning is real there).
 - **Precondition (throws, not part of the typed `AvlVerifyErrorCode` taxonomy):** if a type-unsafe caller forces `root` to `null` anyway (e.g. `prover.root = null as any`), `digest()` throws a named invariant error rather than leaking a bare `TypeError` out of the internal `label()` call.
 - **Precondition (throws `RangeError`):** the tree height is in `0..=255`, and
@@ -308,7 +307,7 @@ Interface for persistent tree storage. Consumers implement this for their storag
 
 ## Failure model overview
 
-The package enforces a strict two-tier failure model for verification outcomes. Separately, a plain `Error` is never a rejection: it signals, for example, an indeterminate instance, an invariant-violating tree, or an internal panic in `@noble/hashes`; see "Fail-stop after an engine throw" under `BatchAVLVerifier`, "Proof-cycle fail-stop" under `BatchAVLProver`, the invariant throws under `removedNodes()` and "Neighbor lookups", and invariant 3 below.
+The package enforces a strict two-tier failure model for verification outcomes. Separately, a plain `Error` is never a rejection: it signals, for example, an indeterminate instance, an invariant-violating tree, or an internal panic in `@noble/hashes`; see "Fail-stop after an engine throw" under `BatchAVLVerifier`, "Proof-cycle fail-stop" under `BatchAVLProver`, the invariant throws under `removedNodes()`, and invariant 3 below.
 
 **Tier 1 — `AvlVerifyError` thrown (8 codes; programmer errors only)**
 
@@ -327,7 +326,7 @@ export type AvlVerifyErrorCode =
   | 'operation-key-length-mismatch'      // op.key.length !== config.keyLength
   | 'operation-value-length-mismatch'    // op.value.length !== config.valueLengthOpt when fixed
   | 'operation-delta-out-of-range'       // UpdateLongBy.delta outside signed i64 range (verify.ts::validateOperationShape; same check at the prover boundary, batch-prover.ts::validateShape)
-  | 'operation-key-out-of-bounds'        // op key <= -inf sentinel (0x00×kl) or >= +inf sentinel (0xFF×kl) — thrown by BatchAVLProver's operations and neighbor lookups
+  | 'operation-key-out-of-bounds'        // op key <= -inf sentinel (0x00×kl) or >= +inf sentinel (0xFF×kl) - thrown by BatchAVLProver.performOneOperation
 ```
 
 The prover checks −inf, then +inf, then key length, in reference order
@@ -412,14 +411,14 @@ any node it touches, including an unvisited sibling that gets labeled.
 A caller may back a tree with nodes whose `left` and `right` are getters
 that materialize on first access, provided unvisited siblings carry a
 precomputed label (via `labelCache` or a `LabelNode` stub). All public
-lookups, neighbor lookups, inserts and removes produce byte-identical
+lookups, inserts and removes produce byte-identical
 proofs and digests to a fully loaded tree.
 
 Pinned by `test/lazy-node-access.test.ts`, which drives a 2 000-leaf tree
 backed by a Variant-A loader (65-byte keys, 40-byte values, lazy children,
-preset `labelCache`) through five workloads — one present-key Lookup, one
-absent-key Lookup, one neighbor Lookup, a 513-neighbor-lookup page, and an
-insert + remove pair — asserting proof + digest byte equality against a
+preset `labelCache`) through four workloads (one present-key Lookup, one
+absent-key Lookup, a 513-key-order Lookup scan, and an
+insert + remove pair), asserting proof + digest byte equality against a
 fully loaded reference prover for each, and bounding the single-key
 materialization at `height * 2 + 10` rows.
 

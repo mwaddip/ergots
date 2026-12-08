@@ -1,6 +1,6 @@
 # @ergots/nipopow
 
-Parse, verify, compare and build Ergo NiPoPoW proofs in TypeScript. The package runs in evergreen browsers and Node.js 20 or later and ships as ESM.
+Parse, verify, compare and build Ergo NiPoPoW proofs in TypeScript. The package runs in evergreen browsers and Node.js >= 20.19.0 and ships as ESM.
 
 ## Install
 

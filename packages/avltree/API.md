@@ -1,6 +1,6 @@
 # API — `@ergots/avltree`
 
-Public surface for the AVL+ authenticated dictionary verifier. The verification semantics this implements come from `ergo_avltree_rust` (pin `568e7c3`; see the rebase note in `facts/avltree.md` § Source mapping); see `facts/avltree.md` in the repo root for the load-bearing interface contract.
+Public surface for the AVL+ authenticated dictionary verifier. The verification semantics this implements come from `ergo_avltree_rust` (pin `568e7c3`); see `facts/avltree.md` in the repo root for the load-bearing interface contract.
 
 All exports are ESM. The package targets Node ≥ 20 and evergreen browsers; no `Buffer`, `node:crypto`, WASM, or other Node built-ins.
 
@@ -38,7 +38,7 @@ import {
   serializeNode,
   deserializeNode,
 
-  // Extension surface (0.7.0) — subclassing hooks for a downstream verifier
+  // Extension surface - subclassing hooks for a downstream verifier
   // of its own. Not Ergo consensus.
   VerifierCore,
   type AvlTreeOpsCallbacks,
@@ -81,7 +81,7 @@ Reconstructs the tree from `proof`, replays each operation in `operations` order
 
 **Returns:** `VerifyAvlBatchResult | null`. Returns `null` on any verification failure: malformed proof, digest mismatch, or operation precondition violation. Returns a `VerifyAvlBatchResult` on success.
 
-**Throws:** `AvlVerifyError` (8 codes) on programmer-error input — invalid config, wrong digest length, key/value length mismatch, or an out-of-bounds operation key. These are bugs in calling code, not proof-data failures. This function's own shape-validation wrapper throws 7 of the 8 codes; the 8th, `operation-key-out-of-bounds`, is thrown only by `BatchAVLProver`'s operations and neighbor lookups — see "Error handling" below for the full code list.
+**Throws:** `AvlVerifyError` (8 codes) on programmer-error input - invalid config, wrong digest length, key/value length mismatch, or an out-of-bounds operation key. These are bugs in calling code, not proof-data failures. This function's own shape-validation wrapper throws 7 of the 8 codes; the 8th, `operation-key-out-of-bounds`, is thrown only by `BatchAVLProver.performOneOperation` - see "Error handling" below for the full code list.
 
 **Example:**
 
@@ -162,7 +162,7 @@ if (result === null) {
 
 ---
 
-### BatchAVLVerifier (0.5.0)
+### BatchAVLVerifier
 
 ```ts
 class BatchAVLVerifier {
@@ -215,8 +215,6 @@ if (!r.success) reject(v.getLastFailReason())          // fatal to the block
 // ...further operations, as the state transition asks for them...
 if (!bytesEqual(v.digest()!, claimedPostDigest)) reject('post-state mismatch')
 ```
-
----
 
 ---
 
@@ -352,7 +350,7 @@ export type AvlVerifyErrorCode =
 | `'operation-key-length-mismatch'` | `op.key.length !== config.keyLength` for some operation `op` |
 | `'operation-value-length-mismatch'` | `op.value.length !== config.valueLengthOpt` for some operation `op` with a `value` field, when `valueLengthOpt` is not `null` |
 | `'operation-delta-out-of-range'` | `UpdateLongBy.delta` outside signed i64 range |
-| `'operation-key-out-of-bounds'` | `op.key` is at or beyond the ±infinity sentinel (all-`0x00` / all-`0xFF` × `keyLength`) — thrown only by `BatchAVLProver` (`performOneOperation` and the neighbor lookups), never by the verify side — `BatchAVLVerifier` fails and poisons instead |
+| `'operation-key-out-of-bounds'` | `op.key` is at or beyond the ±infinity sentinel (all-`0x00` / all-`0xFF` × `keyLength`) - thrown only by `BatchAVLProver.performOneOperation`, never by the verify side (`BatchAVLVerifier` fails and poisons instead) |
 
 ### Tier 2 — `null` return (verification failures)
 
@@ -461,7 +459,7 @@ An internal node without a key on the operation's descent throws a plain `Error`
   - While the mark is set, `performOneOperation`, `generateProof()` and `removedNodes()` throw a plain `Error`: the proof cycle is indeterminate; call `restoreRoot()` or discard the prover.
   - `restoreRoot()` clears the mark.
   - The engine run assigns root and height only after computing the new height. `applyHeightDelta` can throw on an engine inconsistency, and an engine throw must never half-commit an operation.
-  - Root-only reads keep working, since the root is still the pre-operation state: `digest()`, both unauthenticated lookups, `generateProofForOperations` and the getters.
+  - Root-only reads keep working, since the root is still the pre-operation state: `digest()`, `unauthenticatedLookup`, `generateProofForOperations` and the getters.
 
 **`digest()`** — returns the current 33-byte digest (32-byte root label + 1-byte height). The return type is `Uint8Array` — not `Uint8Array | null` — because a prover built through this API always has a root: the constructor's direct assignment gives TypeScript definite-assignment proof, and no reachable code path un-sets it afterward. This is a deliberate prover-side tightening, not a divergence from the reference: Rust's `digest()` returns `Option` only because prover and verifier share one `AVLTree` struct there; ergots splits them into separate classes, so the non-null prover type is the behavior-faithful shape. The **verifier's** digest stays nullable — poisoning on failure is real on that side.
 
@@ -716,7 +714,7 @@ gets labeled.
 A caller may back the tree with nodes whose `left` and `right` are
 getters that materialize on first access, provided unvisited siblings
 carry a precomputed label (via `labelCache` or a `LabelNode` stub). All
-public lookups, neighbor lookups, inserts and removes produce
+public lookups, inserts and removes produce
 byte-identical proofs and digests to a fully loaded tree.
 
 Pinned by `test/lazy-node-access.test.ts`.

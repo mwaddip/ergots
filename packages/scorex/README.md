@@ -1,6 +1,6 @@
 # @ergots/scorex
 
-Pure-TypeScript Scorex wire codec, Ergo block `Header` and `AutolykosSolution` codecs, Autolykos v2 PoW verifier, and `blake2b256`. Runs in evergreen browsers and Node.js 20+ with no WASM and no `Buffer`. ESM only.
+Pure-TypeScript Scorex wire codec, Ergo block `Header` and `AutolykosSolution` codecs, Autolykos v2 PoW verifier, and `blake2b256`. Runs in evergreen browsers and Node.js >= 20.19.0 with no WASM and no `Buffer`. ESM only.
 
 This package is the shared low-level foundation for `@ergots/nipopow`, `@ergots/ergoscript`, and `@ergots/transaction`.
 
@@ -34,7 +34,7 @@ const arr = r.readArray(sub => sub.readU8());
 
 const w = new ByteWriter();
 w.writeVlqU(42);
-w.writeOption(null, (sub, v) => sub.writeU8(v));
+w.writeOption<number>(null, (sub, v) => sub.writeU8(v));
 w.writeArray([1, 2, 3], (sub, v) => sub.writeU8(v));
 const out = w.toBytes();
 ```
@@ -117,18 +117,19 @@ import {
   int32BE,
   AutolykosV1NotSupportedError,
   PowHitInvalidParamsError,
+  PowZeroTargetError,
 } from '@ergots/scorex';
 
 const ok: boolean = verifyAutolykosV2(header);
-const target: bigint = decodeCompactBits(header.nBits);
+const difficulty: bigint = decodeCompactBits(header.nBits);
 const hit: bigint = autolykosHitForMessageWithChecks(k, msg, nonce, int32BE(height), N);
 ```
 
-`verifyAutolykosV2` verifies an Autolykos v2 solution against the header's declared `nBits` target and throws `AutolykosV1NotSupportedError` on v1 headers. `autolykosHitForMessageWithChecks` validates `k` (`2..32`) and `N` (`>= 16`) and throws `PowHitInvalidParamsError` on invalid parameters.
+`decodeCompactBits` unpacks the compact-encoded difficulty from `header.nBits`. `verifyAutolykosV2` derives the hit target as `GROUP_ORDER / difficulty`, verifies the Autolykos v2 solution against it, and throws `AutolykosV1NotSupportedError` on v1 headers or `PowZeroTargetError` when `nBits` decodes to zero. `autolykosHitForMessageWithChecks` validates `k` (`2..32`) and `N` (`>= 16`) and throws `PowHitInvalidParamsError` on invalid parameters.
 
 ## Browser compatibility
 
-Runs unchanged in evergreen browsers and Node.js >= 20. Pure and synchronous: no `Buffer`, no `node:*` imports, no `globalThis.crypto`, and no WASM.
+Runs unchanged in evergreen browsers and Node.js >= 20.19.0. Pure and synchronous: no `Buffer`, no `node:*` imports, no `globalThis.crypto`, and no WASM.
 
 ## Out of scope
 

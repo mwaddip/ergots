@@ -9,7 +9,7 @@ This harness is a developer verification tool, not a published package.
 - Local `ergo-node-rust` node exposing:
   - `:9052` with the `validation-fragments` endpoint enabled.
   - `:9054/api/v1` indexer addon with `/boxes/{id}/bytes` enabled.
-- Node.js >= 20.
+- Node.js >= 20.19.0.
 - For `oracle` mode only: Rust toolchain (stable), `wasm-pack`, and `cross-env` to build `ergo-lib-wasm-nodejs` from `external/sigma-rust/bindings/ergo-lib-wasm/`. `lib` and `ids` modes run without WASM.
 
 ## Build and test
@@ -27,7 +27,7 @@ The entry point builds to `tools/mainnet-validate/harness/dist/main.js`.
 ## Modes
 
 - **`oracle` (default):** runs header round-trip, output box round-trip, script evaluation, sigma signature verification, and per-input JIT cost comparison against the local `ergo-lib-wasm-nodejs` oracle. Starts at height `2`.
-- **`lib`:** validates each transaction through `@ergots/transaction`'s `validateStateful`, threading remaining block cost across transactions in each block. Starts at height `2`.
+- **`lib`:** validates each transaction through `@ergots/transaction`'s `validateStateful`, threading accumulated block cost across transactions in each block. Starts at height `2`.
 - **`ids`:** evaluates no scripts; checks every transaction ID and output box against the chain from height `1`. Requires `--census` listing every output tree expected to degrade to an unparsed tree.
 
 ## Running

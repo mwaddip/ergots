@@ -12,7 +12,7 @@ The wire format and v5 language semantics are validated byte-for-byte and value-
 
 | Concern | File |
 |---|---|
-| Wire format (`parseTree`, `serializeTree`, `ParseTreeOptions.activatedVersion`, `parseErgoTreeBytes`, `parseAdditionalRegisters(r, treeVersion)`, `isTypeWrittenAt(t, treeVersion)`, `serializeBoxAtTreeVersion(box, treeVersion)`, address helpers, `ErgoTree` / `TreeHeader` types, the box-tree helpers `boxTreeOf` / `reencodeTreeBytes` / `seedBoxTree` / `boxBytesOf` / `boxIdOf`, wire-layer error classes incl. `ErgoTreeParseError` with `'tree-version-above-activated'`, `STypeSerializeError` with `'sfunc-tree-version-too-low'`, `SigmaBooleanParseError`/`SerializeError` and `ExprTpeError`) | [`facts/ergoscript-wire.md`](./ergoscript-wire.md) |
+| Wire format (`parseTree`, `serializeTree`, `ParseTreeOptions.activatedVersion`, `parseErgoTreeBytes`, `parseAdditionalRegisters(r, treeVersion, valDefTypes)`, `parseEvaluatedValue`, `serializeEvaluatedValue`, `violatesEvaluatedValueCheckV6Type`, `isTypeWrittenAt(t, treeVersion)`, `serializeBoxAtTreeVersion(box, treeVersion)`, address helpers, `ErgoTree` / `TreeHeader` types, the box-tree helpers `boxTreeOf` / `reencodeTreeBytes` / `seedBoxTree` / `boxBytesOf` / `boxIdOf`, wire-layer error classes incl. `ErgoTreeParseError` with `'tree-version-above-activated'`, `STypeSerializeError` with `'sfunc-tree-version-too-low'`, `SigmaBooleanParseError`/`SerializeError` and `ExprTpeError`) | [`facts/ergoscript-wire.md`](./ergoscript-wire.md) |
 | Evaluator surface (`evaluate`, `evaluateWith`, `reduceWith`, `makeContext`, `EvalOpts.activatedScriptVersion`, `activatedVersionOfBlock`, `checkSoftForkCondition`, `EvalError` 92 codes including `'tree-version-above-activated'`, `'coll-length-limit-exceeded'`, and `'method-call-type-mismatch'`, `SValue` / `SType` / `Expr` discriminated unions [canonical], 71/71 implementable eval arms + 16 reserved opcodes, 148-entry method-handler registry, `EvalOpts` chain-state fields, substitute-pre-pass for Deserialize* arms; the v6 type gating is the parse's type reads) | [`facts/ergoscript-eval.md`](./ergoscript-eval.md) |
 | Sigma-protocol verifier (`verifySignature`, `SigmaBoolean` 6-variant union, `VerifyError` 9 codes, internal-helper modules — GF(2^192), secp256k1 adapter, Fiat-Shamir) | [`facts/ergoscript-sigma.md`](./ergoscript-sigma.md) |
 | Authenticated AVL+ operations (`SAvlTree.*` method handlers in the evaluator, backed by `@ergots/avltree`'s `verifyAvlBatch` verifier) | [`facts/ergoscript-eval.md`](./ergoscript-eval.md) + [`facts/avltree.md`](./avltree.md) |
@@ -39,7 +39,7 @@ Runtime support: Node ≥ 20, evergreen browsers with native ESM. Specifically:
 
 ### Package shape
 
-One published npm package, `@ergots/ergoscript`. **Subpath exports — none initially.** If a downstream consumer eventually needs finer tree-shaking (e.g., just the wire layer for a wallet PoC, or just the sigma verifier for a light-client signature-validation utility), introduce a `/wire`, `/eval`, or `/sigma` subpath at that point — the slice contract files above are pre-marked seams. The package itself stays unified until real consumer demand justifies a split.
+One published npm package, `@ergots/ergoscript`. All public symbols export from the package root with no subpath exports; the slice contract files above separate wire, eval, and sigma surfaces cleanly.
 
 ### Runtime dependencies
 
@@ -54,7 +54,7 @@ No `Buffer`, no `node:*` outside test files, no WASM.
 
 The package exports multiple typed error classes, one per surface, each carrying a structural `code: string` for programmatic dispatch:
 
-- **Wire layer** (see [`ergoscript-wire.md`](./ergoscript-wire.md) for full taxonomy): `ErgoTreeParseError`, `ErgoTreeSerializeError`, `ExprParseError`, `ExprSerializeError`, `STypeParseError`, `STypeSerializeError`, `SValueParseError`, `SValueSerializeError`, `SigmaBooleanParseError`, `SigmaBooleanSerializeError`, `ExprTpeError`, `ReaderError`, `AddressDecodeError`.
+- **Wire layer** (see [`ergoscript-wire.md`](./ergoscript-wire.md) for full taxonomy): `ErgoTreeParseError`, `ErgoTreeSerializeError`, `ExprParseError`, `ExprSerializeError`, `STypeParseError`, `STypeSerializeError`, `SValueParseError`, `SValueSerializeError`, `SigmaBooleanParseError`, `SigmaBooleanSerializeError`, `ExprTpeError`, `AddressDecodeError` (plus `ReaderError`, imported from `@ergots/scorex`).
 - **Evaluator layer** (see [`ergoscript-eval.md`](./ergoscript-eval.md) for full taxonomy of 92 codes, including `'tree-version-above-activated'`, `'coll-length-limit-exceeded'`, and `'method-call-type-mismatch'`): `EvalError`.
 - **Sigma-protocol verifier** (see [`ergoscript-sigma.md`](./ergoscript-sigma.md) for full taxonomy of 9 codes): `VerifyError`.
 
@@ -74,7 +74,7 @@ The package validates implementation via three layers per the project's TDD disc
 
 | Slice | Status |
 |---|---|
-| Wire format | 100% of MIR variants parse and serialize byte-identically; full wire-error taxonomy coverage; single-byte mutation tests across the corpus; every node passes JVM construction checks during parsing (`checkBuild`), with `exprTpe` matching JVM version-aware `tpe` reads |
+| Wire format | Canonical encodings round-trip byte-identically (the parser normalizes `TrueLeaf` and `FalseLeaf` to Boolean constants); full wire-error taxonomy coverage; single-byte mutation tests across the corpus; every node passes JVM construction checks during parsing (`checkBuild`), with `exprTpe` matching JVM version-aware `tpe` reads |
 | Evaluator | 71 of 71 implementable `Expr` arms wired; 16 reserved opcodes parse-reject via `'opcode-reserved'`; 148-entry method-handler registry spanning v5 and v6 (ErgoTree V3); 92 `EvalError` codes (including `'tree-version-above-activated'`, `'coll-length-limit-exceeded'`, and `'method-call-type-mismatch'`); substitute-pre-pass (`_substitute-deserialize.ts`) for `DeserializeContext`/`DeserializeRegister` following JVM Kiama rewrite semantics. Relation checks, method-call arity checks, and `SUnsignedBigInt`/`SFunc` version gates run at parse time |
 | Sigma verifier | Full `SigmaBoolean` 6-variant surface (leaf + Cand/Cor/Cthreshold conjecture walk); 9 `VerifyError` codes (5 reserved for ABI stability) |
 | AVL+ | Integrated via `@ergots/avltree`: all 16 `SAvlTree.*` method handlers wired (accessors, verification/update operations, and V3-gated `insertOrUpdate`) |

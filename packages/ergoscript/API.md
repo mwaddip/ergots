@@ -120,7 +120,7 @@ Inverse of `parseTree`, written as the JVM's `serializeErgoTree` writes a tree: 
 
 - **Precondition:** `tree` was either returned from `parseTree` or constructed satisfying the type invariants below. Bits 0–4 of `header.rawHeader` (version, size flag, segregation flag) MUST match `header.version`, `header.hasSize` and `header.constantSegregation` (checked at serialize time); bits 5–7 are free and written as stored. `constantTypes.length === constants.length` is required.
 - **Returns:** `Uint8Array` of length ≤ `MAX_TREE_SIZE`.
-- **Throws:** `ErgoTreeSerializeError` with `code` `'header-inconsistent'` (bits 0–4 of rawHeader do not match the derived `(version, hasSize, segregation)` triple), `'constants-arity-mismatch'`, `'oversized'` (the result would exceed `MAX_TREE_SIZE`) or `'too-many-constants'` (more than 100000 constants, the parse bound). Body-serialize failures surface unwrapped as `ExprSerializeError` (notably `'not-supported'` for the un-encodable `ZkProofBlock` variant), `STypeSerializeError`, `SValueSerializeError` or `SigmaBooleanSerializeError`. Some trees parse but cannot be written, in ergots as in the JVM, so `serializeTree` throws for them: an arity-0/1 tuple type (`'tuple-too-short'`), a FuncValue argument id or ValUse id of 2^31 or more (`'func-value-arg-id-out-of-range'`, `'val-use-id-out-of-range'`), an AvlTree constant's `keyLength` or `valueLengthOpt` of 2^31 or more (`'savltree-key-length-out-of-range'`, `'savltree-value-length-out-of-range'`), an `STypeVar` name whose re-encoding exceeds 255 bytes (`'stypevar-name-length'`), a Box constant whose index is 0x8000 or more (`'sbox-index-out-of-range'`: the JVM holds the index as a Short), and a Boolean-constant collection holding a constant of another type (`'collection-item-not-boolean-constant'`, a tree the JVM already rejects at parse). Hand-built MIR can also reach `ExprSerializeError 'tagged-variable-id-out-of-range'` — a `TaggedVariable` whose `varId` is outside [0, 255], the range the parser reads as a raw byte.
+- **Throws:** `ErgoTreeSerializeError` with `code` `'header-inconsistent'` (bits 0-4 of rawHeader do not match the derived `(version, hasSize, segregation)` triple), `'constants-arity-mismatch'`, `'constants-without-segregation'` (`constants.length > 0` when `header.constantSegregation` is false), `'header-version-requires-size'` (rule 1012: `version > 0` with `hasSize === false`), `'oversized'` (the result would exceed `MAX_TREE_SIZE`), or `'too-many-constants'` (more than 100000 constants, the parse bound). Body-serialize failures surface unwrapped as `ExprSerializeError` (notably `'not-supported'` for the un-encodable `ZkProofBlock` variant), `STypeSerializeError`, `SValueSerializeError` or `SigmaBooleanSerializeError`. Some trees parse but cannot be written, in ergots as in the JVM, so `serializeTree` throws for them: an arity-0/1 tuple type (`'tuple-too-short'`), a FuncValue argument id or ValUse id of 2^31 or more (`'func-value-arg-id-out-of-range'`, `'val-use-id-out-of-range'`), an AvlTree constant's `keyLength` or `valueLengthOpt` of 2^31 or more (`'savltree-key-length-out-of-range'`, `'savltree-value-length-out-of-range'`), an `STypeVar` name whose re-encoding exceeds 255 bytes (`'stypevar-name-length'`), a Box constant whose index is 0x8000 or more (`'sbox-index-out-of-range'`: the JVM holds the index as a Short), and a Boolean-constant collection holding a constant of another type (`'collection-item-not-boolean-constant'`, a tree the JVM already rejects at parse). Hand-built MIR can also reach `ExprSerializeError 'tagged-variable-id-out-of-range'` - a `TaggedVariable` whose `varId` is outside [0, 255], the range the parser reads as a raw byte.
 
 ### `isP2PK(tree)` / `p2pkPublicKey(tree)`
 
@@ -201,18 +201,20 @@ The JVM's version-aware write of a type and of a full box inside a version conte
 ### `parseErgoTreeBytes` / `parseAdditionalRegisters`
 
 ```ts
-function parseErgoTreeBytes(r: ByteReader, valDefTypes?: Map<number, SType>): Uint8Array;
+function parseErgoTreeBytes(r: ByteReader, valDefTypes: Map<number, SType>): Uint8Array;
 function parseAdditionalRegisters(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): AdditionalRegisters;
+function parseEvaluatedValue(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): EvaluatedValueEntry | undefined;
+function serializeEvaluatedValue(entry: EvaluatedValueEntry, w: ByteWriter, treeVersion: number): void;
 type EvaluatedValueEntry = { tpe: SType; value: SValue; expr?: Expr; opaqueBytes?: Uint8Array };
 type AdditionalRegisters = Record<number, EvaluatedValueEntry | undefined>;
 ```
 
 Reader-based ErgoBox sub-structure readers, factored out of the `SBox` data parser and consumed by `@ergots/transaction`'s ErgoBoxCandidate codec so the box-body grammar lives in one place. Both advance the shared `ByteReader` in place.
 
-- **`parseErgoTreeBytes`** parses one ergoTree on the reader it arrives on, under the box rules: the parse of `parseTree(…, { checkType: true })`, as the JVM's box parser parses a box's tree, so rule 1001 applies here where the bare `parseTree` is lenient. It returns the tree's span as received, a detached copy, declared size included: a box's R1 and `propositionBytes`. It leaves the cursor where the JVM continues reading the box: the parse end for a tree that parses, whatever its declared size says, and the end of the declared span for a tree that degrades. It seeds the box-tree cache with the tree it parsed, so `boxTreeOf` and `reencodeTreeBytes` on the returned bytes reuse this parse. It throws what the tree parse throws, including `ExprTpeError`; an unsized tree whose root is not SigmaProp rejects with `ErgoTreeParseError('soft-fork-without-size-bit')`.
+- **`parseErgoTreeBytes`** parses one ergoTree on the reader it arrives on, under the box rules: the parse of `parseTree(..., { checkType: true })`, as the JVM's box parser parses a box's tree, so rule 1001 applies here where the bare `parseTree` is lenient. It returns the tree's span as received, a detached copy, declared size included: a box's R1 and `propositionBytes`. It leaves the cursor where the JVM continues reading the box: the parse end for a tree that parses, whatever its declared size says, and the end of the declared span for a tree that degrades. It seeds the box-tree cache with the tree it parsed, so `boxTreeOf` and `reencodeTreeBytes` on the returned bytes reuse this parse. It throws what the tree parse throws, including `ExprTpeError`; an unsized tree whose root is not SigmaProp rejects with `ErgoTreeParseError('soft-fork-without-size-bit')`.
 - **`parseAdditionalRegisters`** reads a raw `u8` count followed by evaluated values for R4 through R9. Constants carry their decoded data. Group generators, tuples and collections carry their expression in `expr` and compute `value` on first access. Rule 1019 checks each node after expression parsing finishes (`ErgoBoxCandidate.scala:226-234`).
 
-`parseEvaluatedValue(r, treeVersion, valDefTypes)` exposes the shared decoder used by registers and extensions. `serializeEvaluatedValue(entry, w, treeVersion)` writes the expression or constant. A caller-built entry can supply legacy `opaqueBytes`.
+`parseEvaluatedValue(r, treeVersion, valDefTypes)` exposes the shared decoder used by registers and extensions, returning an `EvaluatedValueEntry` or `undefined` if the parsed node fails the `EvaluatedValue` cast. `serializeEvaluatedValue(entry, w, treeVersion)` writes the expression or constant (`void`). A caller-built entry can supply `opaqueBytes`.
 
 Full shape and failure surface in `facts/ergoscript-wire.md` § "ErgoBox sub-structure readers".
 
@@ -235,14 +237,15 @@ The JVM keeps a box's tree bytes as received for R1 and `propositionBytes`, and 
 
 Every box serialization in this package (`serializeSValue` of an `SBox`, and a constructed box's bytes and id) writes `reencodeTreeBytes(box.ergoTreeBytes)`; `ergoTreeBytes`, R1, `propositionBytes` and a parsed box's bytes and id stay as received. Keep the bytes a box was parsed with: a copy (for example from `slice()`) misses the cache, and although a miss re-parses most spans to the same tree, it throws for an empty span and for one whose nested tree read past its end. To copy, seed the copy: `seedBoxTree(copy, boxTreeOf(original))`. Never mutate `ergoTreeBytes` after first use. See `facts/ergoscript-wire.md` § "Box trees".
 
-### `violatesCheckV6Type` / `sValueStructuralEq`
+### `violatesCheckV6Type` / `violatesEvaluatedValueCheckV6Type` / `sValueStructuralEq`
 
 ```ts
 function violatesCheckV6Type(tpe: SType): boolean;
+function violatesEvaluatedValueCheckV6Type(entry: EvaluatedValueEntry, treeVersion: number): boolean;
 function sValueStructuralEq(a: SValue, b: SValue): boolean;
 ```
 
-`violatesCheckV6Type` implements rule-1019 `CheckV6Type`. It returns true when a type contains `SOption`, `SHeader` or `SUnsignedBigInt`, including inside tuples and collections. `sValueStructuralEq` implements uncosted Scala value equality for storage-rent register equality (`ErgoInterpreter.scala:47-51`), applying the ErgoTree v3+ pair-collection rule (`scalaBoxedEqual(a, b, 3)`): boxed integral values compare across widths; collections check equal length and runtime item type and dispatch by shape (`CollsOverArrays.scala:142-154`, `:162-176`, `:276-288`: array vs array via `Objects.deepEquals`, pairs vs pairs recursively on `ls`/`rs`, and pairs vs `Tuple2[]` array via component-wise `Objects.deepEquals` under the tree v3+ rule, verdict-identical for registers read from bytes); boxes compare by id; group elements compare by point. `@ergots/transaction` uses it for storage-rent register equality after checking the declared register types. See `facts/ergoscript-wire.md` § "Shared rules for `@ergots/transaction`".
+`violatesCheckV6Type` implements rule-1019 `CheckV6Type`. It returns true when a type contains `SOption`, `SHeader` or `SUnsignedBigInt`, including inside tuples and collections. `violatesEvaluatedValueCheckV6Type` applies the same check to a parsed `EvaluatedValueEntry`: for a `Tuple` expression (`entry.expr?.tag === 'Tuple'`), it checks each item's `exprTpe(item, treeVersion)` in order (`ValidationRules.scala:188-194`); otherwise it checks `entry.tpe`. `sValueStructuralEq` implements uncosted Scala value equality for storage-rent register equality (`ErgoInterpreter.scala:47-51`), applying the ErgoTree v3+ pair-collection rule (`scalaBoxedEqual(a, b, 3)`): boxed integral values compare across widths; collections check equal length and runtime item type and dispatch by shape (`CollsOverArrays.scala:142-154`, `:162-176`, `:276-288`: array vs array via `Objects.deepEquals`, pairs vs pairs recursively on `ls`/`rs`, and pairs vs `Tuple2[]` array via component-wise `Objects.deepEquals` under the tree v3+ rule, verdict-identical for registers read from bytes); boxes compare by id; group elements compare by point. `@ergots/transaction` uses it for storage-rent register equality after checking the declared register types. See `facts/ergoscript-wire.md` § "Shared rules for `@ergots/transaction`".
 
 ### `parseSigmaBoolean` / `serializeSigmaBoolean`
 
@@ -361,7 +364,8 @@ type SValue =
   | { kind: 'Context' }                        // Context Expr arm sentinel
   | { kind: 'Global' }                         // Global Expr arm sentinel
   | { kind: 'PreHeader'; value: PreHeader }    // chain-state PreHeader value carrier
-  | { kind: 'Header'; value: Header };         // chain-state Header value carrier
+  | { kind: 'Header'; value: Header }          // chain-state Header value carrier
+  | { kind: 'String'; value: string };         // UTF-8 string value carrier
 ```
 
 Runtime-value discriminated union. Composite kinds (`Coll`, `Option`) carry their element type explicitly because the wire format does not always encode it unambiguously (empty `Coll`, `None` for `SOption`). `Context`/`Global`/`PreHeader`/`Header` are evaluator-internal sentinels never produced at the top level by honest trees; they appear as intermediate values when evaluating context-access methods.
@@ -468,8 +472,10 @@ These surface unwrapped from `parseTree` / `serializeTree` and the inner codecs 
 
 | Code | Meaning |
 |---|---|
-| `'header-inconsistent'` | Bits 0–4 of `rawHeader` do not match the derived `(version, hasSize, segregation)` triple (bits 5–7 are written as stored, as the JVM writes them) |
+| `'header-inconsistent'` | Bits 0-4 of `rawHeader` do not match the derived `(version, hasSize, segregation)` triple (bits 5-7 are written as stored, as the JVM writes them) |
 | `'constants-arity-mismatch'` | `constantTypes.length !== constants.length` |
+| `'constants-without-segregation'` | `constants.length > 0` when `header.constantSegregation` is false |
+| `'header-version-requires-size'` | Tree header has `version > 0` with `hasSize === false` (rule 1012) |
 | `'oversized'` | The serialized tree would exceed `MAX_TREE_SIZE` |
 | `'too-many-constants'` | More than 100000 constants, the parse bound |
 
@@ -515,6 +521,7 @@ Three `ExprParseError` codes correspond to JVM `ClassCastException`s (`'numeric-
 | `STypeParseError('type-code-primitive-unknown')` | Soft, rule 1017: a primitive type id absent from the tree version's table (10 and 11 always; 9, `UnsignedBigInt`, below v3) |
 | `STypeParseError('type-code-unknown')` | Soft, rule 1018: an unknown type code (107-111, 113-255), or 112 (`SFunc`) below v3 |
 | `STypeParseError('type-prefix-invalid')` | Hard: type code 0 (JVM `InvalidTypePrefix`) |
+| `STypeParseError('type-depth-exceeded')` | Hard: nested type recursion depth exceeds the parser bound |
 | `SValueParseError('data-type-not-serializable')` | Soft, rule 1009: data of an `SFunc` type |
 | `SValueParseError('coll-elem-type-no-rtype')` | Hard: a `Coll` whose element type JVM `stypeToRType` refuses, checked before reading any item |
 
@@ -792,7 +799,7 @@ function verifySignature(
 Verify a Schnorr/DH-tuple sigma-protocol proof against `message` and the proposition described by `sigmaBoolean`. Returns `true` on success, `false` on a valid rejection (invalid signature). Throws `VerifyError` on malformed proof bytes or unsupported proof structure.
 
 - **Covers:** `TrivialProp` (true/false direct), `ProveDlog` (Schnorr), `ProveDhTuple`, and compound `Cand`/`Cor`/`Cthreshold` conjecture walk via Fiat-Shamir challenge distribution. Conjecture child counts narrow to a 16-bit big-endian signed short in Fiat-Shamir bytes (`UnprovenTree.scala:279-280`), and `Cthreshold` coefficient reads accept short buffers using `Math.floor(read.length / 24)` whole coefficients (`SigSerializer.scala:156-163,247-253`, `GF2_192_Poly.scala:50-58`, sigma-state 6.0.7).
-- **Throws:** `VerifyError` with one of its 9 declared codes, 4 of which the verifier throws today (`'empty-signature'`, `'truncated-signature'`, `'cthreshold-polynomial-bytes-mismatch'`, `'invalid-sigma-tree'`) — see `facts/ergoscript-sigma.md` for the full taxonomy. A leaf point that fails decompression in a hand-built `SigmaBoolean` throws `@noble/curves`' plain `Error`.
+- **Throws:** `VerifyError` with one of its 9 declared codes, 4 of which the verifier throws (`'empty-signature'`, `'truncated-signature'`, `'cthreshold-polynomial-bytes-mismatch'`, `'invalid-sigma-tree'`) - see `facts/ergoscript-sigma.md` for the full taxonomy (`estimateCryptoCost` also throws `'invalid-sigma-tree'` for invalid `Cthreshold` shapes). A leaf point that fails decompression in a hand-built `SigmaBoolean` throws `@noble/curves`' plain `Error`.
 
 ---
 

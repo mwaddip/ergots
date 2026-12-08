@@ -1,6 +1,6 @@
 # @ergots/ergoscript
 
-Pure-TypeScript ErgoTree parser, serializer, evaluator, and sigma-protocol verifier. Runs in evergreen browsers and Node.js 20+ with no WASM and no `Buffer`. ESM only.
+Pure-TypeScript ErgoTree parser, serializer, evaluator, and sigma-protocol verifier. Runs in evergreen browsers and Node.js >= 20.19.0 with no WASM and no `Buffer`. ESM only.
 
 Part of [`ergots`](https://github.com/mwaddip/ergots), validated against the JVM `sigma-state` reference through [SANTA](https://github.com/mwaddip/santa).
 
@@ -49,26 +49,35 @@ const fromAddress = ergoTreeFromAddress(address);
 ### Evaluate and reduce scripts
 
 ```ts
-import { evaluate, evaluateWith, reduceWith, makeContext } from '@ergots/ergoscript';
+import { evaluate, evaluateWith, reduceWith, isUnparsedTree, makeContext } from '@ergots/ergoscript';
 
-// Evaluate a closed tree with default context.
-const value = evaluate(tree);
+if (!isUnparsedTree(tree)) {
+  // Evaluate a closed tree with an internal default context.
+  const value = evaluate(tree);
 
-// Evaluate with explicit blockchain and transaction context.
-const ctx = makeContext({
-  height: 1_000_000,
-  activatedScriptVersion: 3,
-});
-const evaluated = evaluateWith(tree, ctx);
-console.log(evaluated.kind, ctx.jitCost);
+  // Evaluate with an explicit context (supply tree.constants for segregated placeholders).
+  const evalCtx = makeContext({
+    constants: tree.constants,
+    height: 1_000_000,
+    activatedScriptVersion: 3,
+  });
+  const evaluated = evaluateWith(tree, evalCtx);
+  console.log(evaluated.kind, evalCtx.jitCost);
 
-// Run full spend reduction (Deserialize substitution, script typing, and SigmaProp check).
-const prop = reduceWith(tree, ctx);
+  // Run spend reduction with a fresh context.
+  const reduceCtx = makeContext({
+    constants: tree.constants,
+    height: 1_000_000,
+    activatedScriptVersion: 3,
+  });
+  const result = reduceWith(tree, reduceCtx);
+  console.log(result.kind, reduceCtx.jitCost);
+}
 ```
 
-`evaluate` and `evaluateWith` return an `SValue` discriminated union keyed on `.kind` and record the raw JIT execution cost on `ctx.jitCost`.
+`evaluate` and `evaluateWith` return an `SValue` discriminated union keyed on `.kind`. `evaluate` allocates a private context internally; pass an explicit context to `evaluateWith` (or `reduceWith`) to inspect raw JIT execution cost on `ctx.jitCost`.
 
-`reduceWith` runs the full spend-reduction path (`Interpreter.fullReduction`): it substitutes `DeserializeContext` and `DeserializeRegister` nodes, charges their decode and tree-byte costs, wraps a `Boolean` root in `BoolToSigmaProp`, evaluates the body, and requires a `SigmaProp` result. `@ergots/transaction` validates box spends through it.
+`reduceWith` implements the JVM spend-reduction path (`Interpreter.fullReduction`). For trees without `DeserializeContext` or `DeserializeRegister`, it applies the constant `SigmaProp` fast path (50 JIT cost) or evaluates the body directly (`@ergots/transaction`'s `validateStateful` checks that the result is a `SigmaProp`). For trees containing `DeserializeContext` or `DeserializeRegister`, it charges tree-byte and decode costs, substitutes the deserialized scripts, wraps a `Boolean` root in `BoolToSigmaProp`, evaluates the body, and requires a `SigmaProp` result.
 
 ### Verify sigma-protocol proofs
 
@@ -78,7 +87,7 @@ import { verifySignature } from '@ergots/ergoscript';
 const valid: boolean = verifySignature(sigmaBoolean, message, signature);
 ```
 
-`verifySignature` verifies Schnorr and Diffie-Hellman sigma proofs across all six `SigmaBoolean` variants (`TrivialProp`, `ProveDlog`, `ProveDhTuple`, `Cand`, `Cor`, and `Cthreshold` with GF(2^192) threshold interpolation). Malformed proof bytes or invalid points throw `VerifyError`.
+`verifySignature` verifies Schnorr and Diffie-Hellman sigma proofs across all six `SigmaBoolean` variants (`TrivialProp`, `ProveDlog`, `ProveDhTuple`, `Cand`, `Cor`, and `Cthreshold` with GF(2^192) threshold interpolation). Malformed proof bytes and invalid `Cthreshold` shapes throw `VerifyError` (`estimateCryptoCost` also throws `VerifyError('invalid-sigma-tree')` for invalid `Cthreshold` shapes); an invalid secp256k1 point in a caller-built `SigmaBoolean` propagates `@noble/curves`' `Error`.
 
 ## Capabilities
 
@@ -96,7 +105,7 @@ const valid: boolean = verifySignature(sigmaBoolean, message, signature);
 
 ## Browser compatibility
 
-Runs unchanged in evergreen browsers and Node.js >= 20. Pure and synchronous: no I/O, no clock, no PRNG, no `Buffer`, no `node:*` imports, and no WASM.
+Runs unchanged in evergreen browsers and Node.js >= 20.19.0. Pure and synchronous: no I/O, no clock, no PRNG, no `Buffer`, no `node:*` imports, and no WASM.
 
 ## Documentation
 

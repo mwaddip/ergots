@@ -92,7 +92,7 @@ function parseTransaction(bytes: Uint8Array, versions: VersionContext): ErgoLike
 
 Parse a complete `ErgoLikeTransaction` from sigma-serialized wire bytes under the JVM's `VersionContext` (sigma-state 6.0.7 `VersionContext.scala:17`), a pair of signed bytes the caller names:
 - `versions.activated` is set on the transaction's reader (`@ergots/scorex`, `ByteReader.activatedVersion`), so every output tree, and every tree nested in a register, an extension value or a Box constant, meets the parse's tree-version check — a tree whose version is above `versions.activated` from 2 onwards rejects as `ErgoTreeParseError('tree-version-above-activated')`.
-- `versions.ergoTree` is the version the codec reads output-box registers and context-extension values at (`parseAdditionalRegisters(r, versions.ergoTree, store)` and `parseContextExtension(r, versions.ergoTree, store)`), as the JVM reads them under the context's tree-version half. A shared `valDefTypes` map is created once before any input is parsed and threaded through `parseInput` → `parseContextExtension` → `parseSValue`, and passed to `parseBoxCandidate` for outputs.
+- `versions.ergoTree` is the version the codec reads output-box registers and context-extension values at (`parseAdditionalRegisters(r, versions.ergoTree, store)` and `parseContextExtension(r, versions.ergoTree, store)`), as the JVM reads them under the context's tree-version half. A shared `valDefTypes` map is created once before any input is parsed and threaded through `parseInput` -> `parseContextExtension` -> `parseEvaluatedValue`, and passed to `parseBoxCandidate` for outputs.
 
 For a block section the pair is `blockVersionContext(blockVersion, headerId)`; for a peer's or a mempool transaction it is `unconfirmedVersionContext(blockVersion)`. A hand-written pair the JVM cannot build (`ergoTree > activated >= 2`, `VersionContext.scala:20`), or a missing pair, is a `RangeError`.
 
@@ -107,8 +107,9 @@ Each output's ergoTree is parsed under the box rules (`parseErgoTreeBytes` from 
 - `ErgoTreeParseError('tree-version-above-activated')` — an output tree, or a tree nested in a register, an extension value or a Box constant, carries a version above `versions.activated` from 2 onwards. Not in the degrade set, so no enclosing tree degrades on it (`@ergots/ergoscript`'s API.md, `parseTree` and `ErgoTreeParseError`).
 - `TxParseError('token-table-index-out-of-range')` — an output candidate references a token-table index beyond the transaction's distinct-token table.
 - `TxParseError('count-out-of-range')` — an io count violates the io-count bounds (inputs `[1, 65535]`, dataInputs `{0}∪[1, 65535]`, outputs `[1, 32767]` enforced after reading all output candidates to match JVM `ErgoLikeTransaction`'s constructor), an input's proof is longer than `0xFFFF` bytes (the JVM's `getUShort`), or an input's context-extension entry-count byte is ≥ `0x80`.
-- `TxParseError('extension-id-out-of-range')` — an input's context-extension variable-id byte is ≥ `0x80` (see `SpendingProof`).
-- `TxParseError('extension-v6-type')` — an input's context-extension value has a type containing `Option`, `Header` or `UnsignedBigInt` (see `SpendingProof`).
+- `TxParseError('extension-id-out-of-range')` - an input's context-extension variable-id byte is >= `0x80` (see `SpendingProof`).
+- `TxParseError('extension-unsupported-expr')` - a context-extension expression fails the `EvaluatedValue` cast (outside `Const`, `GroupGenerator`, `Tuple`, `Collection`).
+- `TxParseError('extension-v6-type')` - an input's context-extension value has a type containing `Option`, `Header` or `UnsignedBigInt` (see `SpendingProof`).
 - `TxParseError('output-tree-not-reencodable')` — an output tree parses but cannot be written back, for example one holding a 1-item tuple type or a FuncValue argument id of 2^31 or more; the write error is the `cause`. The JVM rejects such a transaction at parse. This check runs once every output is parsed.
 - `ReaderError` (from `@ergots/scorex`) for truncated / malformed VLQ bytes, or `'max-tree-depth-exceeded'` for a context-extension value nested deeper than the JVM allows.
 - Inner ergoscript errors if a candidate's ergoTree or register bytes are malformed or fail the box rules, unwrapped: for example `ErgoTreeParseError('soft-fork-without-size-bit')` for an unsized output tree whose root is not SigmaProp, or `ExprTpeError` for a root type the JVM cannot build. Every node of an output tree passes the JVM's construction checks as it is parsed, so an `ExprParseError` construction code or an `ExprTpeError` can come from any node, a hard reject in a size-flagged tree too (`@ergots/ergoscript`'s API.md, "`ExprParseError` codes").
@@ -157,19 +158,20 @@ Confirmed byte-correct: `transactionId(parseTransaction(b, v))` equals the node-
 
 ---
 
-### `parseContextExtension(r, treeVersion)`
+### `parseContextExtension(r, treeVersion, valDefTypes)`
 
 ```ts
 function parseContextExtension(r: ByteReader, treeVersion: number, valDefTypes: Map<number, SType>): ContextExtension
 ```
 
-Read one `ContextExtension` from a shared `@ergots/scorex` `ByteReader` as the JVM's `ContextExtension.serializer.parse` does (sigma-state 6.0.7 `ContextExtension.scala:52-66`): a one-byte count below `0x80`, then each entry a one-byte id below `0x80`, its `SType` and its value, with rule-1019 `CheckV6Type` applied to the declared type. `treeVersion` is the version the declared type and the value's data are read at (as `facts/ergoscript-wire.md`, "Type reads", reads them): the context's tree-version half, which `parseTransaction` passes from its `versions.ergoTree`. The reader's own `activatedVersion` field carries the activated version of a Box constant's tree. `valDefTypes` is a shared scope-wide `Map<ValId, SType>` created before any input is parsed and threaded through `parseInput` → `parseContextExtension` → `parseSValue`, and passed to `parseBoxCandidate` for outputs, so ValDefs in input trees are visible to output trees. Exposed for consumers that rebuild a transaction's context from raw bytes outside the `Input` envelope.
+Read one `ContextExtension` from a shared `@ergots/scorex` `ByteReader` as the JVM's `ContextExtension.serializer.parse` does (sigma-state 6.0.7 `ContextExtension.scala:52-66`): a one-byte count below `0x80`, then for each entry a one-byte id below `0x80` and a complete expression decoded via `parseEvaluatedValue(r, treeVersion, valDefTypes)` (accepting `Const`, `GroupGenerator`, `Tuple`, and `Collection`, rejecting other nodes with `TxParseError('extension-unsupported-expr')`), with rule-1019 `CheckV6Type` applied via `violatesEvaluatedValueCheckV6Type`. `treeVersion` is the version the expression's types and data are read at (`facts/ergoscript-wire.md`, "Type reads"): the context's tree-version half, which `parseTransaction` passes from its `versions.ergoTree`. The reader's own `activatedVersion` field carries the activated version of a Box constant's tree. `valDefTypes` is a shared scope-wide `Map<number, SType>` created before any input is parsed and threaded through `parseInput` -> `parseContextExtension` -> `parseEvaluatedValue`, and passed to `parseBoxCandidate` for outputs, so ValDefs in input trees are visible to output trees. Exposed for consumers that rebuild a transaction's context from raw bytes outside the `Input` envelope.
 
 **Throws:**
-- `TxParseError('count-out-of-range')` — the entry count byte is ≥ `0x80`.
-- `TxParseError('extension-id-out-of-range')` — a variable id byte is ≥ `0x80`.
-- `TxParseError('extension-v6-type')` — a value's declared type contains `Option`, `Header` or `UnsignedBigInt` (rule-1019 `CheckV6Type`).
-- Inner codec errors unwrapped: `STypeParseError`, `SValueParseError`, `ReaderError` and the ergoscript parse classes for a malformed type or value.
+- `TxParseError('count-out-of-range')` - the entry count byte is >= `0x80`.
+- `TxParseError('extension-id-out-of-range')` - a variable id byte is >= `0x80`.
+- `TxParseError('extension-unsupported-expr')` - the parsed expression is not an `EvaluatedValue` (`Const`, `GroupGenerator`, `Tuple`, or `Collection`).
+- `TxParseError('extension-v6-type')` - a value's type contains `Option`, `Header` or `UnsignedBigInt` (rule-1019 `CheckV6Type`, checking `Tuple` item types in order).
+- Inner codec errors unwrapped: `STypeParseError`, `SValueParseError`, `ExprParseError`, `ExprTpeError`, `ReaderError` and the ergoscript parse classes for a malformed expression, type, or value.
 
 ---
 
@@ -233,13 +235,17 @@ Serialize to section wire bytes (ergo 6.0.8 `BlockTransactions.scala:142-161`): 
 function validateStateless(tx: ErgoLikeTransaction): void
 ```
 
-Stateless (transaction-alone) checks. Mirrors sigma-rust `ErgoTransaction::validate_stateless` (`ergo_transaction.rs:99-116`).
+Stateless (transaction-alone) checks. Mirrors JVM `ErgoTransaction.validateStateless` (`ErgoTransaction.scala:91-101`, rules 100-107).
 
 **Rule set (in order):**
-1. `inputs-empty` — no inputs.
-2. `outputs-empty` — no outputs.
-3. `output-sum-overflow` — cumulative output value sum > `i64::MAX` (2⁶³ − 1).
-4. `duplicate-input` — two inputs share the same `boxId`.
+1. `inputs-empty` - no inputs (rule 100).
+2. `outputs-empty` - no outputs (rule 101).
+3. `inputs-too-many` - `inputs.length > 32767` (rule 102).
+4. `data-inputs-too-many` - `dataInputs.length > 32767` (rule 103).
+5. `outputs-too-many` - `outputCandidates.length > 32767` (rule 104).
+6. `output-value-negative` - an output has `value < 0n` (rule 105; sets `location.outputIndex`).
+7. `output-sum-overflow` - an output's value or the cumulative output value sum exceeds `i64::MAX` (`2^63 - 1`, rule 106; sets `location.outputIndex` on single-output overflow).
+8. `duplicate-input` - two inputs share the same `boxId` (rule 107; sets `location.inputIndex`).
 
 **Returns:** `undefined` on success.
 
@@ -318,29 +324,26 @@ import {
   blockVersionContext,
 } from '@ergots/transaction';
 
-// Raw transaction bytes from a node or fixture.
-const txBytes: Uint8Array = /* … */;
-const blockVersion = 4;                             // from /blocks/{id}
-const headerId: Uint8Array = /* … 32 bytes … */;
+function inspectTransaction(txBytes: Uint8Array, headerId: Uint8Array, blockVersion = 4) {
+  // Parse under the block's version context (as the JVM parses a block section).
+  const tx = parseTransaction(txBytes, blockVersionContext(blockVersion, headerId));
 
-// Parse under the block's version context (as the JVM parses a block section).
-const tx = parseTransaction(txBytes, blockVersionContext(blockVersion, headerId));
+  // Derive the transaction id (32 bytes; base16-encode to get the string form).
+  const idBytes = transactionId(tx);
+  const idHex = Array.from(idBytes).map(b => b.toString(16).padStart(2, '0')).join('');
+  console.log('txId:', idHex);
 
-// Derive the transaction id (32 bytes; base16-encode to get the string form).
-const idBytes = transactionId(tx);
-const idHex = Array.from(idBytes).map(b => b.toString(16).padStart(2, '0')).join('');
-console.log('txId:', idHex);
+  // Inspect inputs and outputs.
+  console.log('inputs:', tx.inputs.length, 'outputs:', tx.outputCandidates.length);
+  for (const out of tx.outputCandidates) {
+    console.log('  value:', out.value, 'nanoErg, tokens:', out.tokens.length);
+  }
 
-// Inspect inputs and outputs.
-console.log('inputs:', tx.inputs.length, 'outputs:', tx.outputCandidates.length);
-for (const out of tx.outputCandidates) {
-  console.log('  value:', out.value, 'nanoErg, tokens:', out.tokens.length);
+  // Re-serialize (byte-identical to txBytes when canonically encoded; an output tree
+  // whose declared size differs from its body is written with its true size).
+  const reBytes = serializeTransaction(tx);
+  console.log('round-trip ok:', reBytes.every((b, i) => b === txBytes[i]));
 }
-
-// Re-serialize — byte-identical to txBytes when they are canonically encoded
-// (an output tree whose declared size is wrong is written with its true size).
-const reBytes = serializeTransaction(tx);
-console.log('round-trip ok:', reBytes.every((b, i) => b === txBytes[i]));
 ```
 
 ---
@@ -361,57 +364,71 @@ import {
 import { EvalError, VerifyError, type ErgoBox, type PreHeader } from '@ergots/ergoscript';
 import { deriveHeaderId, type Header } from '@ergots/scorex';
 
-// 1. Parse the raw bytes under the block's version context.
-const txBytes: Uint8Array = /* … from node or wallet */;
-const blockVersion = 4;                             // the chain's voted block version
-const headerId: Uint8Array = /* … 32 bytes … */;
-const tx = parseTransaction(txBytes, blockVersionContext(blockVersion, headerId));
+function validateIncomingTransaction(params: {
+  txBytes: Uint8Array;
+  blockVersion: number;
+  headerId: Uint8Array;
+  inputBoxes: ErgoBox[];
+  dataInputBoxes: ErgoBox[];
+  window: Header[];           // block's own node header and up to nine predecessors, newest-first
+  genesisStateDigest: Uint8Array;
+  preHeader: PreHeader;
+}) {
+  const {
+    txBytes,
+    blockVersion,
+    headerId,
+    inputBoxes,
+    dataInputBoxes,
+    window,
+    genesisStateDigest,
+    preHeader,
+  } = params;
 
-// 2. Stateless checks — requires nothing but the transaction itself.
-validateStateless(tx);   // throws TxValidationError on failure
+  // 1. Parse the raw bytes under the block's version context.
+  const tx = parseTransaction(txBytes, blockVersionContext(blockVersion, headerId));
 
-// 3. Build StatefulDeps — supply the UTXO set + chain context.
-const inputBoxes: ErgoBox[] = /* … fetch from node by tx.inputs[i].boxId … */;
-const dataInputBoxes: ErgoBox[] = /* … */;
-const window: Header[] = /* … block's own node header and up to nine predecessors, newest-first … */;
-// Project preceding node headers through Header.toSigma (sigma Header.id, empty unparsedBytes)
-// while keeping preHeader.parentId as the current block's node parentId.
-const headers = window.slice(1).map((h) => {
-  const sigma: Header = { ...h, id: new Uint8Array(32), unparsedBytes: new Uint8Array(0) };
-  sigma.id = deriveHeaderId(sigma, { format: 'sigma' });
-  return sigma;
-});
-const genesisStateDigest: Uint8Array = /* … chain's state digest before the first block … */;
-const preHeader: PreHeader = /* … from the block being validated … */;
+  // 2. Stateless checks (requires nothing but the transaction itself).
+  validateStateless(tx);   // throws TxValidationError on failure
 
-const stateContext: StateContext = {
-  headers,
-  genesisStateDigest,
-  preHeader,
-  // blockVersion is required; the economic fields default from DEFAULT_PARAMETERS.
-  parameters: { ...DEFAULT_PARAMETERS, blockVersion },
-};
+  // 3. Build StatefulDeps (supply the UTXO set + chain context).
+  // Project preceding node headers through Header.toSigma (sigma Header.id, empty unparsedBytes)
+  // while keeping preHeader.parentId as the current block's node parentId.
+  const headers = window.slice(1).map((h) => {
+    const sigma: Header = { ...h, id: new Uint8Array(32), unparsedBytes: new Uint8Array(0) };
+    sigma.id = deriveHeaderId(sigma, { format: 'sigma' });
+    return sigma;
+  });
 
-const deps: StatefulDeps = { inputBoxes, dataInputBoxes, stateContext };
+  const stateContext: StateContext = {
+    headers,
+    genesisStateDigest,
+    preHeader,
+    // blockVersion is required; the economic fields default from DEFAULT_PARAMETERS.
+    parameters: { ...DEFAULT_PARAMETERS, blockVersion },
+  };
 
-// 4. Full stateful validation.
-try {
-  const cost = validateStateful(tx, deps);
-  console.log(`transaction valid, block cost ${cost}: safe to submit`);
-} catch (e) {
-  if (e instanceof TxValidationError) {
-    // Structural verdict from the validator.
-    console.error('validation failed:', e.code, e.location);
-  } else if (e instanceof EvalError) {
-    // Script evaluation failure (incl. cost-limit-exceeded).
-    console.error('eval error:', e.code);
-  } else if (e instanceof VerifyError) {
-    // Sigma proof structure error (distinct from script-reduced-false).
-    console.error('sigma verify error:', e.code);
-  } else {
-    // ReaderError / parse error from malformed ergoTree bytes, or an eval-time
-    // ExprTpeError (a type read at a JVM checkType site; see "Unwrapped errors").
-    throw e;
+  const deps: StatefulDeps = { inputBoxes, dataInputBoxes, stateContext };
+
+  // 4. Full stateful validation.
+  try {
+    const cost = validateStateful(tx, deps);
+    console.log(`transaction valid, block cost ${cost}: safe to submit`);
+  } catch (e) {
+    if (e instanceof TxValidationError) {
+      // Structural verdict from the validator.
+      console.error('validation failed:', e.code, e.location);
+    } else if (e instanceof EvalError) {
+      // Script evaluation failure (incl. cost-limit-exceeded).
+      console.error('eval error:', e.code);
+    } else if (e instanceof VerifyError) {
+      // Sigma proof structure error (distinct from script-reduced-false).
+      console.error('sigma verify error:', e.code);
+    } else {
+      // ReaderError / parse error from malformed ergoTree bytes, or an eval-time
+      // ExprTpeError (a type read at a JVM checkType site; see "Unwrapped errors").
+      throw e;
+    }
   }
 }
 ```
@@ -447,7 +464,7 @@ export interface SpendingProof {
                                 // storage-rent / TrivialProp spends
   contextExtension: ContextExtension;
   // ContextExtension from @ergots/ergoscript:
-  // { values: Map<number, { tpe: SType; value: SValue }> }
+  // { values: Map<number, EvaluatedValueEntry> }
 }
 ```
 
