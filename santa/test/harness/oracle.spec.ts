@@ -65,6 +65,31 @@ describe("the oracle checks", () => {
     writeFileSync(join(fake, "oracle/x.json"), `{"schema": "santa-oracle-foo/v1", "cases": []}`);
     expect(() => checkOracles(fake, grading())).toThrow("santa-oracle-foo/v1");
   });
+
+  it("honour script_rule on a selection-oracle wire file when scripts is false", () => {
+    const doc = (selects: string[]): string => JSON.stringify({
+      schema: "santa-oracle-selection/v1",
+      files: [
+        { path: "wire/v6/authored/plain.json", kind: "Box" },
+        { path: "wire/v6/authored/ruled.json", kind: "Box", script_rule: true },
+      ],
+      cases: [{
+        name: "wire-no-scripts-drops-script-rule-files",
+        scope: { version: "v6", tiers: ["wire"], scripts: false },
+        selects,
+      }],
+    });
+    const ok = temp("scripts-ok");
+    mkdirSync(join(ok, "oracle"));
+    writeFileSync(join(ok, "oracle/selection.json"), doc(["wire/v6/authored/plain.json"]));
+    expect(() => checkOracles(ok, grading())).not.toThrow();
+
+    const bad = temp("scripts-bad");
+    mkdirSync(join(bad, "oracle"));
+    const wrong = ["wire/v6/authored/plain.json", "wire/v6/authored/ruled.json"];
+    writeFileSync(join(bad, "oracle/selection.json"), doc(wrong));
+    expect(() => checkOracles(bad, grading())).toThrow("wire-no-scripts-drops-script-rule-files");
+  });
 });
 
 describe("the SANTA checkout", () => {
@@ -86,8 +111,16 @@ describe("the SANTA checkout", () => {
       `{"version": "v6", "tiers": ["wire"], "kinds": []}`,
       `{"version": "v6", "tiers": ["wire"], "kinds": ["Boxes"]}`,
       `{"version": "v6", "tiers": ["eval"], "activations": false}`,
+      `{"version": "v6", "tiers": ["eval"], "scripts": "false"}`,
+      `{"version": "v6", "tiers": ["eval"], "script": false}`,
     ]) expect(() => parseScope(JSON.parse(s) as Json), s).toThrow(/runner.json/);
+    expect(() => parseScope(JSON.parse(`{"version": "v6", "tiers": ["eval"], "scripts": "false"}`) as Json))
+      .toThrow(`runner.json: "scripts" is not a boolean`);
+    expect(() => parseScope(JSON.parse(`{"version": "v6", "tiers": ["eval"], "script": false}`) as Json))
+      .toThrow(`runner.json: unknown key "script"`);
     expect(parseScope(JSON.parse(`{"name": "x", "impl": null, "version": "v6", "tiers": ["eval", "wire"]}`) as Json))
-      .toEqual({ version: "v6", tiers: ["eval", "wire"], cost: true, kinds: null, activation: true });
+      .toEqual({ version: "v6", tiers: ["eval", "wire"], cost: true, kinds: null, activation: true, scripts: true });
+    expect(parseScope(JSON.parse(`{"version": "v6", "tiers": ["eval"], "scripts": false}`) as Json).scripts)
+      .toBe(false);
   });
 });

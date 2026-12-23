@@ -11,13 +11,16 @@ export interface Scope {
   cost: boolean;
   kinds: string[] | null;
   activation: boolean;
+  scripts: boolean;
 }
 
 export const VERSIONS = ["v4", "v5", "v6"];
 export const TIERS = ["eval", "wire", "transaction", "block", "chain", "authds", "nipopow"];
 export const WIRE_KINDS = ["Constant", "Box", "Transaction", "Header", "SigmaBoolean", "ErgoTree", "BlockTransactions"];
 /** SANTA's entry keys and the scope keys: a misspelt key would silently fall back to a default. */
-export const KEYS = ["name", "label", "impl", "control", "runner", "version", "tiers", "cost", "kinds", "activation"];
+export const KEYS = [
+  "name", "label", "impl", "control", "runner", "version", "tiers", "cost", "kinds", "activation", "scripts",
+];
 
 /** The scope keys of a runner.json, refused as SANTA's conform refuses them (throws with the reason). */
 export function parseScope(j: Json): Scope {
@@ -52,7 +55,7 @@ export function parseScope(j: Json): Scope {
     distinct(kinds, WIRE_KINDS, "wire kind");
     if (!tiers.includes("wire")) fail(`"kinds" declared without the wire tier`);
   }
-  return { version, tiers, cost: flag("cost"), kinds, activation: flag("activation") };
+  return { version, tiers, cost: flag("cost"), kinds, activation: flag("activation"), scripts: flag("scripts") };
 }
 
 export function readScope(runnerJson: string): Scope {
@@ -96,14 +99,15 @@ export function discover(vectors: string): VectorFile[] {
 }
 
 /** The files `scope` selects: its tiers; `any`, or a slot at or below its version; for a wire file, its one kind among
- *  `kinds` (when declared) and, when `activation` is false, not an `activation_rule: true` envelope. */
+ *  `kinds` (when declared), not an `activation_rule: true` envelope when `activation` is false, and not a
+ *  `script_rule: true` envelope when `scripts` is false. */
 export function select(files: VectorFile[], vectors: string, scope: Scope): VectorFile[] {
   const vmax = VERSIONS.indexOf(scope.version);
   if (vmax < 0) throw new Error(`unknown version "${scope.version}"`);
   return files.filter((f) => {
     const i = VERSIONS.indexOf(f.version);
     if (!scope.tiers.includes(f.tier) || !(f.version === "any" || (i >= 0 && i <= vmax))) return false;
-    if (f.tier !== "wire" || (scope.kinds === null && scope.activation)) return true;
+    if (f.tier !== "wire" || (scope.kinds === null && scope.activation && scope.scripts)) return true;
     let doc: Json;
     try { doc = JSON.parse(readFileSync(join(vectors, f.rel), "utf8")) as Json; }
     catch (e) { throw new Error(`vectors/${f.rel}: ${(e as Error).message}`); }
@@ -111,7 +115,10 @@ export function select(files: VectorFile[], vectors: string, scope: Scope): Vect
     const kinds = [...new Set(entries.map((e) => (isObject(e) && typeof e.kind === "string" ? e.kind : "")))];
     if (kinds.length !== 1 || kinds[0] === "")
       throw new Error(`vectors/${f.rel}: a wire file holds one kind, this one [${kinds.join(", ")}]`);
-    const ruled = isObject(doc) && doc.activation_rule === true;
-    return (scope.kinds === null || scope.kinds.includes(kinds[0])) && (scope.activation || !ruled);
+    const activationRule = isObject(doc) && doc.activation_rule === true;
+    const scriptRule = isObject(doc) && doc.script_rule === true;
+    return (scope.kinds === null || scope.kinds.includes(kinds[0]))
+      && (scope.activation || !activationRule)
+      && (scope.scripts || !scriptRule);
   });
 }
