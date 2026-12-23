@@ -196,4 +196,29 @@ describe("round 3: what a run refuses and leaves behind", () => {
     await mainRun(chainRunner(d), t, join(t, ".santa/r/out"), honest, () => ["false"]);
     expect(existsSync(join(t, ".santa/r/out/results.json"))).toBe(true);
   });
+
+  it("results.json records scripts only when false, after activation", async () => {
+    const t = smallSanta("results-scripts");
+    const cases: [JsonObject, JsonObject][] = [
+      [{ version: "v4", tiers: ["chain"] }, { version: "v4", tiers: ["chain"], cost: true }],
+      [{ version: "v4", tiers: ["chain"], scripts: true }, { version: "v4", tiers: ["chain"], cost: true }],
+      [
+        { version: "v4", tiers: ["chain"], scripts: false },
+        { version: "v4", tiers: ["chain"], cost: true, scripts: false },
+      ],
+      [
+        { version: "v4", tiers: ["chain"], activation: false, scripts: false },
+        { version: "v4", tiers: ["chain"], cost: true, activation: false, scripts: false },
+      ],
+    ];
+    for (const [rjObj, want] of cases) {
+      const d = scratch("results-scripts-rj"), rj = join(d, "runner.json"), out = join(d, "out");
+      writeFileSync(rj, JSON.stringify(rjObj));
+      await mainRun(rj, t, out, honest, () => ["false"]);
+      const r = JSON.parse(readFileSync(join(out, "results.json"), "utf8")) as JsonObject;
+      checkResultsShape(r);
+      expect(r.scope).toEqual(want);
+      expect(Object.keys(r.scope as JsonObject)).toEqual(Object.keys(want));
+    }
+  });
 });

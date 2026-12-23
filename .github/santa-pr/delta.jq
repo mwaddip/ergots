@@ -19,7 +19,8 @@ def readable:
   type == "object" and .schema == "santa-runner-results/v1" and (.santa | type == "string" or type == "null")
   and (.scope | type == "object" and (.version | type) == "string" and (.tiers | strings)
        and (.cost | type) == "boolean" and (.kinds | . == null or strings)
-       and (.activation | . == null or type == "boolean"))
+       and (.activation | . == null or type == "boolean")
+       and (.scripts | . == null or type == "boolean"))
   and (.slices | type == "object"
        and all(.[]; type == "object" and (.files | strings) and (.red | type) == "array"
                and all(.red[]; type == "object" and (.file | type) == "string" and (.entry | type) == "string"
@@ -37,7 +38,8 @@ def side($r; $status):
 def scope_text:
   "version≤\(.version), tiers=\(.tiers | join(",")), cost=\(.cost)"
   + (if .kinds then ", kinds=\(.kinds | join(","))" else "" end)
-  + (if .activation == false then ", activation=false" else "" end);
+  + (if .activation == false then ", activation=false" else "" end)
+  + (if .scripts == false then ", scripts=false" else "" end);
 
 # every graded file of a side
 def files: [.slices[] | .files[]] | unique;

@@ -68,6 +68,7 @@ export class Tally {
     const sc: JsonObject = { version: scope.version, tiers: scope.tiers, cost: scope.cost };
     if (scope.kinds !== null) sc.kinds = scope.kinds;
     if (!scope.activation) sc.activation = false;
+    if (!scope.scripts) sc.scripts = false;
     const slices: JsonObject = {};
     let red = 0, notImpl = 0;
     for (const k of [...this.slices.keys()].sort(cmp)) {

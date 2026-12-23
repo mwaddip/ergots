@@ -13,7 +13,8 @@ export function checkResultsShape(r: Json): void {
   expect(o.schema).toBe("santa-runner-results/v1");
   expect(o.santa === null || /^[0-9a-f]{40}$/.test(o.santa as string), `santa ${o.santa}`).toBe(true);
   const sc = o.scope as JsonObject;
-  expect(keys(sc).every((k) => ["version", "tiers", "cost", "kinds", "activation"].includes(k))).toBe(true);
+  const allowed = ["version", "tiers", "cost", "kinds", "activation", "scripts"];
+  expect(keys(sc).every((k) => allowed.includes(k))).toBe(true);
   expect(["v4", "v5", "v6"]).toContain(sc.version);
   expect(Array.isArray(sc.tiers) && sc.tiers.length > 0).toBe(true);
   expect(typeof sc.cost).toBe("boolean");

@@ -109,11 +109,12 @@ reason).
 | | `nipopow` | `@ergots/nipopow` derives a header's interlinks and builds NiPoPoW proofs. |
 | `cost` | `true` | An evaluation reports its JIT cost and `validateStateful` returns the transaction's block cost. |
 
-`kinds` and `activation` are left at SANTA's defaults: every wire kind is selected (`BlockTransactions` among them,
-mounted through `parseBlockTransactions` / `serializeBlockTransactions`), and so are the vectors that turn
+`kinds`, `activation` and `scripts` are left at SANTA's defaults: every wire kind is selected (`BlockTransactions`
+among them, mounted through `parseBlockTransactions` / `serializeBlockTransactions`), and so are the vectors that turn
 on a rule of the activated script version, since ergots' parsers and evaluator apply those rules — the parse-time
 tree-version check in `@ergots/ergoscript`'s `parseTreeFromReader` (the reader carries the version through
 `@ergots/scorex`), the entries' reject, and `@ergots/transaction`'s spend check through `checkSoftForkCondition`.
+So are the refusals a script causes: `parseTreeFromReader` parses the tree of every box ergots reads.
 
 ## Layout and tests
 

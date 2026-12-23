@@ -53,6 +53,7 @@ function selections(doc: JsonObject): void {
       if (f.kind !== undefined) {
         const env: JsonObject = { entries: [{ kind: f.kind }] };
         if (f.activation_rule !== undefined) env.activation_rule = f.activation_rule;
+        if (f.script_rule !== undefined) env.script_rule = f.script_rule;
         body = JSON.stringify(env);
       } else if (!rel.endsWith(".json")) body = "not a vector";
       else if (rel === "grading.json") body = "{}";
